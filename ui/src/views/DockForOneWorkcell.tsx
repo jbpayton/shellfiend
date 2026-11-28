@@ -57,7 +57,7 @@ function Said({ line, newest }: { line: Line; newest: boolean }) {
   if (line.kind === "commands") {
     return <div className="said said-commands" title={line.last}><span>{line.count === 1 ? "ran" : `ran ${line.count} commands, the last`}</span><code>$ {line.last.split("\n")[0]}</code></div>;
   }
-  const who = line.kind === "goal" ? "Goal" : line.kind === "you" ? "You" : line.kind === "agent" ? "Agent" : line.kind === "done" ? "Agent, done" : line.kind === "not_the_user" ? line.from : "";
+  const who = line.kind === "goal" ? "Goal" : line.kind === "you" ? "You" : line.kind === "agent" ? "Agent" : line.kind === "done" ? "Agent, done" : line.kind === "not_the_user" ? (line.from === "the control plane" ? "The Demiurge" : line.from) : "";
   return (
     <div className={`said said-${line.kind}`}>
       <div className="said-who">{who}{line.at && <time>{clock(line.at)}</time>}</div>

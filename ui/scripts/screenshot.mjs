@@ -1,6 +1,6 @@
 // Take a picture of one view of the cockpit as served by a running control plane.
 //
-//   node scripts/screenshot.mjs <route> <output.png> [--size 1440x900] [--wait ms] [--full] [--do "<steps>"] [--theme <key>] [--other-devices] [--no-stream]
+//   node scripts/screenshot.mjs <route> <output.png> [--size 1440x900] [--wait ms] [--full] [--do "<steps>"] [--theme <key>] [--repo <path>] [--other-devices] [--no-stream]
 //
 // --theme sets the theme before the page loads. --other-devices goes in the way a phone would: through the door on the
 // local network, with the token for other devices and a touch screen; that door has to be open.
@@ -28,6 +28,8 @@ const full = flag("full");
 // A WAV file played into the page's microphone, for the push-to-talk button.
 const audio = option("audio", "");
 const theme = option("theme", "");
+// The repository that the cockpit has open, as the page keeps it.
+const repo = option("repo", "");
 const otherDevices = flag("other-devices");
 const noStream = flag("no-stream");
 const [route = "", output = "screenshot.png"] = args;
@@ -55,6 +57,7 @@ const browser = await chromium.launch({ executablePath: findChromium(), args: ["
 // The certificate of the door for other devices is signed by an authority this Chromium has never been told about.
 const page = await browser.newPage({ viewport: { width, height }, ...(otherDevices ? { ignoreHTTPSErrors: true, hasTouch: true, isMobile: width < 900, deviceScaleFactor: 2 } : {}) });
 if (theme) await page.addInitScript((key) => { try { localStorage.setItem("shellfiend-theme", key); } catch { /* no storage yet */ } }, theme);
+if (repo) await page.addInitScript((path) => { try { localStorage.setItem("shellfiend-repo", path); } catch { /* no storage yet */ } }, repo);
 if (noStream) await page.addInitScript(() => {
   window.WebSocket = class RefusedStream {
     static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
