@@ -1,0 +1,227 @@
+# The control plane's API
+
+Two different things are described here, and they face opposite ways.
+
+- **The interface's API** (`server/api.ts`): what the cockpit in the browser talks to. It listens on this computer
+  only, unless the user opens the door for their other devices (below), and is the user's side of the boundary.
+- **The workcell's channel** (`server/channel.ts`, used through `sf` inside a machine): the only thing a workcell can
+  ask of the control plane. It is the other side of the boundary and can do far less.
+
+Nothing a workcell can reach is in the first list.
+
+## The interface's API
+
+Everything is under `/api/` on `http://127.0.0.1:8666` (`SHELLFIEND_PORT`, `SHELLFIEND_BIND`). Requests and answers
+are JSON. A request is admitted only if all three hold:
+
+- its `Host` is the control plane's own address,
+- its `Origin`, when there is one, is that same address (or `SHELLFIEND_DEV_ORIGIN`),
+- it carries the session token: `Authorization: Bearer <token>`, or `?token=<token>` where a header cannot be set
+  (WebSockets). The token is written to `<data dir>/run/session-token` at start-up and printed in the start URL.
+
+A refusal is `{"error": "…"}` with status 400 (the request is wrong), 401 (token), 403 (host or origin), 404, 413
+(too large) or 502 (something the control plane asked did not answer).
+
+**The door for other devices.** When it is open the same API is also served over HTTPS on this computer's address
+on the local network, same port, with a token of its own (`<data dir>/run/other-devices/token`). `Host` and
+`Origin` must be that address or one of this computer's names. The certificate's authority can be fetched from the
+address given in `GET /other-devices`.
+
+| request | body | what it does |
+|---|---|---|
+| `GET /other-devices` | | `{wanted, open, problem, address, also_as, certificate {fingerprint, shown_by_a_browser, expires, authority}, asked_from, link}`. `link` carries the token and is given only here, never in `/state` |
+| `POST /other-devices` | `{on}` | opens or closes the door. Opening is refused (403) unless asked from this computer's own door |
+| `POST /other-devices/forget` | | makes a new token and drops every connection that held the old one |
+
+### Reading
+
+| request | answer |
+|---|---|
+| `GET /state` | the whole picture: `machines`, `cells`, `approvals {pending, recent}`, `credentials` (never the secrets), `models`, `memory {scopes, head}` (`head` changes whenever a note does), `deciding_agents`, `standing {who_decides, capability_gates}` (what holds for every workcell), `new_workcell_capabilities` (the gates a workcell created now would start with), `who_decides_in_words` (a sentence for every rule key in use), `extensions`, `capabilities`, `settings {clearance_model, signal_model, stt_url, recent_repos}`, and `vocabulary {gate_levels, network_profiles, signals}` so the interface does not keep its own copy of the lists |
+| `GET /state` → `attention` | `by_workcell` (workcell id to its reasons, most urgent first: `{key, kind, urgency, since, says, detail, can_be_marked_seen}`; `says` is the control plane's line, `detail` may quote an agent and is for the cockpit only), `ways` (the settings below), `quiet_hours_now`, and the words for urgencies and thresholds. `kind` is one of `waiting_for_your_decision`, `asks_for_you`, `failed`, `finished`, `quiet`, `repeating_itself`, `nearly_out`, `refused_at_the_boundary` |
+| `GET /state` → `groups`, `questions` | `groups`: `[{name, workcells, who_decides, capability_gates}]`. `questions`: the open ones, `[{id, cell_id, machine_id, question, asked_at, status, answer, ended_at, the_workcell_waits}]`; `the_workcell_waits` is whether its call is still waiting to read the answer |
+| `GET /events?cell=&machine=&type=&after=&limit=&search=` | events from the log, oldest first. `type` is a prefix (`net.`, `capability.`), `after` an event number, `limit` at most 1000 |
+| `GET /repo?path=` | facts about a repository on this computer: `path`, `name`, `branch`, `head`, `uncommitted` (a count), `remotes` (any credentials in them cut out), `branches` (each marked `from_workcell` if a workcell landed it), `cells` (workcells working on it) |
+| `GET /directories?path=` | the directories under a path, each marked if it is a repository (for the "open a repository" view) |
+| `GET /machines/:id/stats` | load of a running machine, with processor, memory and process count per Unix user, so per workcell |
+| `GET /cells/:id` | one workcell: `cell`, `machine`, `posture`, `capability_map`, `approvals`, `checkpoints`, `siblings`, `standing_up` (whether it may stand up workcells and where, the count and the workcell the count is kept on, who stood it up, and the workcells under it) |
+| `GET /cells/:id/diff` | `diff`, `stat`, `files`, `commits`, `truncated`. With `?summary=1` the patch text is left out |
+| `GET /cells/:id/transcript` | what the model was sent and what it answered, as messages |
+| `GET /cells/:id/browser` | `{running: false}`, or `{running: true, jpeg, url, title, width, height}`: the page as the workcell's browser shows it now |
+| `GET /memory?scope=&limit=` | `scopes` (each with `in_words` and a note count), `notes` (of one scope, or of all), `history` (changes, newest first: commit, time, author, workcell, the notes changed) |
+| `GET /memory/changes/:commit` | one change with its patch |
+| `GET /extensions/:id` | an extension with its files (`source`) and the name of the workcell that wrote it (`submitted_by`) |
+
+### Changing things
+
+Nearly every change is a **signal**, and all signals go through `applySignal` whichever door they come in by. That is
+what puts every change in the event log with who made it (`source`: `button`, `console`, `voice`).
+
+| request | body | what it does |
+|---|---|---|
+| `POST /spawn/plan` | a spawn request | says what a spawn would create, and creates nothing |
+| `POST /spawn` | a spawn request | the `spawn` signal |
+| `POST /cells/:id/signal` | `{type, …arguments}` | one signal for that workcell |
+| `POST /signals/apply` | `{signals: […], source}` | one to twenty signals in order; answers `{results: [{ok, signal, did, result} or {ok: false, signal, error}]}` |
+| `POST /signals/describe` | `{signal}` | `{says, loosens}`: the sentence for a signal and whether it widens access, without applying it |
+| `POST /signals/compile` | `{text, repo_path?}` | turns a typed or spoken sentence into proposals: `{heard, proposals: [{signal, says, loosens, error?, plan?}], unclear}`. Nothing is applied |
+| `POST /approvals/:id` | `{decision, note?}` | the `decide` signal. `decision` is `allow_once`, `allow_for_task` or `deny` |
+| `POST /attention/seen` | `{cell}` (an id, or `all`) | marks what a workcell is listed for as seen: `{marked_seen}`. Decisions that wait stay listed |
+| `POST /attention/ways` | any of `sound`, `desktop_notification`, `spoken` (each `off`, `now`, `soon` or `when_you_can`: from which urgency on), `command {tell, command}`, `web_addresses [{name, url, format, tell}]` (`format`: `json`, `ntfy`, `slack`, `discord`), `quiet_minutes`, `nearly_out_percent`, `same_command_times`, `refusals`, `quiet_hours {on, from, until, lets_through_what_waits_on_you}` (times of day such as `22:00`), `repeat_unanswered {every_minutes, times}` | sets how the user is told and what counts. The only way to write the command and the web addresses. Not a signal: it is recorded as `settings.changed` |
+| `POST /questions/:id/answer` | `{text}` | answers a workcell's question. A call that still waits returns the answer; otherwise it goes to the agent as a message, which starts an ended workcell again |
+| `POST /questions/:id/close` | | closes a question without an answer, and tells the workcell so |
+| `POST /attention/test` | `{urgency?}` | sends a test alert through every way that is switched on: `{ways_out_of_the_cockpit: [{way, ok, said}]}`, and an `attention.raised` event of kind `test` for the cockpit's ways |
+| `POST /voice/transcribe` | the audio itself (wav, webm or ogg; up to 30 MB) | `{text}` from the speech-to-text server in the settings. The audio is not kept. The text is then compiled like anything typed |
+
+A spawn request: `repo_path?`, `goal?` with `count?`, or `goals?` (one per workcell), `names?`, `model?`,
+`placement?` (`shared_machine`, `machine_each`, or the name of a running machine), `network?` (a profile name or a
+partial network shape), `approved_domains?`, `cells_have_root?`, `credentials?`, `capabilities?` (name to gate
+level, or `denied`), `limits?` (`max_turns`, `max_minutes`, `max_tokens`, `max_workcells_stood_up`), `machine_limits?`, `start?`,
+`may_stand_up_workcells?` (`beside_it`, `on_their_own_machines`, `both` or `no`; left out, the standing settings say),
+`who_decides?` (rule to who, e.g. `{"everything": "nobody"}`), `open_repositories?` (`[{repository, credential}]`,
+where `repository` is `owner/name` or `origin`), `memory?` (`{reads, writes}`, lists of scopes; `stores?`, a list
+of store names or ids, or of `{store, tools?, captures?, injects?}`; `new_store?`, `{kind?, name, folder?, tools?,
+captures?, injects?}`, made one time and attached to each workcell of the spawn). The plan answers with
+`memory_stores`: `{name, kind, kind_name, is_new, tools, captures, injects}` for each.
+
+The signals (`SIGNALS` in `server/signals.ts`; `GET /state` carries the same list):
+
+| signal | aimed at | arguments |
+|---|---|---|
+| `spawn` | nothing yet | a spawn request |
+| `start`, `pause`, `resume`, `kill`, `land`, `remove` | a workcell | none |
+| `tell` | a workcell | `text` |
+| `checkpoint` | a workcell | `label` |
+| `rollback` | a workcell | `commit` |
+| `run_tests` | a workcell | `command` |
+| `fork` | a workcell | `goal`, `name?` |
+| `set_capability_gate` | a workcell, or a group (`group`) | `capability`, `gate` (a gate level, or `denied`). For a group: its members now, and those created in it later |
+| `set_group` | a workcell | `name` (or `none` to take it out), `with_those_it_stood_up?` |
+| `grant_credential`, `revoke_credential` | a workcell | `credential` |
+| `set_limits` | a workcell | `max_turns`, `max_minutes`, `max_tokens`, `max_workcells_stood_up` (kept on the workcell at the top of the line, whichever one is named) |
+| `revoke_task_grant` | a workcell | `key` |
+| `set_network_profile` | a machine | `profile` |
+| `allow_domain`, `remove_domain` | a machine | `domain` |
+| `set_network_gate` | a machine | `which` (`web_read`, `web_send_small`, `web_send_large`), `gate` |
+| `set_upload_budget` | a machine | `bytes` |
+| `decide` | an approval | `approval`, `decision`, `note?` |
+| `allow_repository` | a workcell | `repository` (`owner/name`, or `origin` for the one it works on), `credential?` |
+| `revoke_repository` | a workcell | `repository` |
+| `set_memory_scopes` | a workcell | `reads`, `writes` (lists of `user`, `repo` or a short name) |
+| `set_who_decides` | a workcell, a workcell and those it stands up (`with_those_it_stood_up: true`), a group (`group`), or everything | `about` (`everything`, `web`, a capability, a credential, or a crossing key), `who` (`me`, `nobody`, a deciding agent, or `default` to take the rule away) |
+| `set_standing_up_workcells` | a workcell, or everything | `where` (`no`, `beside_it`, `on_their_own_machines`, `both`), `gate?` (default `logged`), `at_most?` (for one workcell: how many its whole line may stand up) |
+| `set_how_i_am_told` | everything | `way` (`sound`, `desktop_notification`, `spoken`, `command`, or the name of a web address that exists), `about` (`nothing`, `waiting_on_me`, `trouble`, `everything`). Changes when a way is used, never where it points |
+| `set_default_capability_gate` | everything | `capability`, `gate` (a gate level, or `denied`) |
+| `define_deciding_agent` | everything | `name`, `instructions`, `model?` |
+| `remove_deciding_agent` | everything | `name` |
+| `undo_memory_change` | everything | `commit` |
+| `attach_memory_store` | a workcell | `store` (a name or an id; not notes), `tools?` (`none`, `read`, `read_and_write`), `captures?`, `injects?`. It widens access, so it is a proposal |
+| `detach_memory_store` | a workcell | `store` |
+
+A signal names its target with `cell` or `machine` (an id or a name) or `approval`; the ones aimed at everything
+name none, and `set_who_decides` with no `cell` holds for every workcell, now and later; `set_standing_up_workcells`
+with no `cell` sets what workcells created from now on start with. A spawn request takes `group`. Who decides a held request is looked up nearest first: the workcell's own rule,
+the rule of its line, its group's, the standing one. Gate levels are `free`,
+`logged`, `cleared`, `approval`, `never`. Whether a signal widens access (`loosens`) is worked out by code from the
+signal and the current state, never by a model.
+
+The rest are the broker's own records, changed directly and written to the event log:
+
+| request | body | notes |
+|---|---|---|
+| `POST /machines` | `{name, network, cells_have_root?, limits?}` | an empty machine |
+| `POST /machines/:id/private-destinations` | `{private_allow: [{host, port}]}` | what on this computer or the local network the machine may reach. Recorded as widening access |
+| `DELETE /machines/:id` | | kills its workcells and destroys it. Refused for a machine that runs an installed extension |
+| `POST /cells/:id/browser` | `{command, args}` | the user acting in a workcell's browser: `open`, `click_at`, `keys`, `press`, `scroll`, `back`, `close` |
+| `POST /credentials` | `{name, hosts, secret, description?, gates?, rules?}` | stores or changes a credential. `secret` may be left out when changing. The answer never contains it |
+| `DELETE /credentials/:name` | | removes it and takes it from every workcell that held it |
+| `POST /models` | `{id, provider, base_url, model, key_credential?, context_tokens?, extra_body?, extra_headers?}` | `provider` is the wire format: `openai_compatible` or `anthropic`. `base_url` can be the root, the root with `/v1`, or the full path. The key is the name of a stored credential, and is not given here. `extra_body` is added to each request. `extra_headers` is added to the headers, and a value that contains `{key}` gets the key. An existing `id` replaces that endpoint |
+| `DELETE /models/:id` | | refused for the last model |
+| `POST /settings` | `{clearance_model?, signal_model?, stt_url?}` | `clearance_model` is the model of the deciding agent that ships, the reviewer |
+| `POST /memory/notes` | `{text, scope?, name?}` | the user writes or rewrites a note. `scope` is `user` (the default), `repo:<path>` or a short name |
+| `POST /memory/notes/remove` | `{scope, name}` | |
+| `POST /memory/undo` | `{commit}` | undoes one change, as a new change. Refused if later changes to the same note are in the way |
+| `POST /memory/restore` | `{scope, commit, after?}` | puts one scope back to how it was before that change, or with `after: true` just after it, as a new change |
+| `GET /memory-stores` | | `kinds` (each with `name`, `in_words`, and whether it is available) and `stores` (each with `kind`, `holds`, and the workcells it is attached to). `GET /state` carries the same as `memory_stores` |
+| `POST /memory-stores` | `{kind?, name, folder?}` | makes a store. `kind` is `associative` (the default), `folder_of_markdown_files` (needs `folder`) or `notes` |
+| `GET /memory-stores/:id` | | the store, its attachments, its history (newest first), and for an associative store its status |
+| `POST /memory-stores/:id/rename` | `{name}` | |
+| `POST /memory-stores/:id/remove` | | detaches it from each workcell. The files of an associative store are moved to `kept_at`; a folder stays as it is |
+| `POST /memory-stores/:id/attach` | `{cell, tools?, captures?, injects?}` | |
+| `POST /memory-stores/:id/detach` | `{cell}` | |
+| `POST /memory-stores/:id/tool` | `{tool, arguments}` | the user calls a tool of the store by its short name (`recall`, `associate`, `query`, `browse`, `remember`, …); answers `{result}` |
+| `GET /memory-stores/:id/changes/:commit` | | one change with its patch |
+| `POST /memory-stores/:id/put-back` | `{commit, after?}` | puts the store back to how it was before that change, or with `after: true` immediately after it, as a new change |
+| `POST /memory-stores/:id/consolidate` | | associative only: starts one consolidation pass; answers at once |
+| `GET`, `POST /memory-stores/:id/settings` | `{values}` for the change | associative only: the settings of this store |
+| `GET /memory-stores/:id/files/read?file=`, `…/files/search?text=`, `POST …/files/write` | `{file, text}` | folder only |
+| `GET`, `POST /memory-stores/:id/view/<path>` | | associative only: the data routes of the engine's visualizer. `GET /memory-stores-visualizer/index.js` and `style.css` give its files |
+| `POST /extensions/:id/review` | | starts the test run and review again; answers at once, progress arrives as events |
+| `POST /extensions/:id/install` | `{gates?, grant_to_existing_cells?, despite_rejection?, note?}` | refused if not reviewed, if the files changed since the review, or if the reviewer rejected it and `despite_rejection` is not `true` |
+| `POST /extensions/:id/reject` | `{note?}` | |
+| `POST /extensions/:id/uninstall` | | takes the capabilities away and destroys the extension's machine |
+| `DELETE /extensions/:id` | | forgets the record |
+
+### The stream
+
+`GET /api/stream?token=…` as a WebSocket. The control plane only sends; each message is JSON with a `kind`:
+
+- `{"kind": "event", "event": {…}}`: a line that was just written to the event log.
+- `{"kind": "live", "channel", "cell_id", "data"}`: things worth seeing as they happen and not worth keeping:
+  `shell.started` (a command the agent began), `shell.output` (its output in pieces), `transcript` (a message added
+  to the conversation with the model).
+- `{"kind": "change", "what": ["cell", "machine", …]}`: records of those kinds changed; whoever shows them should
+  read `GET /state` again. Bursts are gathered into one message.
+
+### A terminal in a workcell
+
+`GET /api/cells/:id/terminal?token=…` as a WebSocket opens a shell as the workcell's own user in its workspace: the
+user's hands in the same box, behind the same boundary as the agent.
+
+- Binary frames, either way, are the terminal's raw bytes.
+- Text frames to the control plane are JSON: `{"input": "ls\n"}` or `{"resize": [columns, rows]}`.
+
+## The workcell's channel
+
+A workcell reaches the control plane one way: an HTTP request to `http://shellfiend.internal/`, a name that exists
+only at the machine's proxy. The proxy knows which machine is asking from the source address and which workcell from
+the proxy credentials in that user's environment, and passes the request to the control plane over a Unix socket.
+There is no route from a machine to the interface's API.
+
+| request | answer |
+|---|---|
+| `GET /caps` | the capabilities this workcell has, each with its gate, arguments and description, and `decided_by` when the gate holds |
+| `GET /whoami` | this workcell's boundary: network profile, approved domains, credentials (as placeholders), gates and who decides what they hold, memory scopes, the repositories opened to it, limits, `goal_from` (the user, or the workcell that stood this one up) and, for a workcell that may stand up workcells, how many of the count are used |
+| `POST /call/<capability>` with `{"arguments": {…}}` | `{status: "ok", capability, result, gate, decided_by}` (200), `{status: "denied", capability, reason, gate?, decided_by?}` (403) or `{status: "error", capability, reason}` (500). A held call takes as long as whoever decides takes. `decided_by` is `user`, `nobody` or a deciding agent's id |
+
+`sf` in the machine image wraps these: `sf caps`, `sf whoami`, `sf call <capability> key=value …` (also `--json`,
+`--file key=path`), `sf status "…"`, `sf extension new <name>`, `sf extension submit <directory>`.
+
+Built-in capabilities: `status.report`, `memory.read`, `memory.write`, `memory.remove`, `workspace.checkpoint`,
+`github.pr.create_draft`, `browser.report`, `extension.submit`. An installed extension adds `<extension>.<name>`.
+An attached memory store adds the tools of its kind (`memory.recall` and the others for an associative store,
+`memory.files.*` for a folder), to the level of the attachment; `store=<name>` says which store when there is more
+than one.
+
+Held only by a workcell the user gave it to, and not passed on to the workcells that one stands up:
+
+| capability | arguments | answer |
+|---|---|---|
+| `user.ask` | `question`, `wait_seconds?` (at most 1700; left out, as long as the calling bash command allows; `0` returns at once) | `{answer, from: "the user"}`, or `{closed_without_an_answer: true, note}`, or `{question_id, answered: false, note}` when the wait ended first: the answer then arrives as a message. One question is open per workcell; calling again with the same question keeps waiting for it |
+
+Held only by a workcell the user allowed to stand up workcells (DESIGN.md, "Workcells that stand up workcells"):
+
+| capability | arguments | answer |
+|---|---|---|
+| `workcell.stand_up_beside_me`, `workcell.stand_up_on_its_own_machine` | `goal`, `name?`, `with_my_work?` (default true), `credentials?` (names separated by commas, or `none`; a subset of the caller's), `max_turns?`, `max_minutes?` (no higher than the caller's), `it_may_stand_up_workcells?` (default false) | `{workcell, machine, unix_user, state, started_from, stood_up_so_far, next}`; the new workcell is already running |
+| `workcell.results` | `workcell?`, `wait_seconds?` (at most 1700; ends a few seconds before the calling command's own timeout) | `{workcells: [{workcell, state, result?, tests?, doing?, waiting_on?, machine, turns}], still_going, waited_seconds?, note?}`; `result` is the workcell's finish summary |
+| `workcell.tell` | `workcell`, `text` | the message is delivered to a running workcell, or starts an ended one again with its transcript; refused for a killed one |
+| `workcell.signal` | `workcell`, `signal` (`pause`, `resume`, `kill`) | `{workcell, state}` |
+| `workcell.fetch_work` | `workcell` | `{branch: "from/<name>", commit, includes, next}`; the caller's checked-out branch is not changed |
+
+Every one of these refuses a workcell the caller did not stand up, directly or through one it stood up. A workcell
+that ends sends its summary to the one that stood it up as a message beginning `[from workcell <name>, which you
+stood up; this is not from the user]`, unless that one is waiting in `workcell.results` at that moment.
+
+The proxy's own questions to the control plane (`/proxy/connect`, `/proxy/request`, `/proxy/flow`, `/proxy/note`,
+`/proxy/tcp`, on the same Unix socket) are answered in `server/channel.ts`; no workcell can ask them.

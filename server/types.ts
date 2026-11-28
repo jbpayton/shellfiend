@@ -1,0 +1,325 @@
+// The vocabulary of the control plane. Everything the UI shows is derived from these records.
+
+/** How a boundary crossing is handled, from least to most friction. */
+export type GateLevel = "free" | "logged" | "cleared" | "approval" | "never";
+export const GATE_LEVELS: GateLevel[] = ["free", "logged", "cleared", "approval", "never"];
+
+export type NetworkProfile =
+  | "none"
+  | "localhost_only"
+  | "approved_domains"
+  | "package_registries_via_proxy"
+  | "public_web_via_proxy"
+  | "open_egress_guarded";
+
+export interface NetworkShape {
+  profile: NetworkProfile;
+  approved_domains: string[];
+  /** Private or host-local destinations this machine may reach anyway, e.g. a model server on the host. */
+  private_allow: { host: string; port: number }[];
+  /** Bytes each workcell may send to places it holds no credential for before sends need clearance. */
+  upload_budget_bytes: number;
+  /** A single anonymous send above this size needs clearance even inside the budget. */
+  large_send_bytes: number;
+  gates: { web_read: GateLevel; web_send_small: GateLevel; web_send_large: GateLevel };
+}
+
+export interface Machine {
+  id: string;
+  name: string;
+  image: string;
+  container: string;
+  network_name: string;
+  subnet: string;
+  address: string;
+  network: NetworkShape;
+  cells_have_root: boolean;
+  limits: { cpus: number; memory_gb: number; pids: number };
+  state: "starting" | "running" | "stopped" | "failed";
+  created_at: string;
+  next_uid: number;
+  error?: string;
+  /** Set on a machine that exists only to run one installed extension. */
+  extension_id?: string;
+  /** Set on a machine that a workcell stood up for a workcell of its own: the id of the workcell that asked. */
+  stood_up_by_cell?: string;
+}
+
+export type CellState = "created" | "running" | "paused" | "waiting" | "finished" | "failed" | "killed";
+
+export interface Workspace {
+  /** Path of the repository on the host that this workcell's clone was taken from. */
+  repo_path: string;
+  repo_name: string;
+  base_commit: string;
+  base_branch: string;
+  branch: string;
+  /** Where the clone lives inside the machine. */
+  path: string;
+}
+
+/** A memory store that is not a scope of notes: an associative store, or a folder of markdown files. */
+export interface MemoryStore {
+  id: string; kind: "associative" | "folder_of_markdown_files"; name: string; created_at: string;
+  /** "the user", or the name of the workcell it was made for. */
+  created_by: string;
+  /** For a folder of markdown files: where the folder is on this computer. */
+  folder?: string;
+  /** What the store held when it was last counted, in words for the list of stores. */
+  holds?: string;
+}
+/** One memory store attached to one workcell, and what the workcell gets from it. */
+export interface MemoryStoreAttachment {
+  store: string;
+  /** Which of the store's tools the workcell may call. */
+  tools: "none" | "read" | "read_and_write";
+  /** The control plane keeps what the workcell says and does in the store. The workcell does nothing for it. */
+  captures: boolean;
+  /** With each message to the workcell, the control plane gives it the lines of the store that relate to the message. */
+  injects: boolean;
+}
+
+export interface Cell {
+  id: string;
+  machine_id: string;
+  name: string;
+  goal: string;
+  unix_user: string;
+  uid: number;
+  proxy_token: string;
+  workspace: Workspace | null;
+  model: string;
+  /** Gate for each capability this workcell may request. A capability that is absent is denied. */
+  capabilities: Record<string, GateLevel>;
+  /** Names of stored credentials this workcell may use by presenting their placeholder. */
+  credentials: string[];
+  /** Crossings the user allowed for the rest of this task, by gate key. */
+  task_grants: string[];
+  /** Who decides this workcell's gated requests, by kind of request; see WhoDecides. What is not said here follows the standing settings. */
+  who_decides: WhoDecides;
+  /** The same, for this workcell and every workcell it stands up, and the ones those stand up. A workcell's own `who_decides` comes first. */
+  who_decides_for_its_line: WhoDecides;
+  /** The group this workcell is in, if the user put it in one. Rules can be set for a whole group; workcells it stands up are in the same group. */
+  group: string | null;
+  /** Repositories this workcell may push to and change without anyone being asked, each with the stored credential it does that with. */
+  open_repositories: { credential: string; repository: string }[];
+  /** The memory scopes this workcell reads, and the ones it may write. `stores` are the memory stores of other kinds that are attached to it. */
+  memory: { reads: string[]; writes: string[]; stores?: MemoryStoreAttachment[] };
+  /** max_workcells_stood_up counts every workcell this one stands up and every one those stand up in turn. It only means something on a workcell that holds a capability to stand workcells up. */
+  limits: {
+    /** 0 is no limit, and that is what a workcell starts with: a turn is not a measure that the user cares about. */
+    max_turns: number; max_minutes: number; max_tokens: number; max_workcells_stood_up: number;
+    /** Tokens for this agent and all the agents under it together. Absent is no such limit. */
+    max_tokens_with_helpers?: number;
+  };
+  state: CellState;
+  status_line: string;
+  waiting_on: string | null;
+  usage: { turns: number; prompt_tokens: number; completion_tokens: number; upload_bytes: number; download_bytes: number; requests: number };
+  tests: { command: string; passed: boolean | null; summary: string; at: string } | null;
+  result: string | null;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+  /** The workcell whose state this one started from (a fork, or a workcell stood up with its parent's work). */
+  parent_cell: string | null;
+  /** The workcell that stood this one up, if a workcell did. Its goal was then written by that workcell, not by the user. */
+  stood_up_by: string | null;
+  /**
+   * Set on a helper: an agent that works in the workcell of another agent, on the same files. The value is the id of
+   * the agent that owns those files. A helper has a Unix user of its own, so it can be stopped alone and its requests
+   * are its own, and both users are in one group that owns the workspace.
+   */
+  in_workcell_of?: string | null;
+  /** Set on the Unix user that runs an extension's code. Such a cell has no agent. */
+  extension_id?: string;
+  /** The browser context this workcell has open, if any. */
+  browser?: { url: string; title: string; at: string } | null;
+}
+
+/** A way for a channel to talk with a system outside Shellfiend. What comes in is a post on the channel, and each post on the channel goes out. */
+export interface Gateway {
+  id: string;
+  kind: "telegram";
+  /** The stored credential that holds the token of the bot. The control plane uses it. No workcell gets it from this. */
+  credential: string;
+  /** The id of the one Telegram chat that this gateway talks with. Messages from other chats are refused. */
+  chat: string;
+  /** The last update that was read, so that a restart does not read a message again. */
+  last_update?: number;
+  /** "connected", or what went wrong the last time. */
+  state?: string;
+}
+
+/** A named place where agents, the user and gateways post messages. Each member gets what the others post. */
+export interface Channel {
+  id: string;
+  name: string;
+  /** The ids of the workcells whose agents are on the channel. */
+  cells: string[];
+  gateways: Gateway[];
+  /** Set on the channel that Shellfiend makes for an agent and its helpers: the id of that agent. */
+  team_of?: string | null;
+  made_by: string;
+  created_at: string;
+}
+
+export interface ChannelPost {
+  channel: string;
+  n: number;
+  at: string;
+  from: { kind: "user" | "cell" | "gateway"; id: string; name: string };
+  text: string;
+}
+
+export interface EventRecord {
+  seq: number;
+  time: string;
+  machine_id: string | null;
+  cell_id: string | null;
+  /** Dotted type, e.g. cell.created, shell.command, network.boundary, capability.request, approval.decided. */
+  type: string;
+  summary: string;
+  details: Record<string, unknown>;
+}
+
+export type RiskClass =
+  | "read_only" | "write_local" | "write_external" | "user_visible" | "destructive"
+  | "production_impacting" | "financial" | "credential_impacting";
+
+/** One boundary crossing, described well enough for a person or a reviewing agent to decide on it. */
+export interface Crossing {
+  /** Stable key for "allow for this task", e.g. web.send:example.com or capability:github.pr.create_draft. */
+  key: string;
+  kind: "network" | "capability" | "credential" | "extension" | "memory";
+  title: string;
+  /** Concrete account of what is being attempted and why it stopped here. */
+  explanation: string;
+  risk: RiskClass;
+  destination?: string;
+  payload_sample?: string;
+  details: Record<string, unknown>;
+}
+
+/**
+ * Who decides a request that a gate holds ("cleared" or "approval"), by kind of request. The key is a crossing key
+ * (capability:github.pr.create_draft, web.send:example.com) or the start of one followed by * (web.send:*, or * alone
+ * for everything). The value is "me" (the user), "nobody" (it goes through and is logged) or the id of a deciding agent.
+ */
+export type WhoDecides = Record<string, string>;
+
+/** An agent the user set up to decide requests in their place. The instructions are the user's own words. */
+export interface DecidingAgent {
+  id: string;
+  name: string;
+  model: string;
+  instructions: string;
+  created_at: string;
+}
+
+/** What holds for every workcell unless the workcell says otherwise, and what new workcells start with. */
+export interface Standing {
+  who_decides: WhoDecides;
+  /** Changes to the gates a new workcell starts with, by capability name. */
+  capability_gates: Record<string, GateLevel | "denied">;
+}
+
+/** What holds for the workcells of one group, between what one workcell says and what holds for every workcell. */
+export interface RulesOfAGroup {
+  who_decides: WhoDecides;
+  /** Changes to the gates a workcell starts with when it is created in this group, by capability name. */
+  capability_gates: Record<string, GateLevel | "denied">;
+}
+
+/** Something a workcell's agent asked the user. The words are the agent's, so they are shown in the cockpit and sent nowhere else. */
+export interface QuestionForTheUser {
+  id: string;
+  cell_id: string;
+  machine_id: string;
+  question: string;
+  asked_at: string;
+  /** "closed": the user closed it without answering, the workcell took it back, or the workcell is gone. */
+  status: "open" | "answered" | "closed";
+  answer: string;
+  ended_at: string | null;
+}
+
+export interface Approval {
+  id: string;
+  cell_id: string | null;
+  machine_id: string | null;
+  crossing: Crossing;
+  level: GateLevel;
+  /** What a deciding agent said about it, if one looked. `agent` is the agent's id. */
+  clearance: { verdict: "allow" | "deny" | "ask_human"; reason: string; model: string; agent: string; agent_name: string } | null;
+  status: "pending" | "allowed" | "denied" | "expired";
+  decision: "allow_once" | "allow_for_task" | "deny" | null;
+  /** "user", "policy" (the control plane itself, e.g. the workcell was killed), or the id of the deciding agent. */
+  decided_by: string | null;
+  note: string;
+  created_at: string;
+  decided_at: string | null;
+}
+
+export interface Credential {
+  name: string;
+  description: string;
+  /** Hosts the secret may be sent to. A leading "*." matches subdomains. */
+  hosts: string[];
+  /** How the secret is written into the request in place of the placeholder. */
+  secret: string;
+  placeholder: string;
+  gates: { read: GateLevel; write: GateLevel };
+  /** Finer rules for writes, first match wins: a method, a path pattern with * wildcards, a capability name and gate. */
+  rules: { method: string; path: string; capability: string; gate: GateLevel; risk: RiskClass }[];
+  created_at: string;
+}
+
+export interface ModelConfig {
+  id: string;
+  provider: "openai_compatible" | "anthropic";
+  base_url: string;
+  model: string;
+  /** Name of a stored credential holding the API key, or empty for none. */
+  key_credential: string;
+  context_tokens: number;
+  extra_body: Record<string, unknown>;
+  /** Headers added to each request. "{key}" in a value is replaced by the key, and then the key is sent there only. */
+  extra_headers?: Record<string, string>;
+}
+
+/** What an extension says about itself. Written by whoever authored it, so it is a claim to be checked, not a fact. */
+export interface ExtensionManifest {
+  name: string;
+  version: string;
+  description: string;
+  capabilities: { name: string; description: string; arguments: Record<string, string>; risk: RiskClass; command: string }[];
+  network: { hosts: string[] };
+  credentials: string[];
+  test?: string;
+}
+
+export interface Extension {
+  id: string;
+  name: string;
+  state: "draft" | "reviewed" | "installed" | "rejected" | "removed";
+  manifest: ExtensionManifest;
+  files: { path: string; bytes: number }[];
+  /** Host directory holding the submitted source. Read as data; never run on the host. */
+  dir: string;
+  /** SHA-256 over the submitted files. A review and an install only ever refer to this exact content. */
+  content_hash: string;
+  submitted_by_cell: string | null;
+  submitted_at: string;
+  /** What the deterministic checks found before any model looked: facts, not opinions. */
+  checks: string[];
+  review: { verdict: "pass" | "concerns" | "reject"; summary: string; findings: string[]; model: string; content_hash: string; at: string } | null;
+  /** The test run in the extension's own machine, with the hosts it tried to reach while it ran. */
+  test: { command: string; passed: boolean | null; output_tail: string; reached: string[]; refused: string[]; at: string } | null;
+  /** Gate for each capability, set at install. */
+  gates: Record<string, GateLevel>;
+  machine_id: string | null;
+  cell_id: string | null;
+  installed_at: string | null;
+  note: string;
+}

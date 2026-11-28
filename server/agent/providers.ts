@@ -1,0 +1,243 @@
+// One chat-with-tools call, whatever the provider. The agent loop and the clearance reviewer both use this.
+// Two wire formats are spoken: OpenAI chat completions and Anthropic messages. Any endpoint that speaks one of
+// them works, so what differs between endpoints (the path, the header for the key, a parameter name) is handled here.
+import { credentials } from "../registry.ts";
+import type { ModelConfig } from "../types.ts";
+
+export interface ToolCall { id: string; name: string; arguments: Record<string, unknown>; raw: string }
+export interface ChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+  /**
+   * The content blocks of an assistant message exactly as an Anthropic-format endpoint gave them. Reasoning blocks
+   * are signed, so they go back unchanged or not at all.
+   */
+  blocks?: any[];
+  /** The address of the endpoint that gave the blocks. No other endpoint gets them. */
+  blocks_from?: string;
+}
+export interface ToolDefinition { name: string; description: string; parameters: Record<string, unknown> }
+/** `finish` is "stop", "length" (cut off at the token limit), "tool_calls", "refusal", or what the endpoint said. */
+export interface ChatResult { message: ChatMessage; prompt_tokens: number; completion_tokens: number; finish: string }
+export interface ChatOptions { max_tokens?: number; temperature?: number; signal?: AbortSignal }
+
+export async function chat(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions = {}): Promise<ChatResult> {
+  if (model.provider === "anthropic") return chatAnthropic(model, messages, tools, options);
+  return chatOpenAI(model, messages, tools, options);
+}
+
+/** A request that the endpoint answered with an error status, or did not answer. `status` is 0 when there was no answer. */
+export class ModelCallError extends Error {
+  status: number;
+  body: string;
+  constructor(message: string, status: number, body: string) { super(message); this.status = status; this.body = body; }
+}
+
+function keyFor(model: ModelConfig): string {
+  if (!model.key_credential) return "";
+  const credential = credentials.get(model.key_credential);
+  if (!credential) throw new Error(`The model endpoint "${model.id}" names the credential "${model.key_credential}". That credential is not stored.`);
+  return credential.secret;
+}
+
+/**
+ * The full address for a request. The address of an endpoint can be given with or without the last parts of the
+ * path: "https://api.openai.com", ".../v1" and ".../v1/chat/completions" all work, and the same for "/v1/messages".
+ */
+export function addressOf(model: ModelConfig): string {
+  const anthropic = model.provider === "anthropic";
+  const last = anthropic ? "/messages" : "/chat/completions";
+  let url: URL;
+  try { url = new URL(model.base_url); } catch { throw new Error(`The address of the model endpoint "${model.id}" is not a URL: ${model.base_url}`); }
+  let path = url.pathname.replace(/\/+$/, "");
+  if (!path.endsWith(last)) {
+    // The Anthropic format has its version in the path at all times. An OpenAI-compatible address with a path has it already.
+    if (anthropic) path += /\/v\d+$/.test(path) ? last : `/v1${last}`;
+    else path += path === "" ? `/v1${last}` : last;
+  }
+  url.pathname = path;
+  return url.toString();
+}
+
+/**
+ * The headers of a request. The key goes where the format puts it, unless an extra header of the endpoint has
+ * "{key}" in its value: then the key goes there only (for example "api-key" on Azure, or a Bearer header on a
+ * gateway that speaks the Anthropic format).
+ */
+function headersFor(model: ModelConfig): Record<string, string> {
+  const key = keyFor(model);
+  const extra = model.extra_headers ?? {};
+  const keyIsPlaced = Object.values(extra).some((value) => String(value).includes("{key}"));
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (model.provider === "anthropic") headers["anthropic-version"] = "2023-06-01";
+  if (key && !keyIsPlaced) {
+    if (model.provider === "anthropic") headers["x-api-key"] = key; else headers.authorization = `Bearer ${key}`;
+  }
+  for (const [name, value] of Object.entries(extra)) headers[name.toLowerCase()] = String(value).replaceAll("{key}", key);
+  return headers;
+}
+
+async function post(model: ModelConfig, body: unknown, signal?: AbortSignal): Promise<any> {
+  const url = addressOf(model), headers = headersFor(model);
+  let last = new ModelCallError(`The model endpoint "${model.id}" gave no answer.`, 0, "");
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt));
+    let response: Response;
+    try {
+      response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const cause = (error as any)?.cause?.message || (error as Error).message || String(error);
+      last = new ModelCallError(`The Demiurge cannot connect to the model endpoint "${model.id}" at ${url}: ${cause}`, 0, "");
+      continue;
+    }
+    const text = await response.text();
+    if (response.ok) {
+      try { return JSON.parse(text); } catch { throw new ModelCallError(`The model endpoint "${model.id}" gave an answer that is not JSON: ${text.slice(0, 300)}`, response.status, text); }
+    }
+    last = new ModelCallError(`The model endpoint "${model.id}" refused the request with status ${response.status}: ${text.slice(0, 500)}`, response.status, text);
+    if (response.status < 500 && response.status !== 429) break;
+  }
+  throw last;
+}
+
+function parseArguments(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw || "{}");
+    return parsed && typeof parsed === "object" ? parsed : { value: parsed };
+  } catch {
+    return { __unparsed: raw };
+  }
+}
+
+// ---- OpenAI chat completions -----------------------------------------------------------------------------------------
+
+/** What an endpoint refused, learned from its answer, so that the next request does not ask for it again. */
+const learned = new Map<string, { max_completion_tokens?: boolean; no_temperature?: boolean }>();
+
+async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions): Promise<ChatResult> {
+  const about = learned.get(`${model.base_url} ${model.model}`) ?? {};
+  learned.set(`${model.base_url} ${model.model}`, about);
+  const build = () => {
+    const body: Record<string, unknown> = {
+      model: model.model,
+      messages: messages.map((m) => {
+        if (m.role === "assistant" && m.tool_calls?.length) {
+          return { role: "assistant", content: m.content || null, tool_calls: m.tool_calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.raw } })) };
+        }
+        if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
+        return { role: m.role, content: m.content };
+      }),
+    };
+    // Newer OpenAI models take the limit as max_completion_tokens and refuse max_tokens. Most other endpoints know max_tokens only.
+    if (!("max_tokens" in model.extra_body) && !("max_completion_tokens" in model.extra_body)) body[about.max_completion_tokens ? "max_completion_tokens" : "max_tokens"] = options.max_tokens ?? 4096;
+    if (options.temperature !== undefined && !about.no_temperature) body.temperature = options.temperature;
+    Object.assign(body, model.extra_body);
+    if (tools.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+    return body;
+  };
+  let data: any;
+  for (let changes = 0; ; changes++) {
+    const body = build();
+    try { data = await post(model, body, options.signal); break; } catch (error) {
+      if (!(error instanceof ModelCallError) || error.status !== 400 || changes >= 2) throw error;
+      if ("max_tokens" in body && !("max_tokens" in model.extra_body) && /max_completion_tokens/.test(error.body)) about.max_completion_tokens = true;
+      else if ("temperature" in body && !("temperature" in model.extra_body) && /temperature/i.test(error.body)) about.no_temperature = true;
+      else throw error;
+    }
+  }
+  const choice = data.choices?.[0];
+  if (!choice?.message) throw new Error(`The model endpoint "${model.id}" gave an answer with no message in it: ${JSON.stringify(data).slice(0, 300)}`);
+  const calls: ToolCall[] = (choice.message.tool_calls ?? []).map((c: any, i: number) => {
+    const raw = typeof c.function?.arguments === "string" ? c.function.arguments : JSON.stringify(c.function?.arguments ?? {});
+    return { id: c.id || `call_${Date.now()}_${i}`, name: c.function?.name ?? "", arguments: parseArguments(raw), raw };
+  });
+  // Some endpoints give the content as a list of parts.
+  const content = Array.isArray(choice.message.content)
+    ? choice.message.content.map((part: any) => (typeof part === "string" ? part : part?.text ?? "")).join("")
+    : choice.message.content ?? "";
+  const refused = typeof choice.message.refusal === "string" && choice.message.refusal ? choice.message.refusal : "";
+  const finish = refused || choice.finish_reason === "content_filter" ? "refusal" : choice.finish_reason ?? "";
+  return {
+    message: { role: "assistant", content: content || refused, ...(calls.length ? { tool_calls: calls } : {}) },
+    prompt_tokens: data.usage?.prompt_tokens ?? 0, completion_tokens: data.usage?.completion_tokens ?? 0, finish,
+  };
+}
+
+// ---- Anthropic messages ----------------------------------------------------------------------------------------------
+
+const isReasoning = (block: any) => block?.type === "thinking" || block?.type === "redacted_thinking";
+
+/**
+ * Take the reasoning blocks out of every message. A reasoning block is bound to the messages before it, so after an
+ * older message is changed all of them go, not some of them.
+ */
+export function dropReasoningBlocks(messages: ChatMessage[]): void {
+  for (const message of messages) {
+    if (message.blocks) message.blocks = message.blocks.filter((block) => !isReasoning(block));
+  }
+}
+
+const FINISH_OF_ANTHROPIC: Record<string, string> = { end_turn: "stop", stop_sequence: "stop", max_tokens: "length", tool_use: "tool_calls", refusal: "refusal" };
+
+async function chatAnthropic(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions): Promise<ChatResult> {
+  const build = () => {
+    const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+    const turns: { role: "user" | "assistant"; content: any[] }[] = [];
+    const add = (role: "user" | "assistant", block: any) => {
+      const last = turns[turns.length - 1];
+      if (last && last.role === role) last.content.push(block); else turns.push({ role, content: [block] });
+    };
+    for (const m of messages) {
+      if (m.role === "system") continue;
+      if (m.role === "user") add("user", { type: "text", text: m.content || " " });
+      // All results of one assistant turn go in one user turn, before any text: consecutive user blocks are joined above.
+      else if (m.role === "tool") add("user", { type: "tool_result", tool_use_id: m.tool_call_id, content: m.content });
+      else if (m.blocks?.length && m.blocks_from === model.base_url) for (const block of m.blocks) add("assistant", block);
+      else {
+        if (m.content) add("assistant", { type: "text", text: m.content });
+        for (const call of m.tool_calls ?? []) add("assistant", { type: "tool_use", id: call.id, name: call.name, input: call.arguments });
+      }
+    }
+    const body: Record<string, unknown> = { model: model.model, max_tokens: options.max_tokens ?? 4096, messages: turns, ...model.extra_body };
+    if (system) body.system = system;
+    if (tools.length) body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
+    return body;
+  };
+  let data: any;
+  try { data = await post(model, build(), options.signal); } catch (error) {
+    // A reasoning block that the endpoint does not accept (an older message was changed, or the block is from another
+    // model) is a 400 that names the signature. The request goes one more time without the reasoning blocks.
+    const hasReasoning = messages.some((m) => m.blocks?.some(isReasoning));
+    if (!(error instanceof ModelCallError) || error.status !== 400 || !hasReasoning || !/signature|thinking/i.test(error.body)) throw error;
+    dropReasoningBlocks(messages);
+    data = await post(model, build(), options.signal);
+  }
+  const blocks: any[] = Array.isArray(data.content) ? data.content : [];
+  const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
+  const calls: ToolCall[] = blocks.filter((b) => b.type === "tool_use").map((b) => ({ id: b.id, name: b.name, arguments: b.input ?? {}, raw: JSON.stringify(b.input ?? {}) }));
+  // An answer that is reasoning only (cut off before it said anything) is not sent back: an assistant turn cannot end in a reasoning block.
+  const keep = blocks.some((b) => !isReasoning(b)) && blocks.some(isReasoning);
+  return {
+    message: { role: "assistant", content: text, ...(calls.length ? { tool_calls: calls } : {}), ...(keep ? { blocks, blocks_from: model.base_url } : {}) },
+    prompt_tokens: (data.usage?.input_tokens ?? 0) + (data.usage?.cache_read_input_tokens ?? 0) + (data.usage?.cache_creation_input_tokens ?? 0),
+    completion_tokens: data.usage?.output_tokens ?? 0, finish: FINISH_OF_ANTHROPIC[data.stop_reason] ?? data.stop_reason ?? "",
+  };
+}
+
+/** Ask for a JSON object and get one, tolerating a model that wraps it in prose or a code fence. */
+export async function chatJson(model: ModelConfig, messages: ChatMessage[], options: ChatOptions = {}): Promise<Record<string, unknown>> {
+  const asked = { max_tokens: 1200, temperature: 0, ...options };
+  let result = await chat(model, messages, [], asked);
+  // A model that reasons first can use the full limit before it writes the object. Then it gets one more try with more room.
+  if (result.finish === "length" && !result.message.content.includes("}")) result = await chat(model, messages, [], { ...asked, max_tokens: Math.max(8000, asked.max_tokens * 4) });
+  const text = result.message.content;
+  const start = text.indexOf("{"), end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) {
+    if (result.finish === "refusal") throw new Error(`The model "${model.id}" refused the request${text ? `: ${text.slice(0, 200)}` : "."}`);
+    throw new Error(`The model "${model.id}" did not give a JSON object. It gave: ${text.slice(0, 200) || "(nothing)"}`);
+  }
+  return JSON.parse(text.slice(start, end + 1));
+}

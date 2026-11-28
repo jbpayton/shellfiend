@@ -1,0 +1,222 @@
+#!/usr/bin/env -S node --no-warnings
+// browser: one headless Chromium per workcell, driven from the shell.
+//
+//   browser open <url>            go to a page (the first use starts the browser)
+//   browser text [selector]       the visible text of the page, or of one element
+//   browser links                 the links on the page
+//   browser html                  the page source
+//   browser click <selector>      click an element; "text=Sign in" matches by visible text
+//   browser type <selector> <text> [--enter]
+//   browser press <key>           e.g. Enter, Tab, ArrowDown
+//   browser eval <javascript>     evaluate an expression in the page and print the result as JSON
+//   browser screenshot [file]     save a PNG (default: ./screenshot.png)
+//   browser back                  go back one page
+//   browser status | close
+//
+// Pages on localhost load directly, so this is also how to look at a dev server running in this machine.
+// Everything else leaves through the machine's proxy like any other request and is subject to the same gates.
+// The user can see the page on the browser wall.
+"use strict";
+const net = require("node:net");
+const http = require("node:http");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const crypto = require("node:crypto");
+
+const HOME = os.homedir();
+const DIRECTORY = path.join(HOME, ".shellfiend");
+const SOCKET = path.join(DIRECTORY, "browser.sock");
+const LOG = path.join(DIRECTORY, "browser.log");
+const IDLE_MS = 30 * 60 * 1000;
+const NEEDS_NO_BROWSER = new Set(["status", "frame", "close"]);
+
+function upstreamProxy() {
+  const value = process.env.http_proxy || process.env.HTTP_PROXY;
+  return value ? new URL(value) : null;
+}
+function proxyAuthorization(upstream) {
+  return "Basic " + Buffer.from(`${decodeURIComponent(upstream.username)}:${decodeURIComponent(upstream.password)}`).toString("base64");
+}
+
+// ---- the daemon -----------------------------------------------------------------------------------------------------
+
+// Chromium only says who it is to a proxy after being challenged. This forwarder sits between Chromium and the
+// machine's proxy and adds the workcell's proxy identity to the first request of every connection.
+function startForwarder(upstream) {
+  const line = Buffer.from(`Proxy-Authorization: ${proxyAuthorization(upstream)}\r\n`);
+  const server = net.createServer((client) => {
+    const up = net.connect(Number(upstream.port) || 80, upstream.hostname);
+    let head = Buffer.alloc(0);
+    const onData = (chunk) => {
+      head = Buffer.concat([head, chunk]);
+      const end = head.indexOf("\r\n");
+      if (end < 0) { if (head.length > 65536) client.destroy(); return; }
+      client.removeListener("data", onData);
+      up.write(Buffer.concat([head.subarray(0, end + 2), line, head.subarray(end + 2)]));
+      client.pipe(up);
+    };
+    client.on("data", onData);
+    up.pipe(client);
+    client.on("error", () => up.destroy());
+    up.on("error", () => client.destroy());
+    client.on("close", () => up.destroy());
+    up.on("close", () => client.destroy());
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
+}
+
+// Tell the control plane where the browser is, so the browser wall and the timeline show it.
+function report(upstream, page) {
+  if (!upstream) return;
+  Promise.resolve(page.title()).catch(() => "").then((title) => {
+    const body = JSON.stringify({ url: page.url(), title });
+    const request = http.request({
+      host: upstream.hostname, port: Number(upstream.port) || 80, method: "POST", path: "http://shellfiend.internal/call/browser.report",
+      headers: { Host: "shellfiend.internal", "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), "Proxy-Authorization": proxyAuthorization(upstream) },
+    }, (response) => response.resume());
+    request.on("error", () => {});
+    request.end(body);
+  });
+}
+
+async function daemon() {
+  const { chromium } = require("/usr/local/lib/node_modules/playwright");
+  const upstream = upstreamProxy();
+  const launch = { headless: true, args: ["--disable-dev-shm-usage"] };
+  // The proxy re-signs https with this installation's own authority. Chromium does not read the system's trusted
+  // certificates, so it is told the authority's key directly; otherwise every first connection to a host is refused
+  // once and shows up on the boundary as a client that would not accept the certificate.
+  try {
+    const authority = new crypto.X509Certificate(fs.readFileSync("/usr/local/share/ca-certificates/shellfiend.crt"));
+    const key = authority.publicKey.export({ type: "spki", format: "der" });
+    launch.args.push(`--ignore-certificate-errors-spki-list=${crypto.createHash("sha256").update(key).digest("base64")}`);
+  } catch { /* no authority in this machine: the profile is "none" or "localhost only" */ }
+  if (upstream) launch.proxy = { server: `http://127.0.0.1:${await startForwarder(upstream)}`, bypass: "localhost,127.0.0.1" };
+  const browser = await chromium.launch(launch);
+  // The machine's proxy ends TLS with the machine's own authority and verifies the real certificate upstream.
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
+  let page = await context.newPage();
+  let timer = null;
+  const watch = (p) => p.on("framenavigated", (frame) => {
+    if (frame !== p.mainFrame() || p !== page) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => report(upstream, p), 400);
+  });
+  watch(page);
+  context.on("page", (opened) => { page = opened; watch(opened); opened.on("close", () => { page = context.pages().at(-1) || page; }); });
+
+  let idle = setTimeout(shutdown, IDLE_MS);
+  async function shutdown() {
+    try { fs.unlinkSync(SOCKET); } catch {}
+    await browser.close().catch(() => {});
+    process.exit(0);
+  }
+  const settle = () => page.waitForLoadState("load", { timeout: 8000 }).catch(() => {});
+  const brief = async (extra = {}) => ({ url: page.url(), title: await page.title().catch(() => ""), ...extra });
+
+  const commands = {
+    async open([url]) {
+      if (!url) throw new Error("browser open: which URL?");
+      if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "http://" + url;
+      const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
+      await settle();
+      const text = await page.innerText("body", { timeout: 5000 }).catch(() => "");
+      return brief({ status: response ? response.status() : null, text_start: text.slice(0, 600), more: text.length > 600 ? "browser text" : undefined });
+    },
+    async text([selector, max]) {
+      const text = await page.innerText(selector || "body", { timeout: 10000 });
+      const limit = Number(max) || 20000;
+      return text.length > limit ? text.slice(0, limit) + `\n[... ${text.length - limit} more characters]` : text;
+    },
+    async links() {
+      return page.$$eval("a[href]", (anchors) => anchors.slice(0, 300).map((a) => ({ text: (a.innerText || a.getAttribute("aria-label") || "").trim().slice(0, 100), href: a.href })).filter((l) => l.href));
+    },
+    async html() { return (await page.content()).slice(0, 200000); },
+    async click([selector]) { await page.click(selector, { timeout: 10000 }); await settle(); return brief(); },
+    async type([selector, text, flag]) {
+      await page.fill(selector, text ?? "", { timeout: 10000 });
+      if (flag === "--enter") { await page.press(selector, "Enter"); await settle(); }
+      return brief();
+    },
+    async press([key]) { await page.keyboard.press(key); await settle(); return brief(); },
+    async eval([expression]) { return page.evaluate(expression); },
+    async screenshot([file, cwd]) {
+      const target = path.resolve(cwd || HOME, file || "screenshot.png");
+      await page.screenshot({ path: target, fullPage: false });
+      return { saved: target };
+    },
+    async back() { await page.goBack({ timeout: 30000 }).catch(() => {}); return brief(); },
+    async status() { return brief({ running: true }); },
+    // The next four are what the browser wall uses: a picture of the page, and the user's hands on it.
+    async frame() { return brief({ jpeg: (await page.screenshot({ type: "jpeg", quality: 55 })).toString("base64"), width: 1280, height: 800 }); },
+    async click_at([x, y]) { await page.mouse.click(Number(x), Number(y)); await settle(); return brief(); },
+    async keys([text]) { await page.keyboard.type(String(text)); return brief(); },
+    async scroll([dy]) { await page.mouse.wheel(0, Number(dy) || 400); return brief(); },
+    async close() { setTimeout(shutdown, 50); return "closed"; },
+  };
+
+  try { fs.unlinkSync(SOCKET); } catch {}
+  const server = net.createServer({ allowHalfOpen: true }, (socket) => {
+    let received = "";
+    socket.on("data", (chunk) => { received += chunk; });
+    socket.on("end", async () => {
+      clearTimeout(idle);
+      idle = setTimeout(shutdown, IDLE_MS);
+      let answer;
+      try {
+        const { command, args } = JSON.parse(received);
+        if (!commands[command]) throw new Error(`unknown command "${command}"; run: browser help`);
+        answer = { ok: true, result: await commands[command](args || []) };
+      } catch (error) {
+        answer = { ok: false, error: String(error && error.message || error).split("\n")[0].slice(0, 600) };
+      }
+      socket.end(JSON.stringify(answer));
+    });
+    socket.on("error", () => {});
+  });
+  server.listen(SOCKET, () => fs.chmodSync(SOCKET, 0o600));
+}
+
+// ---- the command ------------------------------------------------------------------------------------------------------
+
+function send(command, args) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(SOCKET);
+    let received = "";
+    socket.on("connect", () => socket.end(JSON.stringify({ command, args })));
+    socket.on("data", (chunk) => { received += chunk; });
+    socket.on("end", () => { try { resolve(JSON.parse(received)); } catch (error) { reject(error); } });
+    socket.on("error", reject);
+  });
+}
+
+async function main() {
+  const [command, ...args] = process.argv.slice(2);
+  if (command === "--daemon") return daemon();
+  if (!command || command === "help" || command === "--help") {
+    process.stdout.write(fs.readFileSync(__filename, "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 17).map((l) => l.slice(3)).join("\n") + "\n");
+    return;
+  }
+  const name = command.replace(/-/g, "_");
+  if (name === "screenshot") args[1] = process.cwd();
+  let answer;
+  try {
+    answer = await send(name, args);
+  } catch {
+    if (NEEDS_NO_BROWSER.has(name)) { console.log(JSON.stringify({ running: false })); return; }
+    fs.mkdirSync(DIRECTORY, { recursive: true });
+    const log = fs.openSync(LOG, "a");
+    spawn(process.execPath, ["--no-warnings", __filename, "--daemon"], { detached: true, stdio: ["ignore", log, log] }).unref();
+    for (let attempt = 0; attempt < 100 && !answer; attempt++) {
+      await new Promise((r) => setTimeout(r, 200));
+      try { answer = await send(name, args); } catch {}
+    }
+    if (!answer) { console.error(`browser: the browser did not start; see ${LOG}`); process.exit(1); }
+  }
+  if (!answer.ok) { console.error(`browser: ${answer.error}`); process.exit(1); }
+  console.log(typeof answer.result === "string" ? answer.result : JSON.stringify(answer.result, null, name === "frame" ? 0 : 2));
+}
+
+main().catch((error) => { console.error(`browser: ${error.message}`); process.exit(1); });

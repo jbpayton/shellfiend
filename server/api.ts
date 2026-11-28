@@ -1,0 +1,549 @@
+// The control plane's own API, for the UI. It listens on the loopback address, wants the session token on every call,
+// and checks Host and Origin so that a web page open in the same browser cannot drive it. When the user switches it
+// on there is a second door for their other devices, on this computer's local network address, over HTTPS and with
+// its own token (see the_cockpit_on_other_devices.ts).
+// No workcell can reach either: a machine has no route to the host at all, and the proxy refuses the control plane's
+// port on this computer whatever a machine's private allow list says.
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createSecureServer } from "node:https";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync, readdirSync, statSync, createReadStream } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { join, resolve, dirname, extname, basename, sep } from "node:path";
+import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { WebSocketServer, type WebSocket } from "ws";
+import { findChannel, postsOn } from "./channels_for_agents_people_and_gateways.ts";
+import { channels } from "./registry.ts";
+import { DATA_DIR, emit, eventsFor, get, newId, now, onEvent, put, transcriptFor } from "./store.ts";
+import { announceChange, approvals, cells, cellsOf, credentials, decidingAgents, extensions, machines, models, onChange, DEFAULT_DECIDING_AGENT } from "./registry.ts";
+import { groups, keyInWords, rulesFromAbove, standing } from "./deciders.ts";
+import { checkScope, listScopes, memoryChange, memoryHead, memoryHistory, readNotes, removeNote, restoreScope, undoMemoryChange, writeNote, USER_SCOPE } from "./memory.ts";
+import { onLive } from "./live.ts";
+import { allCapabilities, capability } from "./broker.ts";
+import { capabilityMap, posture, PROFILE_TEXT } from "./policy.ts";
+import { cellDiff, createMachine, defaultCapabilities, defaultNetwork, destroyMachine, machineStats, writeCellEnvironment } from "./machines.ts";
+import { planSpawn, publicCell, repoInfo, spawn } from "./spawn.ts";
+import { standingUpSummary } from "./workcells_standing_up_workcells.ts";
+import { answerQuestion, closeQuestion, questionsForTheCockpit } from "./a_workcell_asks_for_the_user.ts";
+import { attentionNow, inQuietHours, markSeen, setWaysToBeTold, tellATestAlert, waysToBeTold, FORMATS_OF_A_POST, TELL_IN_WORDS, URGENCIES, URGENCY_IN_WORDS, type Urgency } from "./workcells_that_need_attention.ts";
+import { isRunning, kill, startAgent } from "./agent/loop.ts";
+import { applySignal, compileSignal, describeSignal, loosens, SIGNALS, type Signal } from "./signals.ts";
+import { deleteExtensionRecord, installExtension, readFiles, removeExtension, reviewExtension } from "./extensions.ts";
+import { browserCommand, browserFrame } from "./browser.ts";
+import { attachTerminal } from "./terminal.ts";
+import {
+  addressOnTheLocalNetwork, certificateFor, forgetOtherDevices, namesOfThisComputer, resolvesToADoorOfTheControlPlane, theCockpitIsAt, thisPortIsTheControlPlanes,
+  tokenForOtherDevices, type Certificate,
+} from "./the_cockpit_on_other_devices.ts";
+import {
+  attachStore, changeOfStore, consolidateStore, createMemoryStore, detachStore, detailsOfStore, kindsOfStore, listMemoryStores, putStoreBack, readFileOfStore, removeMemoryStore, renameMemoryStore,
+  searchFilesOfStore, settingsOfStore, useToolOfStore, visualizerOfStore, writeFileOfStore,
+} from "./memory_stores.ts";
+import { textFromTheMemoryService } from "./the_service_for_associative_memory.ts";
+import { GATE_LEVELS, type Cell, type GateLevel, type Machine, type NetworkProfile, type NetworkShape } from "./types.ts";
+
+const run = promisify(execFile);
+const UI_DIRECTORY = join(dirname(fileURLToPath(import.meta.url)), "..", "ui", "dist");
+const TOKEN_FILE = join(DATA_DIR, "run", "session-token");
+const DEFAULT_STT = "http://127.0.0.1:8091/v1/audio/transcriptions";
+
+class Refusal extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+const need = (condition: unknown, message: string, status = 400): void => { if (!condition) throw new Refusal(status, message); };
+
+function sessionToken(): string {
+  if (existsSync(TOKEN_FILE)) { const kept = readFileSync(TOKEN_FILE, "utf8").trim(); if (kept.length >= 32) return kept; }
+  const token = randomBytes(24).toString("hex");
+  writeFileSync(TOKEN_FILE, token + "\n", { mode: 0o600 });
+  return token;
+}
+
+function setting<T>(name: string, fallback: T): T {
+  const kept = get<{ value: T }>("setting", name);
+  return kept && "value" in kept ? kept.value : fallback;
+}
+
+// ---- the door for the user's other devices ----------------------------------------------------------------------------
+
+/** Which door a request came in by. Some things are for this computer only: opening the other door, above all. */
+type Door = "this computer" | "other devices";
+const otherDevices: { open: null | { address: string; port: number; certificate: Certificate; close: () => Promise<void> }; problem: string } = { open: null, problem: "" };
+let openTheDoorForOtherDevices: () => Promise<void> = async () => {};
+async function closeTheDoorForOtherDevices(): Promise<void> {
+  const was = otherDevices.open;
+  otherDevices.open = null;
+  theCockpitIsAt({ on_the_local_network: "" });
+  if (was) await was.close();
+}
+function otherDevicesInBrief() {
+  const { open, problem } = otherDevices;
+  return {
+    wanted: setting("other_devices", false), open: !!open, problem,
+    address: open ? `https://${open.address}:${open.port}` : "",
+    also_as: open ? namesOfThisComputer().map((name) => `https://${name}:${open.port}`) : [],
+    certificate: open ? { fingerprint: open.certificate.fingerprint, shown_by_a_browser: open.certificate.shown_by_a_browser, expires: open.certificate.expires, authority: `https://${open.address}:${open.port}/shellfiend-certificate-authority.crt` } : null,
+  };
+}
+
+// ---- what the UI may see ------------------------------------------------------------------------------------------------
+
+function snapshot() {
+  const decided = approvals.all().filter((a) => a.status !== "pending").sort((a, b) => (b.decided_at ?? "").localeCompare(a.decided_at ?? "")).slice(0, 40);
+  return {
+    machines: machines.all().filter((m) => m.state !== "stopped" || cellsOf(m.id).length > 0),
+    cells: cells.all().map(publicCell),
+    approvals: { pending: approvals.all().filter((a) => a.status === "pending"), recent: decided },
+    credentials: credentials.public(),
+    models: models.all(),
+    memory: { scopes: listScopes(), head: memoryHead() },
+    memory_stores: { kinds: kindsOfStore(), stores: listMemoryStores() },
+    new_workcell_capabilities: defaultCapabilities(),
+    who_decides_in_words: Object.fromEntries([...Object.keys(standing().who_decides), ...cells.all().flatMap((c) => [...Object.keys(c.who_decides), ...Object.keys(c.who_decides_for_its_line)]),
+      ...groups().flatMap((group) => Object.keys(group.who_decides))].map((key) => [key, keyInWords(key)])),
+    groups: groups(),
+    questions: questionsForTheCockpit(),
+    deciding_agents: decidingAgents.all().map((agent) => ({ ...agent, is_default: agent.id === DEFAULT_DECIDING_AGENT })),
+    channels: channels.all().map((channel) => ({ ...channel, posts: postsOn(channel.id, 1_000_000).length, last_post: postsOn(channel.id, 1)[0] ?? null })),
+    standing: standing(),
+    attention: { by_workcell: attentionNow(), ways: waysToBeTold(), quiet_hours_now: inQuietHours(), urgencies: URGENCIES, urgency_in_words: URGENCY_IN_WORDS, tell_in_words: TELL_IN_WORDS, formats_of_a_post: FORMATS_OF_A_POST },
+    extensions: extensions.all().map(({ dir: _dir, ...rest }) => rest),
+    capabilities: allCapabilities().map((c) => ({ name: c.name, description: c.description, arguments: c.arguments, risk: c.risk, default_gate: c.default_gate, extension_id: c.extension_id ?? null })),
+    settings: {
+      clearance_model: decidingAgents.get(DEFAULT_DECIDING_AGENT)?.model || "local",
+      signal_model: get<{ id: string }>("setting", "signal_model")?.id || "local",
+      stt_url: setting("stt_url", DEFAULT_STT), recent_repos: setting<string[]>("recent_repos", []),
+      other_devices: otherDevicesInBrief(),
+    },
+    vocabulary: { gate_levels: GATE_LEVELS, network_profiles: PROFILE_TEXT, signals: SIGNALS },
+  };
+}
+
+function cellDetail(cell: Cell) {
+  const machine = machines.get(cell.machine_id)!;
+  return {
+    cell: publicCell(cell), machine, posture: posture(machine, cell), capability_map: capabilityMap(machine, cell, capability, allCapabilities().filter((c) => c.name !== "browser.report").map((c) => c.name)),
+    approvals: approvals.all().filter((a) => a.cell_id === cell.id).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 30),
+    checkpoints: eventsFor({ cell_id: cell.id, type_prefix: "snapshot.created", limit: 100 }).map((e) => ({ commit: e.details.commit, label: e.details.label, time: e.time })).reverse(),
+    standing_up: standingUpSummary(cell),
+    // What is said above this workcell about who decides: by the workcells whose line it is in, nearest first, and by its group.
+    who_decides_from_above: rulesFromAbove(cell),
+    siblings: cellsOf(machine.id).filter((c) => c.id !== cell.id && !c.extension_id).map((c) => ({ id: c.id, name: c.name })),
+  };
+}
+
+// ---- directories on this computer -----------------------------------------------------------------------------------
+
+function listDirectories(path: string) {
+  const here = resolve(path || homedir());
+  need(existsSync(here) && statSync(here).isDirectory(), `${here} is not a directory`);
+  const directories = readdirSync(here, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .map((entry) => ({ name: entry.name, path: join(here, entry.name), is_repo: existsSync(join(here, entry.name, ".git")) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { path: here, parent: dirname(here) === here ? null : dirname(here), is_repo: existsSync(join(here, ".git")), directories };
+}
+
+// ---- routes ---------------------------------------------------------------------------------------------------------------
+
+type Context = { params: string[]; query: URLSearchParams; body: any; request: IncomingMessage; door: Door };
+type Route = [method: string, pattern: RegExp, handler: (context: Context) => unknown | Promise<unknown>];
+
+const cellOf = (id: string): Cell => { const cell = cells.get(id); if (!cell) throw new Refusal(404, `there is no workcell ${id}`); return cell; };
+
+const routes: Route[] = [
+  ["GET", /^\/api\/state$/, () => snapshot()],
+  ["GET", /^\/api\/events$/, ({ query }) => eventsFor({
+    cell_id: query.get("cell") || undefined, machine_id: query.get("machine") || undefined, type_prefix: query.get("type") || undefined,
+    after: Number(query.get("after")) || undefined, limit: Math.min(1000, Number(query.get("limit")) || 200), search: query.get("search") || undefined,
+  })],
+
+  ["GET", /^\/api\/repo$/, ({ query }) => repoInfo(query.get("path") || "")],
+  ["GET", /^\/api\/directories$/, ({ query }) => listDirectories(query.get("path") || "")],
+  ["POST", /^\/api\/spawn\/plan$/, ({ body }) => planSpawn(body)],
+  ["POST", /^\/api\/spawn$/, async ({ body }) => (await applySignal({ ...body, type: "spawn" }, body.source || "button")).result],
+
+  ["POST", /^\/api\/machines$/, async ({ body }) => createMachine({ name: body.name, network: typeof body.network === "string" ? defaultNetwork(body.network) : body.network, cells_have_root: body.cells_have_root ?? false, limits: body.limits })],
+  ["GET", /^\/api\/machines\/([\w-]+)\/stats$/, ({ params }) => { const machine = machines.get(params[0]); need(machine?.state === "running", "that machine is not running", 404); return machineStats(machine!); }],
+  ["POST", /^\/api\/machines\/([\w-]+)\/private-destinations$/, async ({ params, body }) => {
+    // Letting a machine reach something on this computer or the local network is the user's call alone, and it is written down.
+    const machine = machines.get(params[0]); need(machine, "there is no such machine", 404);
+    need(Array.isArray(body.private_allow) && body.private_allow.every((d: any) => typeof d?.host === "string" && Number(d.port) > 0), "private_allow must be a list of {host, port}");
+    // The one private destination nobody can allow: the control plane itself. A workcell that could call this API could approve its own requests.
+    for (const d of body.private_allow) need(!(await resolvesToADoorOfTheControlPlane(String(d.host), Number(d.port))), `${d.host}:${d.port} is the Demiurge. No machine can get access to the Demiurge.`);
+    machine!.network.private_allow = body.private_allow.map((d: any) => ({ host: String(d.host), port: Number(d.port) }));
+    machines.save(machine!);
+    emit("signal.set_private_destinations", `The user set the private destinations of ${machine!.name} to: ${machine!.network.private_allow.map((d) => `${d.host}:${d.port}`).join(", ") || "none"}`, { machine_id: machine!.id }, { private_allow: machine!.network.private_allow, loosens: true });
+    return machine!.network;
+  }],
+  ["DELETE", /^\/api\/machines\/([\w-]+)$/, async ({ params }) => {
+    const machine = machines.get(params[0]); need(machine, "there is no such machine", 404);
+    need(!machine!.extension_id, "this machine runs an installed extension. To destroy the machine, uninstall the extension.");
+    for (const cell of cellsOf(machine!.id)) if (["running", "waiting", "paused"].includes(cell.state)) await kill(cell.id, "killed because its machine was destroyed");
+    await destroyMachine(machine!);
+    return { destroyed: machine!.id };
+  }],
+
+  ["GET", /^\/api\/cells\/([\w-]+)$/, ({ params }) => cellDetail(cellOf(params[0]))],
+  // ?summary=1 leaves the patch text out: enough for a card or a comparison table.
+  ["GET", /^\/api\/cells\/([\w-]+)\/diff$/, async ({ params, query }) => {
+    const cell = cellOf(params[0]);
+    if (!cell.workspace) return { diff: "", stat: "no repository", files: [], commits: [], truncated: false };
+    const { diff, ...summary } = await cellDiff(cell);
+    return query.get("summary") ? summary : { diff, ...summary };
+  }],
+  ["GET", /^\/api\/channels\/([\w-]+)\/posts$/, ({ params, query }) => postsOn(findChannel(params[0]).id, Math.max(1, Math.min(500, Number(query.get("last")) || 200)))],
+  ["GET", /^\/api\/cells\/([\w-]+)\/transcript$/, ({ params }) => transcriptFor(cellOf(params[0]).id)],
+  ["POST", /^\/api\/cells\/([\w-]+)\/signal$/, ({ params, body }) => applySignal({ ...body, cell: params[0] }, body.source || "button")],
+  ["GET", /^\/api\/cells\/([\w-]+)\/browser$/, ({ params }) => browserFrame(cellOf(params[0]))],
+  ["POST", /^\/api\/cells\/([\w-]+)\/browser$/, ({ params, body }) => browserCommand(cellOf(params[0]), String(body.command), Array.isArray(body.args) ? body.args : [])],
+
+  ["POST", /^\/api\/signals\/apply$/, async ({ body }) => {
+    need(Array.isArray(body.signals) && body.signals.length > 0 && body.signals.length <= 20, "signals must be a list of one to twenty signals");
+    const results = [];
+    for (const signal of body.signals as Signal[]) {
+      try { results.push({ ok: true, ...(await applySignal(signal, body.source || "console")) }); }
+      catch (error) { results.push({ ok: false, signal, error: String((error as Error).message || error) }); }
+    }
+    return { results };
+  }],
+  ["POST", /^\/api\/signals\/describe$/, ({ body }) => ({ says: describeSignal(body.signal), loosens: loosens(body.signal) })],
+  ["POST", /^\/api\/signals\/compile$/, ({ body }) => { need(typeof body.text === "string" && body.text.trim(), "there is no text to read"); return compileSignal(body.text.trim().slice(0, 2000), typeof body.repo_path === "string" && body.repo_path ? body.repo_path : undefined); }],
+  ["POST", /^\/api\/approvals\/([\w-]+)$/, ({ params, body }) => applySignal({ type: "decide", approval: params[0], decision: body.decision, note: body.note }, body.source || "button")],
+
+  ["POST", /^\/api\/credentials$/, ({ body }) => {
+    need(typeof body.name === "string" && /^[a-z][a-z0-9_]{1,30}$/.test(body.name), "the name of a credential must have only lower-case letters, digits and underscores");
+    need(Array.isArray(body.hosts) && body.hosts.length > 0 && body.hosts.every((h: unknown) => typeof h === "string" && /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(h)), "give a minimum of one host that the secret can go to");
+    const before = credentials.get(body.name);
+    need(before || (typeof body.secret === "string" && body.secret.length >= 8), "the secret is missing");
+    const gate = (value: unknown, fallback: GateLevel) => (GATE_LEVELS.includes(value as GateLevel) ? value as GateLevel : fallback);
+    credentials.save({
+      name: body.name, description: String(body.description ?? before?.description ?? "").slice(0, 300), hosts: body.hosts.map((h: string) => h.toLowerCase()),
+      secret: typeof body.secret === "string" && body.secret ? body.secret : before!.secret,
+      placeholder: before?.placeholder ?? `sf-placeholder-${body.name}-${randomBytes(6).toString("hex")}`,
+      gates: { read: gate(body.gates?.read, before?.gates.read ?? "logged"), write: gate(body.gates?.write, before?.gates.write ?? "approval") },
+      rules: Array.isArray(body.rules) ? body.rules : before?.rules ?? [], created_at: before?.created_at ?? now(),
+    });
+    emit("credential.saved", `The user ${before ? "changed" : "stored"} the credential ${body.name} for ${body.hosts.join(", ")}`, {}, { name: body.name, hosts: body.hosts });
+    return credentials.public().find((c) => c.name === body.name);
+  }],
+  ["DELETE", /^\/api\/credentials\/([\w-]+)$/, async ({ params }) => {
+    need(credentials.get(params[0]), "there is no such credential", 404);
+    for (const cell of cells.all().filter((c) => c.credentials.includes(params[0]))) {
+      cell.credentials = cell.credentials.filter((n) => n !== params[0]);
+      cells.save(cell);
+      if (machines.get(cell.machine_id)?.state === "running") await writeCellEnvironment(cell).catch(() => {});
+    }
+    credentials.drop(params[0]);
+    emit("credential.removed", `The user removed the credential ${params[0]} from the Demiurge and from each workcell that had it`, {}, { name: params[0] });
+    return { removed: params[0] };
+  }],
+
+  ["POST", /^\/api\/models$/, ({ body }) => {
+    need(typeof body.id === "string" && /^[\w.-]{1,40}$/.test(body.id), "a model needs a short id");
+    need(body.provider === "openai_compatible" || body.provider === "anthropic", 'provider must be "openai_compatible" or "anthropic"');
+    need(typeof body.base_url === "string" && /^https?:\/\//.test(body.base_url) && typeof body.model === "string" && body.model, "base_url and model are necessary");
+    if (body.key_credential) need(credentials.get(body.key_credential), `there is no stored credential "${body.key_credential}"`);
+    return models.save({ id: body.id, provider: body.provider, base_url: body.base_url.replace(/\/$/, ""), model: body.model, key_credential: body.key_credential || "",
+      context_tokens: Number(body.context_tokens) || 65536, extra_body: body.extra_body && typeof body.extra_body === "object" ? body.extra_body : {},
+      ...(body.extra_headers && typeof body.extra_headers === "object" ? { extra_headers: Object.fromEntries(Object.entries(body.extra_headers).map(([name, value]) => [name, String(value)])) } : {}) });
+  }],
+  ["DELETE", /^\/api\/models\/([\w.-]+)$/, ({ params }) => { need(models.all().length > 1, "this is the only model"); models.drop(params[0]); return { removed: params[0] }; }],
+  ["POST", /^\/api\/settings$/, ({ body }) => {
+    for (const key of ["clearance_model", "signal_model"] as const) if (body[key] !== undefined) { need(models.get(body[key]), `there is no model "${body[key]}"`); put("setting", key, { id: body[key] }); }
+    // The model that reviews extensions and looks at "cleared" requests is the default deciding agent's.
+    const reviewer = decidingAgents.get(DEFAULT_DECIDING_AGENT);
+    if (body.clearance_model !== undefined && reviewer) decidingAgents.save({ ...reviewer, model: body.clearance_model });
+    if (body.stt_url !== undefined) { need(/^https?:\/\//.test(body.stt_url), "stt_url must be an http address"); put("setting", "stt_url", { value: body.stt_url }); }
+    emit("settings.changed", `The user changed the settings: ${Object.keys(body).join(", ")}`, {}, body);
+    return snapshot().settings;
+  }],
+
+  // The cockpit on the user's other devices. Only this computer's own browser may open that door; any device may close it.
+  ["GET", /^\/api\/other-devices$/, ({ door }) => ({
+    ...otherDevicesInBrief(), asked_from: door,
+    // The link carries the token, so it is handed out on request and never rides along in the state.
+    link: otherDevices.open ? `https://${otherDevices.open.address}:${otherDevices.open.port}/#token=${tokenForOtherDevices()}` : "",
+  })],
+  ["POST", /^\/api\/other-devices$/, async ({ body, door }) => {
+    need(typeof body.on === "boolean", "on must be true or false");
+    need(!body.on || door === "this computer", "you can open the cockpit to other devices only from the browser of this computer", 403);
+    put("setting", "other_devices", { value: body.on });
+    if (body.on) await openTheDoorForOtherDevices(); else await closeTheDoorForOtherDevices();
+    emit("settings.other_devices", body.on
+      ? (otherDevices.open ? `Other devices can now open the cockpit at https://${otherDevices.open.address}:${otherDevices.open.port}` : `The Demiurge could not open the cockpit to other devices: ${otherDevices.problem}`)
+      : "The cockpit is closed to other devices", {}, { on: body.on, asked_from: door, problem: otherDevices.problem });
+    announceChange("setting", "other_devices");
+    return otherDevicesInBrief();
+  }],
+  ["POST", /^\/api\/other-devices\/forget$/, ({ door }) => {
+    forgetOtherDevices();
+    emit("settings.other_devices_forgotten", "The Demiurge forgot all the other devices. A device must use the new link to open the cockpit again", {}, { asked_from: door });
+    dropOtherDevices();
+    return otherDevicesInBrief();
+  }],
+
+  // Which workcells need the user, and how the user is told.
+  ["POST", /^\/api\/attention\/seen$/, ({ body }) => ({ marked_seen: markSeen(typeof body.cell === "string" && body.cell ? body.cell : "all") })],
+  ["POST", /^\/api\/attention\/ways$/, ({ body }) => {
+    const ways = setWaysToBeTold(body);
+    emit("settings.changed", `The user changed how the Demiurge sends alerts: ${Object.keys(body).join(", ")}`, {}, { keys: Object.keys(body) });
+    return ways;
+  }],
+  // A workcell's question to the user.
+  ["POST", /^\/api\/questions\/([\w-]+)\/answer$/, ({ params, body }) => answerQuestion(params[0], body.text)],
+  ["POST", /^\/api\/questions\/([\w-]+)\/close$/, ({ params }) => closeQuestion(params[0], "the user")],
+  ["POST", /^\/api\/attention\/test$/, async ({ body }) => ({ ways_out_of_the_cockpit: await tellATestAlert(URGENCIES.includes(body.urgency) ? body.urgency as Urgency : "now") })],
+
+  // Durable memory: notes in scopes, kept as a git repository outside every machine. Every change can be read back and undone.
+  ["GET", /^\/api\/memory$/, ({ query }) => {
+    const scope = query.get("scope") || undefined;
+    return { scopes: listScopes(), notes: readNotes(scope ? [scope] : listScopes().map((s) => s.scope)), history: memoryHistory({ scope, limit: Math.min(500, Number(query.get("limit")) || 80) }) };
+  }],
+  ["GET", /^\/api\/memory\/changes\/([0-9a-f]{7,40})$/, ({ params }) => memoryChange(params[0])],
+  ["POST", /^\/api\/memory\/notes$/, ({ body }) => {
+    need(typeof body.text === "string" && body.text.trim(), "a note needs a text");
+    return writeNote({ scope: checkScope(body.scope || USER_SCOPE), name: typeof body.name === "string" ? body.name : undefined, text: body.text }, "user");
+  }],
+  ["POST", /^\/api\/memory\/notes\/remove$/, ({ body }) => removeNote(checkScope(body.scope), String(body.name ?? ""), "user")],
+  ["POST", /^\/api\/memory\/undo$/, ({ body }) => undoMemoryChange(String(body.commit ?? ""))],
+  ["POST", /^\/api\/memory\/restore$/, ({ body }) => restoreScope(checkScope(body.scope), String(body.commit ?? ""), "user", body.after === true)],
+
+  // Memory stores of every kind: notes, associative stores, folders of markdown files. One list, and each store can be
+  // attached to many workcells. The notes routes above stay; a store of notes is read and written through them.
+  ["GET", /^\/api\/memory-stores$/, () => ({ kinds: kindsOfStore(), stores: listMemoryStores() })],
+  ["POST", /^\/api\/memory-stores$/, ({ body }) => createMemoryStore(body, "user")],
+  ["GET", /^\/api\/memory-stores-visualizer\/(index\.js|style\.css)$/, async ({ params }) => ({ text: await textFromTheMemoryService(`/visualizer/${params[0]}`) })],
+  ["GET", /^\/api\/memory-stores\/([^/]+)$/, ({ params }) => detailsOfStore(params[0])],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/remove$/, ({ params }) => removeMemoryStore(params[0])],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/rename$/, ({ params, body }) => renameMemoryStore(params[0], body.name)],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/attach$/, ({ params, body }) => {
+    need(cells.get(String(body.cell ?? "")), "there is no such workcell", 404);
+    return attachStore(String(body.cell), params[0], { ...(body.tools !== undefined ? { tools: body.tools } : {}), ...(body.captures !== undefined ? { captures: body.captures } : {}), ...(body.injects !== undefined ? { injects: body.injects } : {}) }, "user");
+  }],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/detach$/, ({ params, body }) => { need(cells.get(String(body.cell ?? "")), "there is no such workcell", 404); return detachStore(String(body.cell), params[0]); }],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/tool$/, async ({ params, body }) => ({ result: await useToolOfStore(params[0], String(body.tool ?? ""), body.arguments && typeof body.arguments === "object" ? body.arguments : {}, "user") })],
+  ["GET", /^\/api\/memory-stores\/([^/]+)\/changes\/([0-9a-f]{7,40})$/, ({ params }) => changeOfStore(params[0], params[1])],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/put-back$/, ({ params, body }) => putStoreBack(params[0], String(body.commit ?? ""), body.after === true, "user")],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/consolidate$/, ({ params }) => consolidateStore(params[0])],
+  ["GET", /^\/api\/memory-stores\/([^/]+)\/settings$/, ({ params }) => settingsOfStore(params[0])],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/settings$/, ({ params, body }) => { need(body.values && typeof body.values === "object", "give the values to change"); return settingsOfStore(params[0], body.values); }],
+  ["GET", /^\/api\/memory-stores\/([^/]+)\/files\/read$/, ({ params, query }) => readFileOfStore(params[0], query.get("file"))],
+  ["GET", /^\/api\/memory-stores\/([^/]+)\/files\/search$/, ({ params, query }) => ({ lines: searchFilesOfStore(params[0], query.get("text")) })],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/files\/write$/, ({ params, body }) => writeFileOfStore(params[0], body.file, body.text, "user")],
+  ["GET", /^\/api\/memory-stores\/([^/]+)\/view\/(.+)$/, ({ params, query }) => { const passed = new URLSearchParams(query); passed.delete("token"); return visualizerOfStore(params[0], "GET", params[1], passed.toString(), undefined); }],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/view\/(.+)$/, ({ params, body }) => visualizerOfStore(params[0], "POST", params[1], "", body)],
+
+  ["GET", /^\/api\/extensions\/([\w-]+)$/, ({ params }) => {
+    const extension = extensions.get(params[0]); need(extension, "there is no such extension", 404);
+    const { dir: _dir, ...rest } = extension!;
+    return { ...rest, source: readFiles(extension!), submitted_by: extension!.submitted_by_cell ? cells.get(extension!.submitted_by_cell)?.name ?? null : null };
+  }],
+  ["POST", /^\/api\/extensions\/([\w-]+)\/review$/, ({ params }) => {
+    need(extensions.get(params[0]), "there is no such extension", 404);
+    void reviewExtension(params[0]).catch((error) => emit("extension.review_failed", `The review of ${params[0]} failed: ${String(error.message || error).slice(0, 200)}`, {}, { extension_id: params[0] }));
+    return { reviewing: params[0] };
+  }],
+  ["POST", /^\/api\/extensions\/([\w-]+)\/install$/, async ({ params, body }) => {
+    const { dir: _dir, ...rest } = await installExtension(params[0], { gates: body.gates, grant_to_existing_cells: body.grant_to_existing_cells, despite_rejection: body.despite_rejection === true, note: body.note });
+    return rest;
+  }],
+  ["POST", /^\/api\/extensions\/([\w-]+)\/reject$/, async ({ params, body }) => {
+    const extension = extensions.get(params[0]); need(extension && extension.state !== "installed", "there is no such draft", 404);
+    extension!.state = "rejected"; extensions.save(extension!);
+    await removeExtension(params[0], String(body.note || "the user rejected it"));
+    return { rejected: params[0] };
+  }],
+  ["POST", /^\/api\/extensions\/([\w-]+)\/uninstall$/, async ({ params }) => { await removeExtension(params[0]); return { uninstalled: params[0] }; }],
+  ["DELETE", /^\/api\/extensions\/([\w-]+)$/, ({ params }) => { deleteExtensionRecord(params[0]); return { removed: params[0] }; }],
+];
+
+// Speech is turned into text by a speech-to-text server on this computer; the text then goes through the signal
+// compiler like anything typed. The audio is not kept.
+async function transcribe(request: IncomingMessage): Promise<{ text: string }> {
+  const audio = await readBody(request, 30 * 1024 * 1024);
+  need(audio.length > 200, "there is no audio");
+  const form = new FormData();
+  const type = String(request.headers["content-type"] || "audio/wav");
+  form.append("file", new Blob([new Uint8Array(audio)], { type }), type.includes("webm") ? "speech.webm" : type.includes("ogg") ? "speech.ogg" : "speech.wav");
+  form.append("model", "whisper-1");
+  form.append("response_format", "json");
+  const url = setting("stt_url", DEFAULT_STT);
+  const response = await fetch(url, { method: "POST", body: form, signal: AbortSignal.timeout(60_000) }).catch((error) => { throw new Refusal(502, `the speech-to-text server at ${url} did not answer (${error.message})`); });
+  const text = await response.text();
+  need(response.ok, `the speech-to-text server answered ${response.status}: ${text.slice(0, 200)}`, 502);
+  try { return { text: String(JSON.parse(text).text ?? "").trim() }; } catch { return { text: text.trim() }; }
+}
+
+// ---- the server ------------------------------------------------------------------------------------------------------------
+
+function readBody(request: IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((resolveBody, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    request.on("data", (chunk: Buffer) => { size += chunk.length; if (size > limit) { reject(new Refusal(413, "the request is too large")); request.destroy(); } else chunks.push(chunk); });
+    request.on("end", () => resolveBody(Buffer.concat(chunks)));
+    request.on("error", reject);
+  });
+}
+
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json", ".woff2": "font/woff2", ".ico": "image/x-icon", ".map": "application/json" };
+
+function serveUi(path: string, response: ServerResponse, secure = false): void {
+  let file = resolve(UI_DIRECTORY, "." + (path === "/" ? "/index.html" : path));
+  if (!file.startsWith(UI_DIRECTORY + sep) || !existsSync(file) || !statSync(file).isFile()) file = join(UI_DIRECTORY, "index.html");
+  if (!existsSync(file)) {
+    response.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
+    response.end("The cockpit of Shellfiend is not built. Run: npm run build:ui\n");
+    return;
+  }
+  response.writeHead(200, {
+    "Content-Type": TYPES[extname(file)] ?? "application/octet-stream", "Cache-Control": file.endsWith(".html") ? "no-store" : "public, max-age=31536000, immutable",
+    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+    // One page is made to be shown in a frame of the cockpit: the view of what a memory store holds. No other page is.
+    "X-Frame-Options": file === join(UI_DIRECTORY, "memory-visualizer.html") ? "SAMEORIGIN" : "DENY",
+    ...(secure ? { "Strict-Transport-Security": "max-age=86400" } : {}),
+  });
+  createReadStream(file).pipe(response);
+}
+
+/** Sockets held open by other devices; closed when those devices are forgotten or their door shuts. */
+let dropOtherDevices: () => void = () => {};
+
+export function startApi(): Promise<{ url: string; token: string }> {
+  const bind = process.env.SHELLFIEND_BIND || "127.0.0.1";
+  const port = Number(process.env.SHELLFIEND_PORT) || 8666;
+  const token = sessionToken();
+  thisPortIsTheControlPlanes(port);
+  const same = (given: string, kept: string): boolean => given.length === kept.length && timingSafeEqual(Buffer.from(given), Buffer.from(kept));
+  // A page from elsewhere can make this browser send requests here, but it cannot set our Host, cannot be our Origin
+  // and does not know the token. Each door has its own hosts, origins and token; neither accepts the other's.
+  const doors: Record<Door, { hosts: Set<string>; origins: Set<string>; token: () => string }> = {
+    "this computer": { hosts: new Set([`127.0.0.1:${port}`, `localhost:${port}`, `${bind}:${port}`]), origins: new Set(), token: () => token },
+    "other devices": { hosts: new Set(), origins: new Set(), token: tokenForOtherDevices },
+  };
+  for (const host of doors["this computer"].hosts) doors["this computer"].origins.add(`http://${host}`);
+  if (process.env.SHELLFIEND_DEV_ORIGIN) doors["this computer"].origins.add(process.env.SHELLFIEND_DEV_ORIGIN);
+  const admit = (door: Door, request: IncomingMessage, url: URL): string | null => {
+    if (!doors[door].hosts.has(String(request.headers.host).toLowerCase())) return "this address is not an address of the Demiurge";
+    const origin = request.headers.origin;
+    if (origin && !doors[door].origins.has(origin.toLowerCase())) return "the Demiurge does not accept requests from other sites";
+    const given = String(request.headers.authorization || "").replace(/^Bearer /, "") || url.searchParams.get("token") || "";
+    return same(given, doors[door].token()) ? null : "the session token is missing or incorrect";
+  };
+
+  const answer = (door: Door) => async (request: IncomingMessage, response: ServerResponse) => {
+    const url = new URL(request.url || "/", "http://control");
+    if (!url.pathname.startsWith("/api/")) {
+      if (!doors[door].hosts.has(String(request.headers.host).toLowerCase())) { response.writeHead(403).end("incorrect host"); return; }
+      // The authority that signed this door's certificate, for a device whose owner wants the warning gone. It is public by nature.
+      if (door === "other devices" && url.pathname === "/shellfiend-certificate-authority.crt" && otherDevices.open) {
+        response.writeHead(200, { "Content-Type": "application/x-x509-ca-cert", "Content-Disposition": 'attachment; filename="shellfiend-certificate-authority.crt"', "Cache-Control": "no-store" });
+        response.end(otherDevices.open.certificate.authority);
+        return;
+      }
+      serveUi(url.pathname, response, door === "other devices");
+      return;
+    }
+    const send = (status: number, value: unknown) => {
+      const text = JSON.stringify(value ?? null);
+      response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      response.end(text);
+    };
+    try {
+      const refused = admit(door, request, url);
+      if (refused) throw new Refusal(refused.includes("token") ? 401 : 403, refused);
+      if (request.method === "POST" && url.pathname === "/api/voice/transcribe") { send(200, await transcribe(request)); return; }
+      for (const [method, pattern, handler] of routes) {
+        const match = request.method === method ? pattern.exec(url.pathname) : null;
+        if (!match) continue;
+        let body: any = {};
+        if (method !== "GET") {
+          const raw = (await readBody(request, 4 * 1024 * 1024)).toString("utf8");
+          try { body = raw ? JSON.parse(raw) : {}; } catch { throw new Refusal(400, "the request body is not JSON"); }
+          need(body && typeof body === "object" && !Array.isArray(body), "the request body must be a JSON object");
+        }
+        send(200, await handler({ params: match.slice(1).map(decodeURIComponent), query: url.searchParams, body, request, door }));
+        return;
+      }
+      throw new Refusal(404, `there is nothing at ${request.method} ${url.pathname}`);
+    } catch (error) {
+      const status = error instanceof Refusal ? error.status : 400;
+      if (!(error instanceof Refusal)) console.error("api", request.method, url.pathname, (error as Error).message);
+      send(status, { error: String((error as Error).message || error) });
+    }
+  };
+
+  // Two kinds of socket: one stream of everything that happens, and a terminal per workcell.
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  const watchers = new Set<WebSocket>();
+  const fromOtherDevices = new Set<WebSocket>();
+  dropOtherDevices = () => { for (const socket of fromOtherDevices) socket.close(1008, "this device was forgotten"); };
+  const broadcast = (message: unknown) => { const text = JSON.stringify(message); for (const socket of watchers) if (socket.readyState === socket.OPEN) socket.send(text); };
+  onEvent((event) => broadcast({ kind: "event", event }));
+  onLive((message) => broadcast({ kind: "live", ...message }));
+  const pending = new Set<string>();
+  onChange((what) => {
+    // Many records change in a burst; tell the UI once that its picture is stale.
+    if (pending.size === 0) setTimeout(() => { broadcast({ kind: "change", what: [...pending] }); pending.clear(); }, 120);
+    pending.add(what);
+  });
+  const upgrade = (door: Door) => (request: IncomingMessage, socket: import("node:stream").Duplex, head: Buffer) => {
+    const url = new URL(request.url || "/", "http://control");
+    const terminal = /^\/api\/cells\/([\w-]+)\/terminal$/.exec(url.pathname);
+    if (admit(door, request, url) || (url.pathname !== "/api/stream" && !terminal)) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
+    sockets.handleUpgrade(request, socket, head, (ws) => {
+      if (door === "other devices") { fromOtherDevices.add(ws); ws.on("close", () => fromOtherDevices.delete(ws)); }
+      if (terminal) {
+        const cell = cells.get(terminal[1]);
+        if (!cell) { ws.close(1008, "there is no such workcell"); return; }
+        void attachTerminal(ws, cell).catch((error) => ws.close(1011, String(error.message || error).slice(0, 100)));
+        return;
+      }
+      watchers.add(ws);
+      ws.on("close", () => watchers.delete(ws));
+      ws.on("error", () => watchers.delete(ws));
+    });
+  };
+
+  const server = createServer(answer("this computer"));
+  server.on("upgrade", upgrade("this computer"));
+
+  openTheDoorForOtherDevices = async () => {
+    await closeTheDoorForOtherDevices();
+    otherDevices.problem = "";
+    try {
+      const address = await addressOnTheLocalNetwork();
+      if (!address) throw new Error("this computer has no address on a local network at this time");
+      const certificate = await certificateFor(address);
+      const door = doors["other devices"];
+      door.hosts.clear(); door.origins.clear();
+      for (const name of [address, ...namesOfThisComputer()]) { door.hosts.add(`${name}:${port}`); door.origins.add(`https://${name}:${port}`); }
+      const secure: Server = createSecureServer({ key: certificate.key, cert: certificate.chain, minVersion: "TLSv1.2" }, answer("other devices"));
+      secure.on("upgrade", upgrade("other devices"));
+      // Its own address and nothing wider: listening on every interface would also listen on the networks machines live on.
+      await new Promise<void>((opened, failed) => { secure.once("error", failed); secure.listen(port, address, () => { secure.off("error", failed); opened(); }); });
+      secure.on("error", (error) => console.error("the door for other devices", error.message));
+      otherDevices.open = {
+        address, port, certificate,
+        close: () => new Promise<void>((closed) => { dropOtherDevices(); secure.close(() => closed()); secure.closeAllConnections(); }),
+      };
+      theCockpitIsAt({ on_the_local_network: `https://${address}:${port}` });
+    } catch (error) {
+      otherDevices.problem = String((error as Error).message || error);
+    }
+  };
+
+  return new Promise((resolveStart, reject) => {
+    server.once("error", reject);
+    server.listen(port, bind, async () => {
+      const here = `http://${bind === "0.0.0.0" ? "127.0.0.1" : bind}:${port}`;
+      theCockpitIsAt({ on_this_computer: here });
+      if (setting("other_devices", false) || process.env.SHELLFIEND_OTHER_DEVICES === "1") await openTheDoorForOtherDevices();
+      resolveStart({ url: `${here}/#token=${token}`, token });
+    });
+  });
+}

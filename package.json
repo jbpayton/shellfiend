@@ -1,0 +1,24 @@
+{
+  "name": "shellfiend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shellfiend: Doomroom Overdrive. A visual control plane for agentic work.",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/main.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 \"tests/*.test.ts\"",
+    "build:images": "docker build -t shellfiend-machine:dev machine && docker build -t shellfiend-proxy:dev proxy",
+    "build:ui": "cd ui && npm run build"
+  },
+  "dependencies": {
+    "dockerode": "^4.0.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/dockerode": "^3.3.31",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.12",
+    "typescript": "^5.6.0"
+  }
+}

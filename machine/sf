@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""sf: how a workcell crosses a boundary on purpose.
+
+Everything this tool does is one HTTP request to http://shellfiend.internal/, a name that only exists at the
+machine's egress proxy. The control plane on the other side checks the workcell's grants, runs the gate for
+the capability (free, logged, cleared by a reviewing agent, human approval, or never) and answers with JSON.
+A call that needs approval simply takes as long as the approval takes.
+
+  sf caps                               list the capabilities this workcell has and how each is gated
+  sf whoami                             this workcell's boundary: network profile, credentials, gates
+  sf call <capability> [key=value ...]  use a capability; values are strings unless they parse as JSON
+      --json '{"key": ...}'             pass all arguments as one JSON object
+      --file key=path                   pass the contents of a file as the value of key
+  sf status "what I am doing"           shorthand for: sf call status.report text="..."
+  sf extension new <name>               start an extension: a directory with a manifest, an adapter and a test
+  sf extension submit <directory>       send it for testing and review; the user decides whether to install it
+"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+BASE = "http://shellfiend.internal"
+
+
+def request(method, path, payload=None):
+    proxy = os.environ.get("http_proxy") or os.environ.get("HTTP_PROXY")
+    if not proxy:
+        sys.exit("sf: no http_proxy in the environment; run from a login shell (bash -l) inside a Shellfiend machine")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy}))
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(BASE + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with opener.open(req, timeout=None) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+    except Exception as e:
+        sys.exit(f"sf: could not reach the control plane through the proxy: {e}")
+
+
+def show(status, body):
+    try:
+        parsed = json.loads(body)
+        print(parsed if isinstance(parsed, str) else json.dumps(parsed, indent=2))
+        ok = status < 400 and not (isinstance(parsed, dict) and parsed.get("status") in ("denied", "error"))
+    except ValueError:
+        print(body)
+        ok = status < 400
+    sys.exit(0 if ok else 1)
+
+
+MANIFEST = """{
+  "name": "NAME",
+  "version": "0.1.0",
+  "description": "What this integration is for, in one or two sentences.",
+  "capabilities": [
+    {
+      "name": "NAME.lookup",
+      "description": "What one call does, concretely.",
+      "arguments": {"query": "what to look up"},
+      "risk": "read_only",
+      "command": "python3 adapter.py NAME.lookup"
+    }
+  ],
+  "network": {"hosts": ["api.example.com"]},
+  "credentials": [],
+  "test": "python3 test_adapter.py"
+}
+"""
+
+ADAPTER = '''#!/usr/bin/env python3
+"""NAME: adapter.
+
+One call is one process. The call arrives as JSON on stdin: {"arguments": {...}, "caller": {...}}.
+Print exactly one JSON value on stdout; anything on stderr goes to a log. Exit non-zero to report failure.
+
+This code runs in a machine of its own. It can reach only the hosts listed in manifest.json. A credential named
+in the manifest arrives as an environment variable holding a placeholder (for a credential "example":
+$EXAMPLE_TOKEN); send the placeholder in the Authorization header and the real value is put in at the boundary.
+"""
+import json
+import sys
+import urllib.parse
+import urllib.request
+
+
+def lookup(arguments):
+    query = str(arguments["query"])
+    url = "https://api.example.com/search?" + urllib.parse.urlencode({"q": query})
+    with urllib.request.urlopen(url, timeout=30) as response:
+        return json.load(response)
+
+
+CAPABILITIES = {"NAME.lookup": lookup}
+
+if __name__ == "__main__":
+    call = json.load(sys.stdin)
+    print(json.dumps(CAPABILITIES[sys.argv[1]](call.get("arguments", {}))))
+'''
+
+TEST = '''#!/usr/bin/env python3
+"""Tests for NAME. They run in the extension's own machine before review, with only the manifest's hosts reachable."""
+import json
+
+import adapter
+
+
+def test_capabilities_match_the_manifest():
+    with open("manifest.json") as f:
+        declared = {c["name"] for c in json.load(f)["capabilities"]}
+    assert declared == set(adapter.CAPABILITIES), (declared, set(adapter.CAPABILITIES))
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            test()
+            print("ok", name)
+'''
+
+README = """# NAME
+
+What this extension is for, which capabilities it adds and what each one sends where.
+
+Risk classes for a capability: read_only, write_local, write_external, user_visible, destructive,
+production_impacting, financial, credential_impacting. Declare the highest one that applies.
+"""
+
+SKIP_DIRECTORIES = {".git", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache"}
+
+
+def extension(rest):
+    if len(rest) < 2 or rest[0] not in ("new", "submit"):
+        sys.exit("usage: sf extension new <name>   |   sf extension submit <directory>")
+    if rest[0] == "new":
+        name = rest[1]
+        if os.path.exists(name):
+            sys.exit(f"sf extension new: {name} already exists")
+        os.makedirs(name)
+        for filename, text in (("manifest.json", MANIFEST), ("adapter.py", ADAPTER), ("test_adapter.py", TEST), ("README.md", README)):
+            with open(os.path.join(name, filename), "w", encoding="utf-8") as f:
+                f.write(text.replace("NAME", name))
+        print(f"Created {name}/ with manifest.json, adapter.py, test_adapter.py and README.md.\n"
+              f"Edit them, run the test (cd {name} && python3 test_adapter.py), then: sf extension submit {name}")
+        sys.exit(0)
+    root, files = rest[1], {}
+    if not os.path.isfile(os.path.join(root, "manifest.json")):
+        sys.exit(f"sf extension submit: {root}/manifest.json not found")
+    for directory, subdirectories, names in os.walk(root):
+        subdirectories[:] = [d for d in subdirectories if d not in SKIP_DIRECTORIES and not d.startswith(".")]
+        for filename in sorted(names):
+            if filename.endswith((".pyc", ".log")) or filename.startswith("."):
+                continue
+            path = os.path.join(directory, filename)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    files[os.path.relpath(path, root)] = f.read()
+            except UnicodeDecodeError:
+                sys.exit(f"sf extension submit: {path} is not a text file; an extension is source code only")
+    show(*request("POST", "/call/extension.submit", {"files": files}))
+
+
+def main(argv):
+    if not argv or argv[0] in ("help", "-h", "--help"):
+        print(__doc__)
+        return
+    command, rest = argv[0], argv[1:]
+    if command == "caps":
+        show(*request("GET", "/caps"))
+    if command == "whoami":
+        show(*request("GET", "/whoami"))
+    if command == "status":
+        show(*request("POST", "/call/status.report", {"text": " ".join(rest)}))
+    if command == "extension":
+        extension(rest)
+    if command == "call":
+        if not rest:
+            sys.exit("sf call: which capability? See: sf caps")
+        capability, args, i = rest[0], {}, 1
+        while i < len(rest):
+            word = rest[i]
+            if word == "--json":
+                args.update(json.loads(rest[i + 1])); i += 2; continue
+            if word == "--file":
+                key, _, path = rest[i + 1].partition("=")
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    args[key] = f.read()
+                i += 2; continue
+            key, sep, value = word.partition("=")
+            if not sep:
+                sys.exit(f"sf call: expected key=value, got {word!r}")
+            try:
+                args[key] = json.loads(value)
+            except ValueError:
+                args[key] = value
+            i += 1
+        show(*request("POST", "/call/" + capability, args))
+    sys.exit(f"sf: unknown command {command!r}; try: sf help")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

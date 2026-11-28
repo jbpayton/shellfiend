@@ -1,0 +1,17 @@
+/* The page in the frame that shows what an associative memory store holds. The engine's stylesheet reads the colours
+   and fonts of its host from these variables, so the view has the theme of the cockpit. */
+:root {
+  --midground: var(--text); --background-base: var(--ground); --color-card: var(--panel); --color-border: var(--line);
+  --color-muted-foreground: var(--dim); --font-sans: var(--sans); --theme-font-sans: var(--sans); --font-mono: var(--mono);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: var(--ground); color: var(--text); font: 13px/1.45 var(--sans); }
+/* The name of the store is in the head of the page that holds this frame. */
+.sm .sm-title { display: none; }
+.sm { padding: 2px 2px 24px; }
+.host-says { padding: 24px 4px; color: var(--dim); }
+.host-says.bad { color: var(--bad); }
+
+/* The words for the role of a model are longer here than in the engine's own page. */
+/* The engine's styles load after this file, so the rule is written to win over the engine's rule for the same class. */
+.sm-model-role.sm-model-role { width: 96px; white-space: nowrap; }

@@ -1,0 +1,65 @@
+/* The colours and fonts of each theme. The cockpit reads them, and so does the page that shows what a memory store holds. */
+:root {
+  --sans: "IBM Plex Sans", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace; --display: "Barlow Condensed", "IBM Plex Sans", sans-serif;
+  --rail: 204px; --dock: 372px; --gap: 12px; --pad: 16px; --radius: 3px;
+  --run: #5aa9ff; --wait: #f2b53a; --model: #b08cff; --done: #3fcf8e; --bad: #ff5d62; --still: #8a93a3;
+  --on-status: #0b0c0e; --shadow: #000a;
+  color-scheme: dark;
+}
+/* Doomroom, the default: red on black. "Stopped or refused" moves from red to rose so it is not taken for the accent. */
+:root, :root[data-theme="doomroom"] {
+  --ground: #070506; --panel: #0d0a0b; --raised: #151011; --raised-2: #1d1617; --line: #271b1d; --line-2: #3a272a;
+  --text: #e6dedd; --dim: #9d8f90; --faint: #6a5b5d;
+  --accent: #ff2e2e; --accent-hot: #ff5a4f; --accent-ink: #130203;
+ 
+}
+/* Red is the accent here, so what went wrong is told in rose. Only in this theme: the others keep red for it. */
+:root:not([data-theme]), :root[data-theme="doomroom"] { --bad: #ff5c9d; --wait: #f5b93b; }
+/* Common: dark, white accents. */
+:root[data-theme="common"] {
+  --ground: #08090a; --panel: #0e0f11; --raised: #151619; --raised-2: #1b1d20; --line: #232529; --line-2: #33363b;
+  --text: #dcdde0; --dim: #90949b; --faint: #5e626a;
+  --accent: #f4f4f2; --accent-hot: #ffffff; --accent-ink: #0b0c0e;
+}
+/* Magic: green accents. "Done" moves from green to teal. */
+:root[data-theme="magic"] {
+  --ground: #050806; --panel: #0a0e0b; --raised: #101612; --raised-2: #161d18; --line: #1c261f; --line-2: #29382e;
+  --text: #dbe2dc; --dim: #8c9a90; --faint: #5a675e;
+  --accent: #36e06c; --accent-hot: #6bf193; --accent-ink: #021006;
+  --done: #3fd2d2; --run: #6f9bff;
+}
+/* Rare: blue accents. "Working on its own" moves from blue to cyan. */
+:root[data-theme="rare"] {
+  --ground: #05070b; --panel: #0a0d13; --raised: #10141c; --raised-2: #161b25; --line: #1b2230; --line-2: #293347;
+  --text: #dadfe8; --dim: #8b94a6; --faint: #596173;
+  --accent: #4d8dff; --accent-hot: #7eadff; --accent-ink: #020814;
+  --run: #37d6e8;
+}
+/* Epic: purple accents. "A model is judging it" moves from violet to pink. */
+:root[data-theme="epic"] {
+  --ground: #07050b; --panel: #0d0a13; --raised: #14101c; --raised-2: #1b1625; --line: #231c30; --line-2: #342947;
+  --text: #dfdae8; --dim: #958ba6; --faint: #625973;
+  --accent: #a866ff; --accent-hot: #c497ff; --accent-ink: #0b0316;
+  --model: #ff86cf;
+}
+/* Legendary: gold accents. "Waiting for a person" moves from amber to orange. */
+:root[data-theme="legendary"] {
+  --ground: #080705; --panel: #0e0c09; --raised: #16130e; --raised-2: #1d1913; --line: #262017; --line-2: #393022;
+  --text: #e5dfd3; --dim: #9c9383; --faint: #686053;
+  --accent: #f3c24a; --accent-hot: #ffd978; --accent-ink: #140e01;
+  --wait: #ff8a3c;
+}
+/* High Heavens: the light one, with silver. Every status colour is its darker self so it reads on white. */
+:root[data-theme="high-heavens"] {
+  --ground: #e9ecf0; --panel: #f6f7f9; --raised: #ffffff; --raised-2: #eef0f4; --line: #d5d9e0; --line-2: #b9c0cb;
+  --text: #1b2028; --dim: #566070; --faint: #8891a0;
+  --accent: #4b5667; --accent-hot: #333c4a; --accent-ink: #ffffff;
+  --run: #1d6fe0; --wait: #b56a00; --model: #7a48d8; --done: #12855a; --bad: #cf2f3a; --still: #6a7482;
+  --on-status: #ffffff; --shadow: #1b202838;
+  color-scheme: light;
+}
+:root {
+  --accent-dim: color-mix(in srgb, var(--accent) 12%, transparent);
+  --run-bg: color-mix(in srgb, var(--run) 10%, transparent); --wait-bg: color-mix(in srgb, var(--wait) 10%, transparent); --model-bg: color-mix(in srgb, var(--model) 10%, transparent);
+  --done-bg: color-mix(in srgb, var(--done) 9%, transparent); --bad-bg: color-mix(in srgb, var(--bad) 10%, transparent);
+}

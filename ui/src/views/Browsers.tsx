@@ -1,0 +1,193 @@
+// The browser wall: what each workcell's browser shows, labelled with what that page can be trusted with, and a way
+// to take the mouse and keyboard of one of them. The browsers run inside the machines; this only shows pictures.
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { BrowserFrame, Cell, Machine } from "../api.ts";
+import { get, post } from "../api.ts";
+import { go, say, useStore } from "../store.ts";
+import { Button, Credentials, Empty, Icon, Profile, Seal, StateMark, Sure, ago, legsOfCell, useTick } from "../bits.tsx";
+
+/** What kind of page this is, from its address alone. */
+function trustOf(url: string | undefined): { tone: string; label: string; says: string } {
+  if (!url || url === "about:blank") return { tone: "", label: "blank page", says: "Nothing is loaded." };
+  try {
+    const at = new URL(url);
+    if (at.protocol === "file:") return { tone: "good", label: "local file", says: "A file inside the machine." };
+    if (/^(localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(at.hostname)) return { tone: "good", label: "local preview", says: "A server in this machine sends this page. The workcells on the machine wrote what it shows." };
+    return { tone: "wait", label: "untrusted public web", says: `${at.hostname} is on the public web. Text on this page can try to give instructions to the agent.` };
+  } catch {
+    return { tone: "wait", label: "untrusted", says: "The Demiurge cannot read the address." };
+  }
+}
+
+function useVisible<T extends HTMLElement>(): [React.RefObject<T>, boolean] {
+  const ref = useRef<T>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!ref.current || typeof IntersectionObserver === "undefined") { setVisible(true); return; }
+    const watcher = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { threshold: 0.05 });
+    watcher.observe(ref.current);
+    return () => watcher.disconnect();
+  }, []);
+  return [ref, visible];
+}
+
+const NAMED_KEYS = new Set(["Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"]);
+
+function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machine; driving: boolean; onDrive: (on: boolean) => void }) {
+  const [box, visible] = useVisible<HTMLElement>();
+  const [frame, setFrame] = useState<BrowserFrame | null>(null);
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState("");
+  const [address, setAddress] = useState("");
+  const [edited, setEdited] = useState(false);
+  const reading = useRef(false);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const typed = useRef({ text: "", timer: 0 });
+  const wheel = useRef({ dy: 0, timer: 0 });
+  const reachable = machine?.state === "running";
+  const working = cell.state === "running" || cell.state === "waiting";
+  const known = !!cell.browser || !!frame?.running;
+
+  const read = useCallback(async () => {
+    if (reading.current || !reachable) return;
+    reading.current = true;
+    try { setFrame(await get<BrowserFrame>(`/api/cells/${cell.id}/browser`)); }
+    catch (error) { setProblem(say(error)); }
+    reading.current = false;
+  }, [cell.id, reachable]);
+
+  // One look when the tile comes into view; after that only while the agent is at work, or while a person is driving.
+  useEffect(() => { if (visible && cell.browser) void read(); }, [visible, cell.browser?.url, cell.browser?.at, read]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!visible || !known || !reachable || !(working || driving)) return;
+    const timer = window.setInterval(read, driving ? 2000 : 3500);
+    return () => window.clearInterval(timer);
+  }, [visible, known, reachable, working, driving, read]);
+  useEffect(() => { if (!edited) setAddress(frame?.url ?? cell.browser?.url ?? ""); }, [frame?.url, cell.browser?.url, edited]);
+
+  /** Commands go one after another, in the order they were made. */
+  const send = (command: string, args: unknown[] = [], label = "") => {
+    setBusy(label || command);
+    queue.current = queue.current.then(async () => {
+      try { await post(`/api/cells/${cell.id}/browser`, { command, args }); setProblem(""); }
+      catch (error) { setProblem(say(error)); }
+      if (command === "close") setFrame({ running: false, width: 1280, height: 800 }); else await read();
+      setBusy("");
+    });
+  };
+  const open = () => {
+    const to = address.trim();
+    if (!to) return;
+    setEdited(false);
+    send("open", [/^[a-z][a-z0-9+.-]*:/i.test(to) ? to : `https://${to}`], "opening");
+  };
+  const flushTyped = () => { const text = typed.current.text; typed.current.text = ""; window.clearTimeout(typed.current.timer); if (text) send("keys", [text], "typing"); };
+  const onKey = (event: React.KeyboardEvent) => {
+    if (!driving || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key.length === 1) {
+      event.preventDefault();
+      typed.current.text += event.key;
+      window.clearTimeout(typed.current.timer);
+      typed.current.timer = window.setTimeout(flushTyped, 350);
+    } else if (NAMED_KEYS.has(event.key)) {
+      event.preventDefault();
+      flushTyped();
+      send("press", [event.key], event.key);
+    }
+  };
+  const onClick = (event: React.MouseEvent<HTMLImageElement>) => {
+    if (!driving || !frame) { onDrive(true); return; }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = Math.round(((event.clientX - rect.left) / rect.width) * (frame.width || 1280));
+    const y = Math.round(((event.clientY - rect.top) / rect.height) * (frame.height || 800));
+    (event.currentTarget.parentElement as HTMLElement | null)?.focus();
+    send("click_at", [x, y], "clicking");
+  };
+  const onWheel = (event: React.WheelEvent) => {
+    if (!driving) return;
+    wheel.current.dy += event.deltaY;
+    window.clearTimeout(wheel.current.timer);
+    wheel.current.timer = window.setTimeout(() => { const dy = Math.round(wheel.current.dy); wheel.current.dy = 0; if (dy) send("scroll", [dy], "scrolling"); }, 180);
+  };
+
+  const url = frame?.url ?? cell.browser?.url;
+  const title = frame?.title ?? cell.browser?.title;
+  const trust = frame?.running || cell.browser ? trustOf(url) : { tone: "", label: "no browser", says: "This workcell has no browser open." };
+  const showing = frame?.running && frame.jpeg;
+  return (
+    <article ref={box} className={`tile ${driving ? "driving" : ""} trust-${trust.tone || "none"}`}>
+      <div className="tile-head">
+        <Seal legs={legsOfCell(cell)} level={cell.posture_level} size={22} />
+        <button type="button" className="card-name linklike" onClick={() => go("workcell", cell.id)} title="Open this workcell">{cell.name}</button>
+        <StateMark state={cell.state} />
+        <span className="grow" />
+        {busy && <span className="working small-text">{busy}</span>}
+        {showing && !driving && <Button small icon="terminal" onClick={() => onDrive(true)} title="Take the mouse and keyboard of this browser">Drive</Button>}
+        {driving && <Button small kind="primary" icon="x" onClick={() => onDrive(false)}>Release the browser</Button>}
+      </div>
+      <div className="tile-trust" title={trust.says}>
+        <span className={`chip ${trust.tone}`}>{trust.label}</span>
+        <span className="tile-labels"><Credentials names={cell.credentials} />{machine ? <Profile profile={machine.network.profile} /> : <span className="dim">machine gone</span>}</span>
+      </div>
+      {(driving || !showing) && reachable && (
+        <form className="tile-address" onSubmit={(event) => { event.preventDefault(); open(); }}>
+          {driving && <Button small icon="left" onClick={() => send("back", [], "going back")} title="Back" />}
+          <input className="input small mono" value={address} spellCheck={false} placeholder="https://… or http://localhost:8000/" onChange={(event) => { setAddress(event.target.value); setEdited(true); }} />
+          <button type="submit" className="button small" disabled={!address.trim() || !!busy}>{showing ? "Go" : "Open a browser"}</button>
+          {driving && <Button small icon="refresh" onClick={() => void read()} title="Look again" />}
+          {driving && <Sure small icon="x" sure="Close the browser" onConfirm={() => { onDrive(false); send("close", [], "closing"); }} title="Close the browser of this workcell" />}
+        </form>
+      )}
+      <div className={`tile-stage ${showing ? "" : "empty"}`} tabIndex={driving ? 0 : -1} onKeyDown={onKey} onWheel={onWheel}>
+        {showing
+          ? <img src={`data:image/jpeg;base64,${frame!.jpeg}`} alt={`The browser of ${cell.name}`} draggable={false} onClick={onClick} />
+          : <div className="tile-none">
+              <Icon name="globe" size={22} />
+              <span>{!reachable ? "The machine is not running. Thus the Demiurge cannot show its browser."
+                : cell.browser && !frame ? "Waiting for the picture"
+                : cell.browser ? "The browser that this workcell opened is closed."
+                : "No browser is open in this workcell."}</span>
+            </div>}
+      </div>
+      {driving && <div className="tile-driving-note"><span>Clicks, the wheel and keys go to this page. The timeline records them as yours.</span>
+        <span className="row tight">{["Enter", "Tab", "Backspace", "Escape"].map((key) => <Button key={key} small onClick={() => send("press", [key], key)}>{key}</Button>)}</span></div>}
+      {problem && <div className="tile-problem">{problem}</div>}
+      <div className="tile-foot">
+        <span className="mono tile-url" title={url}>{url || "no page"}</span>
+        {title && <span className="tile-title" title={title}>{title}</span>}
+        {cell.browser?.at && <span className="faint nowrap">{ago(cell.browser.at)}</span>}
+      </div>
+    </article>
+  );
+}
+
+export function BrowsersView() {
+  useTick(15000);
+  const snapshot = useStore((s) => s.snapshot);
+  const [driving, setDriving] = useState("");
+  const [all, setAll] = useState(false);
+  if (!snapshot) return <div className="view"><span className="working">Loading the records</span></div>;
+  const machineOf = (cell: Cell) => snapshot.machines.find((machine) => machine.id === cell.machine_id);
+  const cells = snapshot.cells.filter((cell) => !cell.extension_id);
+  const withBrowser = cells.filter((cell) => cell.browser);
+  const without = cells.filter((cell) => !cell.browser && machineOf(cell)?.state === "running");
+  const shown = [...withBrowser, ...(all || withBrowser.length === 0 ? without : [])];
+  return (
+    <div className="view">
+      <div className="view-head">
+        <h1>Browser wall</h1>
+        <span className="sub">The browser of each workcell runs in its machine. Its traffic goes through the proxy of the machine.</span>
+        <span className="grow" />
+        {withBrowser.length > 0 && without.length > 0 && (
+          <div className="segmented"><button type="button" className={all ? "" : "on"} onClick={() => setAll(false)}>With a browser · {withBrowser.length}</button><button type="button" className={all ? "on" : ""} onClick={() => setAll(true)}>All workcells · {cells.length}</button></div>
+        )}
+      </div>
+      {cells.length === 0 && <div className="panel"><Empty title="No workcells, so no browsers">Spawn a workcell. When its agent opens a page, the page shows here.
+        <div><Button kind="primary" onClick={() => go("spawn")}>Spawn workcells</Button></div></Empty></div>}
+      {cells.length > 0 && withBrowser.length === 0 && <div className="note" style={{ marginBottom: 12 }}>No workcell has a browser open. An agent opens one with the <span className="mono">browser</span> command. You can also open one on a tile below.</div>}
+      <div className="wall">
+        {shown.map((cell) => <Tile key={cell.id} cell={cell} machine={machineOf(cell)} driving={driving === cell.id} onDrive={(on) => setDriving(on ? cell.id : "")} />)}
+      </div>
+    </div>
+  );
+}

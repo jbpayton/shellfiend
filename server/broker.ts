@@ -1,0 +1,88 @@
+// The capability broker: the only way a workcell changes anything outside its machine other than by plain
+// network requests. A capability has a name, a description, a risk class and a handler that runs out here,
+// with whatever credentials it needs, after the workcell's gate for that capability has been passed.
+import { emit } from "./store.ts";
+import { passGate } from "./gates.ts";
+import { machines } from "./registry.ts";
+import type { Cell, Crossing, RiskClass, GateLevel } from "./types.ts";
+
+export interface Capability {
+  name: string;
+  description: string;
+  /** Argument names and what they mean, shown to the workcell by `sf caps`. */
+  arguments: Record<string, string>;
+  risk: RiskClass;
+  default_gate: GateLevel;
+  /** Say concretely what this call would do, for the approval prompt and the reviewer. */
+  describe(cell: Cell, args: Record<string, unknown>): { title: string; explanation: string; destination?: string; payload_sample?: string };
+  handle(cell: Cell, args: Record<string, unknown>): Promise<unknown>;
+  /** Extension capabilities carry the id of the extension that provides them. */
+  extension_id?: string;
+}
+
+const registry = new Map<string, Capability>();
+export function registerCapability(capability: Capability): void {
+  registry.set(capability.name, capability);
+}
+export function unregisterCapability(name: string): void {
+  registry.delete(name);
+}
+export function capability(name: string): Capability | undefined {
+  return registry.get(name);
+}
+export function allCapabilities(): Capability[] {
+  return [...registry.values()];
+}
+
+export interface CallResult { status: "ok" | "denied" | "error"; capability: string; result?: unknown; reason?: string; gate?: GateLevel; decided_by?: string }
+
+export async function callCapability(cell: Cell, name: string, args: Record<string, unknown>): Promise<CallResult> {
+  const where = { machine_id: cell.machine_id, cell_id: cell.id };
+  const definition = registry.get(name);
+  if (!definition) return { status: "denied", capability: name, reason: `There is no capability named "${name}". Run: sf caps` };
+  const configured = cell.capabilities[name];
+  if (!configured) {
+    emit("capability.denied", `${cell.name} asked for ${name}, but this workcell does not have it`, where, { capability: name });
+    return { status: "denied", capability: name, reason: `This workcell does not have "${name}". The user can grant it from the capability map.` };
+  }
+  let described;
+  try {
+    described = definition.describe(cell, args);
+  } catch (error) {
+    return { status: "error", capability: name, reason: String((error as Error).message || error) };
+  }
+  const crossing: Crossing = {
+    key: `capability:${name}`, kind: name.startsWith("memory.") ? "memory" : name.startsWith("extension.") ? "extension" : "capability",
+    title: described.title, explanation: described.explanation, risk: definition.risk, destination: described.destination,
+    payload_sample: described.payload_sample, details: { capability: name, arguments: redactLong(args) },
+  };
+  if (configured !== "free") emit("capability.request", `${cell.name} requests ${name}: ${described.title}`, where, { capability: name, gate: configured, arguments: redactLong(args) });
+  const outcome = await passGate(configured, crossing, cell, machines.get(cell.machine_id) ?? null);
+  if (!outcome.allowed) {
+    emit("capability.denied", `${name} was denied for ${cell.name}: ${outcome.reason}`, where, { capability: name, by: outcome.by });
+    return { status: "denied", capability: name, reason: outcome.reason, gate: outcome.level, decided_by: outcome.by };
+  }
+  try {
+    const result = await definition.handle(cell, args);
+    if (configured !== "free") emit("capability.done", `The Demiurge completed ${name} for ${cell.name}`, where, { capability: name, by: outcome.by, result: redactLong(result) });
+    return { status: "ok", capability: name, result, gate: outcome.level, decided_by: outcome.by };
+  } catch (error) {
+    const reason = String((error as Error).message || error);
+    emit("capability.failed", `${name} failed for ${cell.name}: ${reason.slice(0, 200)}`, where, { capability: name });
+    return { status: "error", capability: name, reason };
+  }
+}
+
+function redactLong(value: unknown): unknown {
+  if (typeof value === "string") return value.length > 600 ? `${value.slice(0, 600)}… (${value.length} characters)` : value;
+  if (Array.isArray(value)) return value.slice(0, 20).map(redactLong);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactLong(v)]));
+  return value;
+}
+
+export function requireString(args: Record<string, unknown>, name: string, max = 20000): string {
+  const value = args[name];
+  if (typeof value !== "string" || !value.trim()) throw new Error(`the argument "${name}" is missing`);
+  if (value.length > max) throw new Error(`the argument "${name}" is longer than ${max} characters`);
+  return value;
+}
