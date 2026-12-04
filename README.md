@@ -1,4 +1,4 @@
-# Shellfiend: Doomroom Overdrive
+<h1><img src="docs/pictures/shellfiend_header_with_the_sigil.svg" alt="Shellfiend: Doomroom Overdrive" width="100%"></h1>
 
 **Unleash the agents. Hold the gates.**
 
