@@ -49,14 +49,14 @@ function Load({ machine, cells }: { machine: Machine; cells: Cell[] }) {
         </div>
         {users.length > 0 && (
           <table className="table compact">
-            <thead><tr><th>Unix user</th><th>Workcell</th><th className="num">Processes</th><th className="num">Processor</th><th className="num">Memory</th></tr></thead>
+            <thead><tr><th>Unix user</th><th>Agent</th><th className="num">Processes</th><th className="num">Processor</th><th className="num">Memory</th></tr></thead>
             <tbody>
               {users.map(([user, use]) => {
                 const cell = who(user);
                 return (
                   <tr key={user}>
                     <td className="mono">{user}</td>
-                    <td>{cell ? <button type="button" className="linkish" onClick={() => go("workcell", cell.id)}>{cell.name}</button> : <span className="dim">{user === "root" ? "the services of the machine" : "no workcell"}</span>}</td>
+                    <td>{cell ? <button type="button" className="linkish" onClick={() => go("workcell", cell.id)}>{cell.name}</button> : <span className="dim">{user === "root" ? "the services of the machine" : "no agent"}</span>}</td>
                     <td className="mono num">{use.processes}</td><td className="mono num">{use.cpu.toFixed(1)}%</td><td className="mono num">{megabytes(use.memory_mb)}</td>
                   </tr>
                 );
@@ -116,13 +116,13 @@ function Detail({ machine, snapshot }: { machine: Machine; snapshot: Snapshot })
         <span className="grow" />
         {machine.extension_id
           ? <Button small icon="book" onClick={() => go("extensions", machine.extension_id!)} title="The Demiurge removes this machine when you uninstall or remove its extension">Go to its extension</Button>
-          : <Sure small kind="danger" icon="trash" sure={live.length ? `Kill ${live.length} and destroy` : "Destroy the machine"}
-              onConfirm={async () => { if (await attempt(() => remove(`/api/machines/${machine.id}`), `The machine ${machine.name} is destroyed`)) go("machines"); }}
-              title="Remove the container and its network. The branches that are in your repository stay.">Destroy</Sure>}
+          : <Sure small kind="danger" icon="trash" sure={live.length ? `Kill ${live.length} and remove` : "Remove the machine"}
+              onConfirm={async () => { if (await attempt(() => remove(`/api/machines/${machine.id}`), `The machine ${machine.name} is removed`)) go("machines"); }}
+              title="Remove the machine, the agents that use it and their workcells. Work that did not land is lost. The branches that are in your repository stay.">Remove</Sure>}
       </div>
       {machine.error && <div className="note bad">{machine.error}</div>}
-      {extension && <div className="note">The Demiurge made this machine for the extension <button type="button" className="linkish mono" onClick={() => go("extensions", extension.id)}>{extension.name}</button> ({extension.state === "installed" ? "installed" : `${extension.state}, not installed`}). The test of the extension ran here, and its calls run here after it is installed. The machine reaches only the hosts that the extension declared. Workcells call the extension through the Demiurge and do not go into the machine.</div>}
-      {!machine.extension_id && cells.length > 1 && <div className="note">{cells.length} workcells share this machine as separate Unix users. The records show which workcell did what, but nothing keeps the workcells apart. If work must stay apart from other work, give it its own machine.</div>}
+      {extension && <div className="note">The Demiurge made this machine for the extension <button type="button" className="linkish mono" onClick={() => go("extensions", extension.id)}>{extension.name}</button> ({extension.state === "installed" ? "installed" : `${extension.state}, not installed`}). The test of the extension ran here, and its calls run here after it is installed. The machine reaches only the hosts that the extension declared. Agents call the extension through the Demiurge and do not go into the machine.</div>}
+      {!machine.extension_id && cells.length > 1 && <div className="note">{cells.length} agents share this machine as separate Unix users. The records show which agent did what, but nothing keeps their workcells apart. If work must stay apart from other work, give it its own machine.</div>}
       <div className="columns">
         <Panel title="The machine">
           <Facts rows={[
@@ -136,17 +136,21 @@ function Detail({ machine, snapshot }: { machine: Machine; snapshot: Snapshot })
         </Panel>
         <Load machine={machine} cells={cells} />
       </div>
-      <Panel title={`Workcells on it · ${cells.length}`}>
+      <Panel title={`Agents on it · ${cells.length}`}>
         {cells.length === 0
-          ? <Empty title="No workcell is on this machine">To put workcells on this machine, use the spawn form. If the machine has no more use, destroy it.</Empty>
+          ? <Empty title="No agent is on this machine">To put agents on this machine, use the spawn form. If the machine has no more use, remove it.</Empty>
           : <table className="table compact">
-              <thead><tr><th /><th>Workcell</th><th>State</th><th>Goal</th><th className="num">Sent</th><th className="num">Requests</th></tr></thead>
+              <thead><tr><th /><th>Agent</th><th>State</th><th>Goal</th><th className="num">Sent</th><th className="num">Requests</th></tr></thead>
               <tbody>
                 {cells.map((cell) => (
                   <tr key={cell.id} className="pick" onClick={() => go("workcell", cell.id)}>
                     <td style={{ width: 28 }}><Seal legs={legsOfCell(cell)} level={cell.posture_level} size={18} /></td>
-                    <td className="nowrap"><b>{cell.name}</b><div className="mono faint small-text">{cell.unix_user}</div></td>
-                    <td className="nowrap"><StateMark state={cell.state} /></td>
+                    <td className="nowrap"><b>{cell.name}</b><div className="mono faint small-text">{cell.unix_user}</div>
+                      <div className="row tight nowrap" style={{ marginTop: 6 }} onClick={(event) => event.stopPropagation()}>
+                        <Button small icon="folder" onClick={() => go("workcell", cell.id, "files")} title={`Look through the files of ${cell.name}`}>Files</Button>
+                        <Button small icon="terminal" onClick={() => go("workcell", cell.id, "terminal")} title={`Open a shell on this machine as ${cell.unix_user}`}>Terminal</Button>
+                      </div></td>
+                    <td className="nowrap"><StateMark state={cell.state} stays={cell.stays} /></td>
                     <td className="dim machine-goal">{cell.goal}</td>
                     <td className="mono num">{bytes(cell.usage.upload_bytes)}</td>
                     <td className="mono num">{cell.usage.requests}</td>
@@ -184,11 +188,11 @@ export function MachinesView({ id }: { id?: string }) {
     <div className="view">
       <div className="view-head">
         <h1>Machines</h1>
-        <span className="sub">A machine is the container that workcells run in. Each machine has one set of network rules.</span>
+        <span className="sub">A machine is the container that holds workcells, and agents work in the workcells. Each machine has one set of network rules.</span>
       </div>
       {machines.length === 0
-        ? <div className="panel"><Empty title="No machine exists">When you spawn workcells, the Demiurge makes the machine that they need. It is not necessary to make a machine here first.
-            <div><Button kind="primary" onClick={() => go("spawn")}>Spawn workcells</Button></div></Empty></div>
+        ? <div className="panel"><Empty title="No machine exists">When you spawn agents, the Demiurge makes the machine that they need. It is not necessary to make a machine here first.
+            <div><Button kind="primary" onClick={() => go("spawn")}>Spawn agents</Button></div></Empty></div>
         : <div className="columns narrow-left machines">
             <div className="panel machine-list">
               {machines.map((machine) => {
@@ -199,7 +203,7 @@ export function MachinesView({ id }: { id?: string }) {
                     <span className="row tight"><b className="mono">{machine.name}</b><span className="grow" /><span className={`chip ${MACHINE_TONE[machine.state] ?? ""}`}>{machine.state}</span></span>
                     <span className="row tight small-text dim">
                       <Profile profile={machine.network.profile} />
-                      <span>· {machine.extension_id ? "for an extension" : `${cells.length} ${cells.length === 1 ? "workcell" : "workcells"}${live ? `, ${live} at work` : ""}`}</span>
+                      <span>· {machine.extension_id ? "for an extension" : `${cells.length} ${cells.length === 1 ? "agent" : "agents"}${live ? `, ${live} at work` : ""}`}</span>
                     </span>
                     {machine.network.private_allow.length > 0 && <span className="small-text wait-text">reaches {machine.network.private_allow.length} private {machine.network.private_allow.length === 1 ? "destination" : "destinations"}</span>}
                   </button>

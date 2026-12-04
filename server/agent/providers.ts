@@ -1,8 +1,16 @@
 // One chat-with-tools call, whatever the provider. The agent loop and the clearance reviewer both use this.
 // Two wire formats are spoken: OpenAI chat completions and Anthropic messages. Any endpoint that speaks one of
 // them works, so what differs between endpoints (the path, the header for the key, a parameter name) is handled here.
+import { Agent, fetch } from "undici";
 import { credentials } from "../registry.ts";
 import type { ModelConfig } from "../types.ts";
+
+// A command that the model wrote and that is not valid JSON stays in the conversation, but an endpoint refuses a
+// conversation that has one. So it goes back as valid JSON that holds the text that the model wrote.
+function readable(call: ToolCall): string {
+  try { if (typeof call.raw === "string") { JSON.parse(call.raw); return call.raw; } } catch { /* not valid JSON */ }
+  return JSON.stringify(call.arguments ?? {});
+}
 
 export interface ToolCall { id: string; name: string; arguments: Record<string, unknown>; raw: string }
 export interface ChatMessage {
@@ -20,12 +28,117 @@ export interface ChatMessage {
 }
 export interface ToolDefinition { name: string; description: string; parameters: Record<string, unknown> }
 /** `finish` is "stop", "length" (cut off at the token limit), "tool_calls", "refusal", or what the endpoint said. */
-export interface ChatResult { message: ChatMessage; prompt_tokens: number; completion_tokens: number; finish: string }
-export interface ChatOptions { max_tokens?: number; temperature?: number; signal?: AbortSignal }
+export interface ChatResult {
+  message: ChatMessage; prompt_tokens: number; completion_tokens: number; finish: string;
+  /** How many characters of reasoning the endpoint gave apart from the message, when it says so. */
+  reasoning_chars?: number;
+  /** The reasoning itself, only for a reply that was cut off at the token limit: the agent gets the end of it back, so that the work in it is not lost. */
+  reasoning_of_a_reply_cut_off?: string;
+  /** The part of prompt_tokens that the endpoint took from its cache, when it says so. */
+  cached_prompt_tokens?: number;
+}
+export interface ChatOptions {
+  max_tokens?: number; temperature?: number; signal?: AbortSignal;
+  /** Called when the endpoint starts to serve the request, with the time that the request waited in the line. */
+  on_waited?: (milliseconds: number) => void;
+  /** Who the request is for. The cockpit shows it in the line of requests. */
+  who?: string;
+  /** The workcell of the agent that the request is for, when it is for an agent. */
+  cell_id?: string;
+  /** The user waits for this request, so it goes before the requests of agents. */
+  first?: boolean;
+}
 
 export async function chat(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions = {}): Promise<ChatResult> {
-  if (model.provider === "anthropic") return chatAnthropic(model, messages, tools, options);
-  return chatOpenAI(model, messages, tools, options);
+  return inLine(model, options, () => (model.provider === "anthropic" ? chatAnthropic(model, messages, tools, options) : chatOpenAI(model, messages, tools, options)));
+}
+
+// ---- the line of requests ---------------------------------------------------------------------------------------------------
+// An endpoint on this computer answers one request at a time, so the requests for it wait in a line here, where the
+// cockpit can show them and where a request that the user waits for can go to the front.
+
+/** One request to a model endpoint: the one that the endpoint serves now (`served_since` is set), or one that waits. */
+export interface RequestInLine { id: number; who: string; cell_id?: string; model: string; since: string; served_since: string | null; first: boolean }
+type Waiting = RequestInLine & { go: (() => void) | null };
+const line: Waiting[] = [];
+let lastRequest = 0;
+const lineListeners = new Set<(line: RequestInLine[]) => void>();
+export const requestsInLine = (): RequestInLine[] => line.map(({ go: _go, ...request }) => request);
+export function onLineOfRequests(listener: (line: RequestInLine[]) => void): () => void { lineListeners.add(listener); return () => lineListeners.delete(listener); }
+const lineChanged = (): void => { const now = requestsInLine(); for (const listener of lineListeners) { try { listener(now); } catch { /* keep going */ } } };
+
+// What an endpoint says about itself: the context of one request and how many requests it serves at the same time.
+// llama-server says both at /props. An endpoint that does not say is asked again after ten minutes.
+const saidByTheEndpoint = new Map<string, { at: number; context_tokens?: number; slots?: number }>();
+const ASK_AGAIN_AFTER_MS = 60_000, ASK_AGAIN_AFTER_NO_ANSWER_MS = 600_000;
+/** The context that is used when the user gave none and the endpoint does not say: small, so that it holds for most models. */
+export const CONTEXT_WHEN_NOTHING_IS_KNOWN = 32_768;
+
+/**
+ * The model settings as the endpoint is now. A context that the user gave stays. With no number from the user, the
+ * context is what the endpoint says, so that a larger context at the endpoint is used with no change in Shellfiend.
+ */
+export async function asTheEndpointIs(model: ModelConfig): Promise<ModelConfig> {
+  // A model with a context from the user is not asked: the user knows the endpoint.
+  if (model.context_tokens > 0) return model;
+  let said = saidByTheEndpoint.get(model.id);
+  if (!said || Date.now() - said.at > (said.context_tokens ? ASK_AGAIN_AFTER_MS : ASK_AGAIN_AFTER_NO_ANSWER_MS)) {
+    said = { at: Date.now() };
+    if (model.provider === "openai_compatible") {
+      try {
+        const response = await fetch(`${new URL(model.base_url).origin}/props?model=${encodeURIComponent(model.model)}`, { headers: headersFor(model), signal: AbortSignal.timeout(4000) });
+        const props = response.ok ? await response.json() as any : null;
+        const context = Number(props?.default_generation_settings?.n_ctx), slots = Number(props?.total_slots);
+        if (Number.isFinite(context) && context > 0) said.context_tokens = Math.floor(context);
+        if (Number.isFinite(slots) && slots > 0) said.slots = Math.floor(slots);
+      } catch { /* the endpoint does not say */ }
+    }
+    // What was known stays known while the endpoint is busy or down for a moment.
+    const before = saidByTheEndpoint.get(model.id);
+    saidByTheEndpoint.set(model.id, said.context_tokens ? said : { ...before, at: said.at });
+    said = saidByTheEndpoint.get(model.id)!;
+  }
+  return model.context_tokens > 0 ? model : { ...model, context_tokens: said.context_tokens ?? CONTEXT_WHEN_NOTHING_IS_KNOWN };
+}
+/** What the endpoint said about the context of this model, if it said it. For the cockpit. */
+export const contextSaidByTheEndpoint = (modelId: string): number | undefined => saidByTheEndpoint.get(modelId)?.context_tokens;
+
+/** How many requests the endpoint gets at the same time. 0 is no limit. An endpoint on this computer gets one unless the user said otherwise. */
+export function requestsAtATime(model: ModelConfig): number {
+  if (typeof model.requests_at_a_time === "number" && model.requests_at_a_time >= 0) return Math.floor(model.requests_at_a_time);
+  const said = saidByTheEndpoint.get(model.id)?.slots;
+  if (said) return said;
+  let host = ""; try { host = new URL(model.base_url).hostname; } catch { /* not an address */ }
+  return host === "localhost" || host === "::1" || host === "[::1]" || /^127\./.test(host) ? 1 : 0;
+}
+function serveTheNext(model: ModelConfig): void {
+  const limit = requestsAtATime(model);
+  for (;;) {
+    const waiting = line.filter((one) => one.model === model.id && !one.served_since && one.go);
+    if (!waiting.length || (limit > 0 && line.filter((one) => one.model === model.id && one.served_since).length >= limit)) return;
+    const next = waiting.find((one) => one.first) ?? waiting[0];
+    next.served_since = new Date().toISOString();
+    const go = next.go!; next.go = null; go();
+  }
+}
+async function inLine<T>(model: ModelConfig, options: ChatOptions, run: () => Promise<T>): Promise<T> {
+  const one: Waiting = { id: ++lastRequest, who: options.who || "a request", cell_id: options.cell_id, model: model.id, since: new Date().toISOString(), served_since: null, first: !!options.first, go: null };
+  line.push(one);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      one.go = resolve;
+      options.signal?.addEventListener("abort", () => reject(new Error("the request was stopped while it waited in the line")), { once: true });
+      serveTheNext(model);
+      lineChanged();
+    });
+    lineChanged();
+    try { options.on_waited?.(Date.now() - Date.parse(one.since)); } catch { /* the count of the caller is its own matter */ }
+    return await run();
+  } finally {
+    line.splice(line.indexOf(one), 1);
+    serveTheNext(model);
+    lineChanged();
+  }
 }
 
 /** A request that the endpoint answered with an error status, or did not answer. `status` is 0 when there was no answer. */
@@ -79,6 +192,10 @@ function headersFor(model: ModelConfig): Record<string, string> {
   return headers;
 }
 
+// A long reply of a slow model can take more than the five minutes that fetch waits for by default. The request is
+// then sent again and the time is lost. Half an hour is the most that one reply waits.
+const patient = new Agent({ headersTimeout: 30 * 60_000, bodyTimeout: 30 * 60_000 });
+
 async function post(model: ModelConfig, body: unknown, signal?: AbortSignal): Promise<any> {
   const url = addressOf(model), headers = headersFor(model);
   let last = new ModelCallError(`The model endpoint "${model.id}" gave no answer.`, 0, "");
@@ -86,7 +203,7 @@ async function post(model: ModelConfig, body: unknown, signal?: AbortSignal): Pr
     if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt));
     let response: Response;
     try {
-      response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal });
+      response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal, dispatcher: patient }) as unknown as Response;
     } catch (error) {
       if (signal?.aborted) throw error;
       const cause = (error as any)?.cause?.message || (error as Error).message || String(error);
@@ -98,7 +215,8 @@ async function post(model: ModelConfig, body: unknown, signal?: AbortSignal): Pr
       try { return JSON.parse(text); } catch { throw new ModelCallError(`The model endpoint "${model.id}" gave an answer that is not JSON: ${text.slice(0, 300)}`, response.status, text); }
     }
     last = new ModelCallError(`The model endpoint "${model.id}" refused the request with status ${response.status}: ${text.slice(0, 500)}`, response.status, text);
-    if (response.status < 500 && response.status !== 429) break;
+    // A reply of the model that the endpoint cannot read is not a fault of the endpoint: the loop of the agent decides.
+    if ((response.status < 500 && response.status !== 429) || /parse tool call|tool call arguments/i.test(text)) break;
   }
   throw last;
 }
@@ -114,8 +232,11 @@ function parseArguments(raw: string): Record<string, unknown> {
 
 // ---- OpenAI chat completions -----------------------------------------------------------------------------------------
 
+const hostOf = (url: string): string => { try { return new URL(url).hostname; } catch { return ""; } };
+const cachedOf = (tokens: unknown): { cached_prompt_tokens?: number } => (Number(tokens) > 0 ? { cached_prompt_tokens: Math.floor(Number(tokens)) } : {});
+
 /** What an endpoint refused, learned from its answer, so that the next request does not ask for it again. */
-const learned = new Map<string, { max_completion_tokens?: boolean; no_temperature?: boolean }>();
+const learned = new Map<string, { max_completion_tokens?: boolean; no_temperature?: boolean; no_cache_control?: boolean; no_prompt_cache_key?: boolean }>();
 
 async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions): Promise<ChatResult> {
   const about = learned.get(`${model.base_url} ${model.model}`) ?? {};
@@ -125,7 +246,7 @@ async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: To
       model: model.model,
       messages: messages.map((m) => {
         if (m.role === "assistant" && m.tool_calls?.length) {
-          return { role: "assistant", content: m.content || null, tool_calls: m.tool_calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.raw } })) };
+          return { role: "assistant", content: m.content || null, tool_calls: m.tool_calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: readable(c) } })) };
         }
         if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
         return { role: m.role, content: m.content };
@@ -134,6 +255,11 @@ async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: To
     // Newer OpenAI models take the limit as max_completion_tokens and refuse max_tokens. Most other endpoints know max_tokens only.
     if (!("max_tokens" in model.extra_body) && !("max_completion_tokens" in model.extra_body)) body[about.max_completion_tokens ? "max_completion_tokens" : "max_tokens"] = options.max_tokens ?? 4096;
     if (options.temperature !== undefined && !about.no_temperature) body.temperature = options.temperature;
+    // The cache of the prompt. Most services in this format (OpenAI, DeepSeek, Gemini, a llama-server) keep the start of
+    // a conversation with no field. A Claude model behind a gateway keeps it only when it is asked to. OpenAI and
+    // OpenRouter send the requests of one conversation to the same cache when they get a key for it.
+    if (/claude|anthropic/i.test(model.model) && !about.no_cache_control) body.cache_control = { type: "ephemeral" };
+    if (options.cell_id && /(^|\.)(openai\.com|openrouter\.ai)$/.test(hostOf(model.base_url)) && !about.no_prompt_cache_key) body.prompt_cache_key = options.cell_id;
     Object.assign(body, model.extra_body);
     if (tools.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
     return body;
@@ -145,6 +271,8 @@ async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: To
       if (!(error instanceof ModelCallError) || error.status !== 400 || changes >= 2) throw error;
       if ("max_tokens" in body && !("max_tokens" in model.extra_body) && /max_completion_tokens/.test(error.body)) about.max_completion_tokens = true;
       else if ("temperature" in body && !("temperature" in model.extra_body) && /temperature/i.test(error.body)) about.no_temperature = true;
+      else if ("prompt_cache_key" in body && !("prompt_cache_key" in model.extra_body) && /prompt_cache_key/.test(error.body)) about.no_prompt_cache_key = true;
+      else if ("cache_control" in body && !("cache_control" in model.extra_body) && /cache_control/.test(error.body)) about.no_cache_control = true;
       else throw error;
     }
   }
@@ -163,6 +291,9 @@ async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: To
   return {
     message: { role: "assistant", content: content || refused, ...(calls.length ? { tool_calls: calls } : {}) },
     prompt_tokens: data.usage?.prompt_tokens ?? 0, completion_tokens: data.usage?.completion_tokens ?? 0, finish,
+    ...cachedOf(data.usage?.prompt_tokens_details?.cached_tokens ?? data.timings?.cache_n),
+    ...(typeof choice.message.reasoning_content === "string" ? { reasoning_chars: choice.message.reasoning_content.length } : {}),
+    ...(typeof choice.message.reasoning_content === "string" && finish === "length" ? { reasoning_of_a_reply_cut_off: choice.message.reasoning_content } : {}),
   };
 }
 
@@ -183,6 +314,8 @@ export function dropReasoningBlocks(messages: ChatMessage[]): void {
 const FINISH_OF_ANTHROPIC: Record<string, string> = { end_turn: "stop", stop_sequence: "stop", max_tokens: "length", tool_use: "tool_calls", refusal: "refusal" };
 
 async function chatAnthropic(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions): Promise<ChatResult> {
+  const about = learned.get(`${model.base_url} ${model.model}`) ?? {};
+  learned.set(`${model.base_url} ${model.model}`, about);
   const build = () => {
     const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
     const turns: { role: "user" | "assistant"; content: any[] }[] = [];
@@ -201,7 +334,9 @@ async function chatAnthropic(model: ModelConfig, messages: ChatMessage[], tools:
         for (const call of m.tool_calls ?? []) add("assistant", { type: "tool_use", id: call.id, name: call.name, input: call.arguments });
       }
     }
-    const body: Record<string, unknown> = { model: model.model, max_tokens: options.max_tokens ?? 4096, messages: turns, ...model.extra_body };
+    // The conversation of an agent grows at its end and its start stays the same. With this field the endpoint keeps
+    // what it read up to the last block, and the next request pays a small part of the price for that start.
+    const body: Record<string, unknown> = { model: model.model, max_tokens: options.max_tokens ?? 4096, messages: turns, ...(about.no_cache_control ? {} : { cache_control: { type: "ephemeral" } }), ...model.extra_body };
     if (system) body.system = system;
     if (tools.length) body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
     return body;
@@ -211,8 +346,11 @@ async function chatAnthropic(model: ModelConfig, messages: ChatMessage[], tools:
     // A reasoning block that the endpoint does not accept (an older message was changed, or the block is from another
     // model) is a 400 that names the signature. The request goes one more time without the reasoning blocks.
     const hasReasoning = messages.some((m) => m.blocks?.some(isReasoning));
-    if (!(error instanceof ModelCallError) || error.status !== 400 || !hasReasoning || !/signature|thinking/i.test(error.body)) throw error;
-    dropReasoningBlocks(messages);
+    // An endpoint in this format that does not know the field for the cache refuses it: the request goes again without it, also the next times.
+    const refusedTheCache = error instanceof ModelCallError && error.status === 400 && !about.no_cache_control && /cache_control/i.test(error.body);
+    if (refusedTheCache) about.no_cache_control = true;
+    else if (!(error instanceof ModelCallError) || error.status !== 400 || !hasReasoning || !/signature|thinking/i.test(error.body)) throw error;
+    else dropReasoningBlocks(messages);
     data = await post(model, build(), options.signal);
   }
   const blocks: any[] = Array.isArray(data.content) ? data.content : [];
@@ -224,6 +362,7 @@ async function chatAnthropic(model: ModelConfig, messages: ChatMessage[], tools:
     message: { role: "assistant", content: text, ...(calls.length ? { tool_calls: calls } : {}), ...(keep ? { blocks, blocks_from: model.base_url } : {}) },
     prompt_tokens: (data.usage?.input_tokens ?? 0) + (data.usage?.cache_read_input_tokens ?? 0) + (data.usage?.cache_creation_input_tokens ?? 0),
     completion_tokens: data.usage?.output_tokens ?? 0, finish: FINISH_OF_ANTHROPIC[data.stop_reason] ?? data.stop_reason ?? "",
+    ...cachedOf(data.usage?.cache_read_input_tokens),
   };
 }
 
@@ -233,11 +372,21 @@ export async function chatJson(model: ModelConfig, messages: ChatMessage[], opti
   let result = await chat(model, messages, [], asked);
   // A model that reasons first can use the full limit before it writes the object. Then it gets one more try with more room.
   if (result.finish === "length" && !result.message.content.includes("}")) result = await chat(model, messages, [], { ...asked, max_tokens: Math.max(8000, asked.max_tokens * 4) });
-  const text = result.message.content;
-  const start = text.indexOf("{"), end = text.lastIndexOf("}");
-  if (start < 0 || end <= start) {
-    if (result.finish === "refusal") throw new Error(`The model "${model.id}" refused the request${text ? `: ${text.slice(0, 200)}` : "."}`);
-    throw new Error(`The model "${model.id}" did not give a JSON object. It gave: ${text.slice(0, 200) || "(nothing)"}`);
+  const read = (text: string): Record<string, unknown> | string => {
+    const start = text.indexOf("{"), end = text.lastIndexOf("}");
+    if (start < 0 || end <= start) return "it has no JSON object";
+    try { return JSON.parse(text.slice(start, end + 1)); } catch (error) { return String((error as Error).message); }
+  };
+  let text = result.message.content, object = read(text);
+  // A small model at times writes an object with a fault in it (a quote that is not escaped, a comma that is missing).
+  // The same request gives the same answer, so it is shown its answer and the fault, and asked one more time.
+  if (typeof object === "string" && result.finish !== "refusal" && text.includes("{")) {
+    result = await chat(model, [...messages, { role: "assistant", content: text }, { role: "user", content: `Your answer is not valid JSON (${object}), so nothing could be read from it. Give the same answer again as one valid JSON object and nothing else. In a string, write a quote as \\" and a new line as \\n.` }], [], { ...asked, max_tokens: Math.max(8000, asked.max_tokens * 4) });
+    text = result.message.content; object = read(text);
   }
-  return JSON.parse(text.slice(start, end + 1));
+  if (typeof object === "string") {
+    if (result.finish === "refusal") throw new Error(`The model "${model.id}" refused the request${text ? `: ${text.slice(0, 200)}` : "."}`);
+    throw new Error(`The model "${model.id}" did not give a JSON object that can be read (${object}). It gave: ${text.slice(0, 200) || "(nothing)"}`);
+  }
+  return object;
 }

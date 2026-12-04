@@ -4,6 +4,7 @@ import Docker from "dockerode";
 import type { WebSocket } from "ws";
 import { emit } from "./store.ts";
 import { machines } from "./registry.ts";
+import { workFolderOf } from "./machines.ts";
 import type { Cell } from "./types.ts";
 
 const dockerApi = new Docker();
@@ -17,7 +18,7 @@ export async function attachTerminal(socket: WebSocket, cell: Cell): Promise<voi
   socket.on("message", keep);
   const exec = await dockerApi.getContainer(machine.container).exec({
     Cmd: ["bash", "-l"], User: cell.unix_user, Tty: true, AttachStdin: true, AttachStdout: true, AttachStderr: true,
-    Env: ["TERM=xterm-256color", "LANG=C.UTF-8"], WorkingDir: cell.workspace?.path ?? `/home/${cell.unix_user}/work`,
+    Env: ["TERM=xterm-256color", "LANG=C.UTF-8"], WorkingDir: workFolderOf(cell),
   });
   const stream = await exec.start({ hijack: true, stdin: true, Tty: true });
   emit("terminal.opened", `The user opened a terminal in ${cell.name}`, { machine_id: cell.machine_id, cell_id: cell.id });

@@ -122,6 +122,21 @@ test("a running workcell that shows nothing is quiet, unless it is waiting for t
   attention.setWaysToBeTold({ quiet_minutes: 10 });
 });
 
+test("an agent that only reads for its last thirty commands is marked, and one that writes between them is not", () => {
+  const { onlyReads } = attention;
+  for (const reads of ["cd /home/a/work && sed -n '61,215p' src/game/ships.js", "cat a.js | head -40; grep -n export b.js", "git log --oneline -5 && git status --short", "ls src 2>/dev/null; echo ---; wc -l src/*.js"]) assert.equal(onlyReads(reads), true, reads);
+  for (const writes of ["cat > a.js <<'EOF'\nx\nEOF", "sed -i 's/a/b/' a.js", "npm test", "node -e \"import('./a.js')\"", "grep -n x a.js > found.txt", "git add -A && git commit -m x", "python3 - <<'EOF'\nprint(1)\nEOF"]) assert.equal(onlyReads(writes), false, writes);
+  const reader = record("reads-and-reads");
+  for (let n = 0; n < 29; n++) emit("shell.command", "$ sed → exit 0", { cell_id: reader.id }, { command: `cd ~/work && sed -n '${n},${n + 40}p' src/game.js`, code: 0 });
+  assert.deepEqual(kinds(reader), []);
+  emit("shell.command", "$ grep → exit 0", { cell_id: reader.id }, { command: "grep -n export src/world.js", code: 0 });
+  const [reading] = attention.reasonsFor(cells.get(reader.id)!);
+  assert.deepEqual([reading.kind, reading.urgency, reading.says, reading.detail], ["only_reads", "soon", "read files for its last 30 commands and changed nothing", "$ grep -n export src/world.js"]);
+  // Four commands that write, among the last thirty: the agent works.
+  for (let n = 0; n < 4; n++) emit("shell.command", "$ cat → exit 0", { cell_id: reader.id }, { command: `cat > part${n}.js <<'EOF'\nx\nEOF`, code: 0 });
+  assert.deepEqual(kinds(reader), []);
+});
+
 test("the same command four times in a row, nearly out of a limit, and refused at the boundary", () => {
   const cell = record("circling");
   for (let n = 0; n < 3; n++) emit("shell.command", "$ npm test → exit 1", { cell_id: cell.id }, { command: "npm test", code: 1 });
@@ -143,8 +158,12 @@ test("the same command four times in a row, nearly out of a limit, and refused a
   cells.save({ ...cells.get(cell.id)!, usage: { ...cell.usage, turns: 2, prompt_tokens: 3_900_000 } });
   assert.match(attention.reasonsFor(cells.get(cell.id)!)[0].says, /^used 3900k of its 4000k tokens$/);
   cells.save({ ...cells.get(cell.id)!, usage: { ...cell.usage, turns: 2 }, limits: { ...cell.limits, max_minutes: 10 } });
-  assert.deepEqual(kinds(cell, minutesFromNow(8)), [], "eight of ten minutes");
+  // The minutes are the minutes of work, as the limit counts them: the time in the line for the model is not in them.
+  cells.save({ ...cells.get(cell.id)!, minutes_worked: 8 });
+  assert.deepEqual(kinds(cells.get(cell.id)!, minutesFromNow(9)), [], "eight of ten minutes of work, after nine minutes on the clock");
+  cells.save({ ...cells.get(cell.id)!, minutes_worked: 9 });
   assert.match(attention.reasonsFor(cells.get(cell.id)!, minutesFromNow(9))[0].says, /^used 9 of its 10 minutes$/);
+  cells.save({ ...cells.get(cell.id)!, minutes_worked: 0 });
   cells.save({ ...cells.get(cell.id)!, limits: cell.limits });
 
   for (let n = 0; n < 2; n++) emit("boundary.denied", "Denied: a send", { cell_id: cell.id });
@@ -219,8 +238,8 @@ test("each new reason is raised once, through the ways whose urgency admits it, 
   assert.deepEqual(attention.namesOfWays(), ["sound", "desktop_notification", "spoken", "command", "my_phone", "room", "other_room", "listener", "broken"]);
   attention.lookForWhatNeedsAttention();
   got.length = 0;
-  const raisedBefore = eventsFor({ type_prefix: "attention.raised", limit: 1000 }).length;
-  const raisedSince = () => eventsFor({ type_prefix: "attention.raised", limit: 1000 }).slice(raisedBefore);
+  const raisedBefore = eventsFor({ limit: 1 })[0]?.seq ?? 0;
+  const raisedSince = () => eventsFor({ type_prefix: "attention.raised", after: raisedBefore, limit: 1000 });
 
   // "now": a decision waits. The phone, both rooms and the command's urgency "soon" all admit it.
   const cell = record("needs-a-decision", { state: "waiting" });
@@ -298,7 +317,7 @@ test("the ways are checked when they are set, and one can be changed in plain wo
   assert.equal(attention.waysToBeTold().web_addresses.length, 1, "a refused change changes nothing");
 
   const signal = { type: "set_how_i_am_told", way: "phone", about: "trouble" };
-  assert.equal(describeSignal(signal), "Tell me through phone also when one has a problem (so far: only when a workcell waits for you)");
+  assert.equal(describeSignal(signal), "Tell me through phone also when one has a problem (so far: only when an agent waits for you)");
   assert.equal(loosens(signal), false);
   await applySignal(signal, "test");
   assert.equal(attention.waysToBeTold().web_addresses[0].tell, "soon");
@@ -368,8 +387,8 @@ test("in the quiet hours nothing tells the user, the marks still appear, and one
   assert.throws(() => attention.setWaysToBeTold({ quiet_hours: { from: "08:00", until: "08:00" } }), /cannot start and stop at the same time/);
 
   got.length = 0;
-  const raisedBefore = eventsFor({ type_prefix: "attention.raised", limit: 1000 }).length;
-  const raisedSince = () => eventsFor({ type_prefix: "attention.raised", limit: 1000 }).slice(raisedBefore);
+  const raisedBefore = eventsFor({ limit: 1 })[0]?.seq ?? 0;
+  const raisedSince = () => eventsFor({ type_prefix: "attention.raised", after: raisedBefore, limit: 1000 });
   const broke = record("broke-at-night", { state: "failed", ended_at: now() });
   const asks = record("asks-at-night", { state: "waiting", ...NO_RUSH });
   heldForTheUser(asks);
@@ -386,7 +405,7 @@ test("in the quiet hours nothing tells the user, the marks still appear, and one
   await new Promise((done) => setTimeout(done, 300));
   assert.equal(got.length, 1, got.map((request) => request.body).join(" || "));
   const after = JSON.parse(got[0].body);
-  assert.deepEqual([after.kind, after.urgency, after.workcell], ["after_quiet_hours", "now", "2 workcells"]);
+  assert.deepEqual([after.kind, after.urgency, after.workcell], ["after_quiet_hours", "now", "2 agents"]);
   assert.match(after.text, /^During the quiet hours: /);
   assert.ok(after.text.includes("broke-at-night failed") && after.text.includes("asks-at-night waits for your decision (sends to example.com)"));
   assert.ok(!after.text.includes(AGENT_WROTE));
@@ -417,7 +436,7 @@ test("in the quiet hours nothing tells the user, the marks still appear, and one
 
   // In plain words, through a signal.
   const signal = { type: "set_quiet_hours", on: true, from: "23:00", until: "06:30", lets_through_what_waits_on_me: true };
-  assert.match(describeSignal(signal), /^Quiet hours from 23:00 until 06:30 by this computer's clock: nothing tells you then, except a workcell that stands still until you act\./);
+  assert.match(describeSignal(signal), /^Quiet hours from 23:00 until 06:30 by this computer's clock: nothing tells you then, except an agent that stands still until you act\./);
   assert.equal(loosens(signal), false);
   await applySignal(signal, "test");
   assert.deepEqual(attention.waysToBeTold().quiet_hours, { on: true, from: "23:00", until: "06:30", lets_through_what_waits_on_you: true });

@@ -114,12 +114,12 @@ test("a workcell does not start a helper unless the user lets it, and the permis
 
 test("a helper works on the files of its captain as a user of its own; each sees and changes what the other wrote; its summary comes back", { timeout: 180_000 }, async () => {
   helper("HELPER-PLUM", [
-    { bash: "id -un; pwd -P; cat captain.txt; echo from-helper > helper.txt; echo added-by-helper >> captain.txt; git status --short | sort" },
+    { bash: "id -un; pwd; cat captain.txt; echo from-helper > helper.txt; echo added-by-helper >> captain.txt; git status --short | sort; test -e ~/work || echo no-link-in-my-home; cp -r . /tmp/copy-to-try && echo only-in-the-copy > /tmp/copy-to-try/captain.txt && cat captain.txt | tail -1" },
     { finish: "Wrote helper.txt and added a line to captain.txt." },
   ]);
   const lead = await captain("plum-captain", "CAPTAIN-PLUM", [
     { bash: 'echo from-captain > captain.txt; sf call workcell.start_helper name=plum-helper goal="HELPER-PLUM: write helper.txt and add a line to captain.txt"; sf call workcell.results workcell=plum-helper wait_seconds=60', timeout_seconds: 90 },
-    { bash: "cat helper.txt captain.txt; echo added-by-captain >> helper.txt && git add -A && git commit -qm 'the work of both' && git log --oneline | head -1; sf call workcell.fetch_work workcell=plum-helper" },
+    { bash: "cat helper.txt captain.txt; echo added-by-captain >> helper.txt && git add -A && git commit -qm 'the work of both' && git log --oneline | head -1; sf call workcell.fetch_work workcell=plum-helper; echo STEPS; sf call steps.read workcell=plum-helper; sf call steps.read workcell=plum-helper step=1 | head -4; sf call steps.read workcell=plum-captain" },
     { finish: "Done with the helper." },
   ], { with_repo: true });
   startAgent(lead.id);
@@ -135,12 +135,22 @@ test("a helper works on the files of its captain as a user of its own; each sees
   const byHelper = toolResults(made)[0];
   assert.match(byHelper, new RegExp(`^${made.unix_user}\n/home/${lead.unix_user}/work\nfrom-captain\n`), byHelper);
   assert.match(byHelper, /helper\.txt/);
+  // It works in the folder by its real path. A link in its home would make a copy of the folder a second link to the same files.
+  assert.match(byHelper, /no-link-in-my-home\nadded-by-helper\n/, byHelper);
   const [first, second] = toolResults(lead);
   assert.match(first, /"workcell": "plum-helper"/);
   assert.match(first, /it works on the same files as you/);
-  assert.match(first, /Wrote helper\.txt and added a line to captain\.txt/, "the summary is in the result that it waited for");
+  assert.match(first, /It stopped while you waited\. Its summary comes to you as a message after this command\./);
+  assert.ok(transcriptFor(lead.id).some((message) => message.role === "user" && /^\[from workcell plum-helper, which you stood up; this is not from the user\] It finished\.[\s\S]*Wrote helper\.txt and added a line to captain\.txt/.test(String(message.content))), "the summary came as a message");
   assert.match(second, /^from-helper\nfrom-captain\nadded-by-helper\n[0-9a-f]{7,} the work of both\n/, second);
   assert.match(second, /works on the same files as you/, "there is nothing to bring from a helper");
+  // The captain made the helper, so it can read what the helper did. It reads the steps of no other agent.
+  const steps = second.slice(second.indexOf("STEPS"));
+  assert.match(steps, /plum-helper \(finished\) has 2 steps\. All of them:\n1\. .*\| ran: id -un; pwd; cat captain\.txt/);
+  assert.match(steps, /One step in full: sf call steps\.read workcell=plum-helper step=<number>\nStep 1 of 2 of plum-helper\.\nplum-helper said: /);
+  assert.match(steps, /there is no agent \\"plum-captain\\" among the agents that you started \(plum-helper\)/);
+  assert.match(first, /"goal": "HELPER-PLUM: write helper\.txt and add a line to captain\.txt"/, "the results say what each helper is for");
+  assert.match(transcriptFor(made.id)[0].content as string, /^You are plum-helper, an autonomous agent/, "an agent knows its own name");
   assert.match(transcriptFor(made.id)[0].content as string, /You are a helper in that workcell: you work on the same files as plum-captain/);
   assert.ok(!(START_A_HELPER in made.capabilities), "a helper starts no helper unless its captain says so");
   // What is done to the files is done to the workcell that owns them.
@@ -151,7 +161,7 @@ test("a helper works on the files of its captain as a user of its own; each sees
   assert.ok(eventsFor({ cell_id: lead.id }).some((event) => event.type === "workcell.stood_up" && /as a helper in the workcell of plum-captain/.test(event.summary)));
 });
 
-test("a helper can start with no memory, with a maximum of tokens of its own, and a captain can have a maximum for itself and its helpers together", { timeout: 180_000 }, async () => {
+test("a helper can start with no memory, with a maximum of tokens of its own, and the tokens of a captain are for it and its helpers together", { timeout: 180_000 }, async () => {
   helper("HELPER-CLEAN", Array.from({ length: 12 }, () => ({ bash: "sleep 0.2; echo still-here" })));
   helper("HELPER-SHARED", Array.from({ length: 30 }, () => ({ bash: "sleep 0.2; echo still-here" })));
   const lead = await captain("fig-captain", "CAPTAIN-FIG", [
@@ -160,7 +170,7 @@ test("a helper can start with no memory, with a maximum of tokens of its own, an
     { finish: "Both helpers stopped." },
   ]);
   assert.ok("memory.read" in lead.capabilities, "the captain has its notes");
-  await applySignal({ type: "set_limits", cell: lead.id, max_tokens_with_helpers: 1200 });
+  await applySignal({ type: "set_limits", cell: lead.id, max_tokens: 1200 });
   startAgent(lead.id);
   await untilEnded(lead);
   const clean = named("fig-clean"), shared = named("fig-shared");
@@ -170,8 +180,8 @@ test("a helper can start with no memory, with a maximum of tokens of its own, an
   assert.equal(clean.state, "failed");
   assert.match(clean.result ?? "", /stopped at the limit of 300 tokens/);
   assert.ok("memory.read" in shared.capabilities, "by default a helper has the memory of its captain");
-  assert.match(shared.result ?? "", /the limit of 1200 tokens for fig-captain and its helpers together/);
-  assert.match(cells.get(lead.id)!.result ?? "", /Both helpers stopped|and its helpers together/);
+  assert.match(shared.result ?? "", /the limit of 1200 tokens for fig-captain and the agents that it started, together/);
+  assert.match(cells.get(lead.id)!.result ?? "", /Both helpers stopped|the limit of 1200 tokens for you and the agents that you started, together/);
 });
 
 test("when a captain is killed, its helper is killed, and only the helper stops when the helper is killed", { timeout: 180_000 }, async () => {

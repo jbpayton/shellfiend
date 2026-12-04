@@ -12,15 +12,17 @@
 //   - A workcell can tell, signal and take work from the ones it stood up (and those they stood up), nobody else's.
 //   - Killing a workcell kills what it stood up.
 import { registerCapability, requireString } from "./broker.ts";
-import { cells, machines, rootOf, stoodUpBy } from "./registry.ts";
+import { cells, machines, rootOf, stoodUpBy, tokensOfItsTeam } from "./registry.ts";
 import { emit, onEvent } from "./store.ts";
 import {
-  createCell, createMachine, destroyMachine, machineOf, checkpoint, landingRepo, exportCommit, bringCommitInto, cellShell,
-  mayStandUpWorkcells, ownerOfTheWorkspace, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE, FOR_WORKING_WITH_STOOD_UP_WORKCELLS,
+  copyTheOtherFiles, createCell, createMachine, destroyMachine, machineOf, checkpoint, landingRepo, exportCommit, bringCommitInto, cellShell,
+  mayStandUpWorkcells, ownerOfTheWorkspace, LOAD_A_SAVE_STATE, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE, FOR_WORKING_WITH_STOOD_UP_WORKCELLS,
   ASK_THE_USER,
 } from "./machines.ts";
-import { startAgent, deliver, isRunning, pause, resume, kill, secondsLeftForCommand } from "./agent/loop.ts";
+import { giveWhatTheSavedAgentKnew, roomForOneMessage, startAgent, deliver, isRunning, pause, resume, kill, secondsLeftForCommand } from "./agent/loop.ts";
 import { withToolsOfItsStores } from "./memory_stores.ts";
+import { agentOf, noteThatItWasLoaded, saveStateNamed, saveStatesInTheWorkcellOf, type SaveState } from "./save_states_of_agents.ts";
+import { pluginsLoadSaveStatesWith } from "./plugins.ts";
 import { teamChannelOf } from "./channels_for_agents_people_and_gateways.ts";
 import type { Cell, GateLevel, Machine } from "./types.ts";
 
@@ -29,12 +31,12 @@ const hasEnded = (cell: Cell) => ENDED.includes(cell.state);
 
 /** Workcells being stood up right now, by the workcell at the top of their line, so two requests at once cannot both take the last place. */
 const beingStoodUp = new Map<string, number>();
-/** How many calls of workcell.results are waiting, by the workcell that made them. */
-const waitingForResults = new Map<string, number>();
 
 function countInLine(cell: Cell): { root: Cell; stood_up: number; at_most: number } {
   const root = rootOf(cell);
-  return { root, stood_up: stoodUpBy(root).length + (beingStoodUp.get(root.id) ?? 0), at_most: root.limits.max_workcells_stood_up };
+  // The limit is on the agents that work at one time. One that ended (finished, failed or killed) frees its place, so
+  // that an agent can put a new helper where one failed. The token limits are the guard against waste.
+  return { root, stood_up: stoodUpBy(root).filter((other) => !hasEnded(other)).length + (beingStoodUp.get(root.id) ?? 0), at_most: root.limits.max_workcells_stood_up };
 }
 
 function slugOf(text: string): string {
@@ -86,14 +88,21 @@ interface Plan {
   limits: Cell["limits"];
 }
 
+/** A task or a message for a different agent has the size that a model reads in one piece. The size comes from the context of the model: it is no fixed number. */
+function notTooLong(caller: Cell, text: string, name: string): string {
+  const room = roomForOneMessage(caller);
+  if (text.length > room) throw new Error(`the argument "${name}" has ${text.length} characters, and the most is ${room}. Write the details to a file in the workcell, and give the name of the file in a shorter text`);
+  return text;
+}
+
 /** Work out the workcell that is being asked for, refusing what cannot be had. Runs before anyone is asked to decide. */
 function planFor(caller: Cell, args: Record<string, unknown>, where: Plan["where"]): Plan {
-  const goal = requireString(args, "goal", 8000).trim();
+  const goal = notTooLong(caller, requireString(args, "goal", Infinity), "goal").trim();
   const machine = machineOf(caller);
   if (machine.state !== "running") throw new Error("the machine of this workcell is not running");
   const line = countInLine(caller);
   if (line.stood_up >= line.at_most) {
-    throw new Error(`The limit of workcells that you can make is reached: ${line.stood_up} of ${line.at_most}${line.root.id === caller.id ? "" : ` (the count is for all the workcells under ${line.root.name})`}. Use the workcells that you have (workcell.tell starts a workcell again after it stopped). If the limit stops your work, say so in your summary. Only the user can increase the limit.`);
+    throw new Error(`The limit of workcells that work for you at one time is reached: ${line.stood_up} of ${line.at_most}${line.root.id === caller.id ? "" : ` (the count is for all the workcells under ${line.root.name})`}. When one of them ends, its place is free. Until then, use the workcells that you have. If the limit stops your work, say so in your summary. Only the user can increase the limit.`);
   }
   const asked = listOf(args.credentials);
   const notHeld = (asked ?? []).filter((name) => !caller.credentials.includes(name));
@@ -107,7 +116,10 @@ function planFor(caller: Cell, args: Record<string, unknown>, where: Plan["where
   }
   // A workcell that a workcell stood up asks that workcell, which wrote its goal. The user's attention is not passed down.
   delete capabilities[ASK_THE_USER];
+  // A helper of an agent that can start agents can bring back an agent of the same workcell from a save state, and no more.
+  const mayBringBack = mayStandUpWorkcells(caller.capabilities) || LOAD_A_SAVE_STATE in caller.capabilities;
   if (!mayStandUp) for (const name of [START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE, ...Object.keys(FOR_WORKING_WITH_STOOD_UP_WORKCELLS)]) delete capabilities[name];
+  if (mayBringBack && where === "in_my_workcell") capabilities[LOAD_A_SAVE_STATE] ??= "logged"; else if (!mayStandUp) delete capabilities[LOAD_A_SAVE_STATE];
   return {
     name: nameNobodyHas(slugOf(typeof args.name === "string" && args.name.trim() ? args.name : goal)),
     goal, where, with_my_work: where !== "in_my_workcell" && truthy(args.with_my_work, true) && !!caller.workspace, with_my_memory: withMemory,
@@ -128,16 +140,16 @@ function describeStandingUp(caller: Cell, args: Record<string, unknown>, where: 
   const line = countInLine(caller);
   return {
     title: where === "in_my_workcell" ? `${caller.name} starts a helper in its workcell: ${plan.goal.replace(/\s+/g, " ").slice(0, 100)}`
-      : `${caller.name} makes a workcell ${where === "beside" ? `beside itself on ${machine.name}` : "on a machine of its own"}: ${plan.goal.replace(/\s+/g, " ").slice(0, 100)}`,
+      : `${caller.name} starts an agent ${where === "beside" ? `with a workcell of its own on ${machine.name}` : "on a machine of its own"}: ${plan.goal.replace(/\s+/g, " ").slice(0, 100)}`,
     explanation: [
       where === "in_my_workcell" ? `The helper "${plan.name}" works on the files of ${ownerOfTheWorkspace(caller).name}, as a Unix user of its own. No lock stops two agents that change the same file.` :
-      where === "beside" ? `The new workcell "${plan.name}" runs on the machine ${machine.name}, as a Unix user of its own.` : `The new workcell "${plan.name}" runs on a new machine with the same network profile as ${machine.name} (${machine.network.profile}) and the same size.`,
+      where === "beside" ? `The new agent "${plan.name}" gets a workcell of its own on the machine ${machine.name}, and a Unix user of its own.` : `The new agent "${plan.name}" gets a workcell of its own on a new machine with the same network profile as ${machine.name} (${machine.network.profile}) and the same size.`,
       `${caller.name} writes its first message. The user does not.`,
-      `It gets only what ${caller.name} has: the model ${caller.model} · credentials: ${plan.credentials.join(", ") || "none"} · its own limits of ${plan.limits.max_minutes} minutes and ${plan.limits.max_tokens} tokens.`,
+      `It gets only what ${caller.name} has: the model ${caller.model} · credentials: ${plan.credentials.join(", ") || "none"} · ${plan.limits.max_tokens > 0 || plan.limits.max_minutes > 0 ? `its own limit of ${[...(plan.limits.max_minutes > 0 ? [`${plan.limits.max_minutes} minutes`] : []), ...(plan.limits.max_tokens > 0 ? [`${plan.limits.max_tokens} tokens`] : [])].join(" and ")}` : "no limit of its own"}.`,
       plan.with_my_memory ? `It has the same notes and memory stores as ${caller.name}.` : "It gets no notes and no memory store.",
       ...(where === "in_my_workcell" ? [] : [plan.with_my_work ? `It starts from a copy of the workspace of ${caller.name} as it is now.` : "It starts with an empty workspace."]),
       plan.may_stand_up ? "It can start agents itself, from the same count." : "It cannot start agents itself.",
-      `This is agent ${line.stood_up + 1} of at most ${line.at_most} under ${line.root.name}.`,
+      `With it, ${line.stood_up + 1} of at most ${line.at_most} agents work at one time under ${line.root.name}.`,
     ].join(" "),
     destination: where === "own_machine" ? "a new machine" : machine.name,
     payload_sample: plan.goal.slice(0, 2000),
@@ -152,11 +164,13 @@ async function standUp(caller: Cell, args: Record<string, unknown>, where: Plan[
   let made: Machine | null = null, child: Cell | null = null;
   try {
     const parentMachine = machineOf(caller);
-    const from = plan.with_my_work && caller.workspace
-      ? { bare_repo: landingRepo(caller), ref: (await checkpoint(caller, `as handed to ${plan.name}`)).commit, workspace: caller.workspace } : undefined;
+    const handed = plan.with_my_work && caller.workspace ? await checkpoint(caller, `as handed to ${plan.name}`) : null;
+    const from = handed && caller.workspace ? { bare_repo: landingRepo(caller), ref: handed.commit, workspace: caller.workspace } : undefined;
+    // Each other repository of the caller comes too, from the same checkpoint.
+    const moreFrom = handed ? (caller.more_workspaces ?? []).flatMap((workspace) => { const at = handed.more.find((one) => one.repo === workspace.repo_path); return at ? [{ bare_repo: landingRepo(caller, workspace), ref: at.commit, workspace }] : []; }) : [];
     let machine = parentMachine;
     if (where === "own_machine") {
-      made = machine = await createMachine({ name: plan.name, network: structuredClone(parentMachine.network), cells_have_root: parentMachine.cells_have_root, limits: { ...parentMachine.limits }, image: parentMachine.image });
+      made = machine = await createMachine({ network: structuredClone(parentMachine.network), cells_have_root: parentMachine.cells_have_root, limits: { ...parentMachine.limits }, image: parentMachine.image, runtime: parentMachine.runtime ?? "" });
       machine.stood_up_by_cell = caller.id;
       machines.save(machine);
     }
@@ -166,21 +180,28 @@ async function standUp(caller: Cell, args: Record<string, unknown>, where: Plan[
       who_decides: { ...caller.who_decides }, group: caller.group, open_repositories: caller.open_repositories.filter((grant) => plan.credentials.includes(grant.credential)),
       // The memory stores of the caller are attached to the workcell it stands up, in the same way. That is how many workcells use one store.
       memory: plan.with_my_memory ? { reads: [...caller.memory.reads], writes: [...caller.memory.writes], stores: (caller.memory.stores ?? []).map((attachment) => ({ ...attachment })) } : { reads: [], writes: [], stores: [] }, limits: plan.limits,
-      parent_cell: from ? caller.id : null, stood_up_by: caller.id, from,
+      parent_cell: from ? caller.id : null, stood_up_by: caller.id, from, ...(moreFrom.length ? { more_from: moreFrom } : {}),
       ...(where === "in_my_workcell" ? { in_workcell_of: ownerOfTheWorkspace(caller) } : {}),
+      // A new agent gets the skills of the agent that started it, and no persona.
+      skills: [...(caller.skills ?? [])],
     });
-    const place = where === "in_my_workcell" ? `as a helper in the workcell of ${ownerOfTheWorkspace(caller).name}` : where === "beside" ? `beside itself on ${machine.name}` : `on its own machine ${machine.name}`;
+    // A copy of the work is a copy of all the files: also those that git ignores, and those outside the repositories.
+    const otherFiles = from ? await copyTheOtherFiles(caller, child).then(() => true, (error: unknown) => {
+      emit("workspace.note", `${child!.name} has the repositories of ${caller.name}, but the other files did not come: ${String((error as Error)?.message || error).slice(0, 200)}`, { machine_id: child!.machine_id, cell_id: child!.id });
+      return false;
+    }) : false;
+    const place = where === "in_my_workcell" ? `as a helper in the workcell of ${ownerOfTheWorkspace(caller).name}` : where === "beside" ? `with a workcell of its own on ${machine.name}` : `on its own machine ${machine.name}`;
     emit("workcell.stood_up", `${caller.name} made ${child.name} ${place}: ${plan.goal.replace(/\s+/g, " ").slice(0, 140)}`, { machine_id: caller.machine_id, cell_id: caller.id }, { workcell: child.id, name: child.name, machine: machine.id, goal: plan.goal, where });
     // An agent and its helpers have a channel, so that each of them can tell the others what it changes.
     if (where === "in_my_workcell") teamChannelOf(ownerOfTheWorkspace(caller), child);
-    emit("workcell.stood_up_by", `${caller.name} made this workcell and wrote its goal`, { machine_id: machine.id, cell_id: child.id }, { by: caller.id });
+    emit("workcell.stood_up_by", `${caller.name} started this agent and wrote its goal`, { machine_id: machine.id, cell_id: child.id }, { by: caller.id });
     startAgent(child.id);
     // The new one is counted as a record now, and still once more as being stood up until this call returns.
     const line = countInLine(caller);
     return {
       workcell: child.name, machine: machine.name, unix_user: child.unix_user, state: "running",
-      started_from: where === "in_my_workcell" ? "your workspace itself: it works on the same files as you, at the same time" : from ? `a copy of your workspace as it is now (commit ${from.ref.slice(0, 12)})` : "an empty workspace",
-      stood_up_so_far: `${line.stood_up - 1} of at most ${line.at_most}`,
+      started_from: where === "in_my_workcell" ? "your workspace itself: it works on the same files as you, at the same time" : from ? `a copy of your files as they are now (commit ${from.ref.slice(0, 12)})${otherFiles ? ", with the files that git ignores and the files outside the repositories" : ". Only the repositories came: the files that git ignores (installed packages, build output) did not"}. Its home folder is /home/${child.unix_user}, not yours` : "an empty workspace",
+      at_work_now: `${line.stood_up - 1} of at most ${line.at_most} at one time`,
       next: `Its summary comes to you as a message when it stops. To wait for it, run: sf call workcell.results workcell=${child.name} wait_seconds=600 (give the bash tool a timeout_seconds larger than that).`,
     };
   } catch (error) {
@@ -192,6 +213,76 @@ async function standUp(caller: Cell, args: Record<string, unknown>, where: Plan[
   }
 }
 
+/** No place is free for one more agent at this moment. The one that asked can ask again later, or a different agent can. */
+export class NoPlaceForOneMoreAgent extends Error {}
+
+/**
+ * The limits of an agent that comes back. Its tokens count for the limit of the agent at the top of its line, as
+ * those of each agent do, so it gets no second set. If the first agent had a limit of minutes or turns, the one that
+ * comes back gets what was not used; when nothing is left, a quarter, because the correction of one fault is a small
+ * part of the work.
+ */
+function limitsForTheOneThatComesBack(first: Cell): Cell["limits"] {
+  const left = (most: number, used: number) => (most > 0 ? Math.max(Math.ceil(most / 4), Math.floor(most - used)) : most);
+  return {
+    ...first.limits,
+    max_minutes: left(first.limits.max_minutes, first.minutes_worked ?? 0),
+    max_tokens: first.limits.max_tokens,
+    max_turns: left(first.limits.max_turns, first.usage.turns),
+  };
+}
+
+/**
+ * Load a save state: bring the agent back as a helper in its workcell, with what it knew at that moment and with the
+ * reason that it is back. The first agent is not changed. `by` is the agent that asks, or null for the user.
+ * It gets what the first agent had. Its limits are what the first agent did not use.
+ */
+export async function bringBackFromASaveState(by: Cell | null, save: SaveState, why: string): Promise<Cell> {
+  const first = agentOf(save);
+  if (!first) throw new Error(`the agent of the save state ${save.name} is in no record now`);
+  const owner = ownerOfTheWorkspace(first);
+  if (by && ownerOfTheWorkspace(by).id !== owner.id) throw new Error(`${save.name} is not a save state of your workcell`);
+  if (by && !(LOAD_A_SAVE_STATE in by.capabilities)) throw new Error("you do not have the capability to bring back an agent from a save state. The agent that started you can do it.");
+  const machine = machineOf(owner);
+  if (machine.state !== "running") throw new Error(`the machine of ${owner.name} is not running`);
+  const top = rootOf(owner);
+  if (!top.stays && top.limits.max_tokens > 0 && tokensOfItsTeam(top) >= top.limits.max_tokens) throw new Error(`${top.name} and the agents that it started used all of its ${top.limits.max_tokens} tokens. The user can increase that limit; then the agent can come back.`);
+  const line = countInLine(owner);
+  if (line.stood_up >= line.at_most) throw new NoPlaceForOneMoreAgent(`No place is free now: ${line.stood_up} of at most ${line.at_most} agents work under ${line.root.name}. When one of them ends, its place is free.`);
+  const root = rootOf(owner);
+  beingStoodUp.set(root.id, (beingStoodUp.get(root.id) ?? 0) + 1);
+  try {
+    const capabilities = { ...first.capabilities };
+    // The agent that comes back is a helper. If the first one was the agent of the workcell, it does not ask the user.
+    delete capabilities[ASK_THE_USER];
+    const back = await createCell({
+      machine_id: machine.id, name: nameNobodyHas(`${first.name.replace(/-back(-\d+)?$/, "").slice(0, 27).replace(/-+$/, "")}-back`), goal: `Continue the work of ${first.name} from the save state ${save.name}, for this one task: ${why}`, model: first.model,
+      capabilities, exactly_these_capabilities: true, credentials: [...first.credentials],
+      who_decides: { ...first.who_decides }, group: first.group, open_repositories: [...first.open_repositories],
+      memory: { reads: [...first.memory.reads], writes: [...first.memory.writes], stores: (first.memory.stores ?? []).map((attachment) => ({ ...attachment })) },
+      limits: limitsForTheOneThatComesBack(first), parent_cell: null, stood_up_by: owner.id, in_workcell_of: owner, skills: [...(first.skills ?? [])],
+    });
+    const messages = giveWhatTheSavedAgentKnew(first, back, save.at, save.label || save.name, why);
+    noteThatItWasLoaded(save, back, by?.id ?? "user");
+    const who = by ? by.name : "The user";
+    emit("save_state.loaded", `${who} brought ${first.name} back as ${back.name} from the save state ${save.name} (${messages} messages): ${why.replace(/\s+/g, " ").slice(0, 140)}`,
+      { machine_id: owner.machine_id, cell_id: owner.id }, { save: save.id, name: save.name, first: first.id, workcell: back.id, by: by?.id ?? "user", why });
+    teamChannelOf(owner, back);
+    emit("workcell.stood_up_by", `${who} brought this agent back from the save state ${save.name} of ${first.name}`, { machine_id: machine.id, cell_id: back.id }, { by: by?.id ?? "user", save: save.id });
+    startAgent(back.id);
+    return back;
+  } finally {
+    const left = (beingStoodUp.get(root.id) ?? 1) - 1;
+    if (left > 0) beingStoodUp.set(root.id, left); else beingStoodUp.delete(root.id);
+  }
+}
+
+pluginsLoadSaveStatesWith(async (by, name, why) => {
+  const save = saveStateNamed(name);
+  if (!save) throw new Error(`there is no save state "${name}"`);
+  try { return await bringBackFromASaveState(by, save, why); } catch (error) { if (error instanceof NoPlaceForOneMoreAgent) Object.assign(error, { no_place: true }); throw error; }
+});
+
 /** One of the workcells the caller stood up, or that those stood up, by name or id. Anyone else's is as if it did not exist. */
 function oneOfMine(caller: Cell, reference: unknown): Cell {
   const mine = stoodUpBy(caller);
@@ -202,20 +293,24 @@ function oneOfMine(caller: Cell, reference: unknown): Cell {
   return found[0];
 }
 
-function reportOn(caller: Cell, cell: Cell, wholeResult: boolean) {
+function reportOn(caller: Cell, cell: Cell, wholeResult: boolean, itsSummaryComesAsAMessage = false) {
   const result = cell.result ?? "";
   const above = cell.stood_up_by && cell.stood_up_by !== caller.id ? cells.get(cell.stood_up_by)?.name : undefined;
   return {
-    workcell: cell.name, state: cell.state,
+    workcell: cell.name, state: cell.state, goal: oneLine(cell.goal),
     ...(cell.status_line ? { doing: cell.status_line } : {}),
     ...(cell.waiting_on ? { waiting_on: cell.waiting_on } : {}),
-    ...(hasEnded(cell) || result ? { result: wholeResult || result.length <= 1500 ? result.slice(0, 12000) : `${result.slice(0, 1500)} … [cut. Pass workcell=${cell.name} to get all of it]` } : {}),
+    ...(itsSummaryComesAsAMessage ? { result: "It stopped while you waited. Its summary comes to you as a message after this command." }
+      : hasEnded(cell) || result ? { result: wholeResult || result.length <= 1500 ? result.slice(0, 12000) : `${result.slice(0, 1500)} … [cut. Pass workcell=${cell.name} to get all of it]` } : {}),
     ...(cell.tests ? { tests: cell.tests.passed === true ? "passed when the control plane ran them" : cell.tests.passed === false ? "failed when the control plane ran them" : "did not complete in time" } : {}),
     machine: machines.get(cell.machine_id)?.name ?? "(removed)", ...(cell.in_workcell_of ? { works_in: "your workspace" } : {}),
-    tokens: `${cell.usage.prompt_tokens + cell.usage.completion_tokens} of ${cell.limits.max_tokens}`,
+    tokens: `${cell.usage.prompt_tokens + cell.usage.completion_tokens}${cell.limits.max_tokens > 0 ? ` of ${cell.limits.max_tokens}` : ""}`,
     ...(above ? { stood_up_by: above } : {}),
   };
 }
+
+/** The start of a goal, to know which workcell is which. */
+const oneLine = (text: string) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > 120 ? `${line.slice(0, 120)}…` : line; };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -228,39 +323,32 @@ async function results(caller: Cell, args: Record<string, unknown>) {
   // The call is made from a bash command that has a timeout of its own; an answer has to be back before that.
   const left = secondsLeftForCommand(caller.id);
   if (left !== null && wait > left - 8) { wait = Math.max(0, left - 8); cutShort = true; }
-  const began = Date.now();
-  if (wait > 0 && stillGoing().length) {
-    waitingForResults.set(caller.id, (waitingForResults.get(caller.id) ?? 0) + 1);
-    try {
-      while (stillGoing().length && Date.now() - began < wait * 1000 && cells.get(caller.id)?.state !== "killed") await sleep(400);
-    } finally {
-      const others = (waitingForResults.get(caller.id) ?? 1) - 1;
-      if (others > 0) waitingForResults.set(caller.id, others); else waitingForResults.delete(caller.id);
-    }
-  }
+  const began = Date.now(), goingAtTheStart = new Set(stillGoing().map((cell) => cell.id));
+  while (wait > 0 && stillGoing().length && Date.now() - began < wait * 1000 && cells.get(caller.id)?.state !== "killed") await sleep(400);
   const going = stillGoing();
   const waited = Math.round((Date.now() - began) / 1000);
   return {
-    workcells: watched().map((cell) => reportOn(caller, cell, !!one)),
+    workcells: watched().map((cell) => reportOn(caller, cell, !!one, wait > 0 && goingAtTheStart.has(cell.id) && hasEnded(cell))),
     still_going: going.map((cell) => cell.name),
     ...(Number(args.wait_seconds) > 0 ? { waited_seconds: waited } : {}),
     ...(!watched().length ? { note: "You made no workcells." }
       : going.length && cutShort && Number(args.wait_seconds) > 0 ? { note: `After ${waited} seconds, at least one workcell did not stop. The wait stopped early because the timeout of your bash call was near. Call again. To wait longer in one call, give the bash tool a timeout_seconds larger than wait_seconds.` }
-      : going.length && Number(args.wait_seconds) > 0 ? { note: `After ${waited} seconds, at least one workcell did not stop. Call again to continue the wait, or do other work. The summary comes to you as a message when the workcell stops.` } : {}),
+      : going.length && Number(args.wait_seconds) > 0 ? { note: `After ${waited} seconds, at least one workcell did not stop. Call again to continue the wait, or do other work. The summary comes to you as a message when the workcell stops. \`sf call steps.read workcell=<name>\` shows what one of them does now.` } : {}),
   };
 }
 
 function whenAWorkcellThatWasStoodUpEnds(cell: Cell, how: string): void {
   const by = cell.stood_up_by ? cells.get(cell.stood_up_by) : null;
   if (!by) return;
-  // One that is waiting in workcell.results reads the result there.
-  if (waitingForResults.get(by.id)) return;
+  // The summary always goes as a message, also to one that waits in workcell.results: an agent that reads only the
+  // states in the answer of that call (with grep, or with the output thrown away) does not lose the summary.
   const text = [
     `[from workcell ${cell.name}, which you stood up; this is not from the user] It ${how === "finished" ? "finished" : how === "failed" ? "stopped without finishing" : "was killed"}.`,
     cell.in_workcell_of ? "It worked on the files of your workspace, so its changes are there now." : "",
     cell.tests ? `Its tests ${cell.tests.passed === true ? "passed" : cell.tests.passed === false ? "failed" : "did not end in time"} when the control plane ran them (${cell.tests.command}).` : "",
     `Its summary:\n${(cell.result ?? "(none)").slice(0, 12000)}`,
-    cell.in_workcell_of ? `\`sf call workcell.tell workcell=${cell.name} text="…"\` asks it for more.` : `\`sf call workcell.fetch_work workcell=${cell.name}\` brings its commits into your workspace; \`sf call workcell.tell workcell=${cell.name} text="…"\` asks it for more.`,
+    how === "failed" ? `It did not write a summary: the line above is why it stopped. \`sf call workcell.tell workcell=${cell.name} text="…"\` starts it again with what it knows. Its place is free, so you can also start a new one.`
+    : cell.in_workcell_of ? `\`sf call workcell.tell workcell=${cell.name} text="…"\` asks it for more.` : `\`sf call workcell.fetch_work workcell=${cell.name}\` brings its commits into your workspace; \`sf call workcell.tell workcell=${cell.name} text="…"\` asks it for more.`,
   ].filter(Boolean).join("\n");
   if (deliver(by.id, text)) emit("workcell.result_delivered", `The result of ${cell.name} went to ${by.name}`, { machine_id: by.machine_id, cell_id: by.id }, { from: cell.id });
 }
@@ -283,7 +371,7 @@ export function registerCapabilitiesForStandingUpWorkcells(): void {
     with_my_work: "optional, default true: it starts from a copy of your workspace as it is now. Give false for an empty workspace",
     credentials: "optional: the credentials of yours that it gets (names with commas between them, or none). Default: the credentials that you have",
     with_my_memory: "optional, default true: it has the same notes and memory stores as you. Give false for an agent that must judge, review or research with nothing that colors it",
-    max_tokens: "optional: a maximum of tokens for it, less than your own limit", max_minutes: "optional: fewer minutes than your own limit",
+    max_tokens: "optional: a maximum of tokens for it, less than your own limit", max_minutes: "optional: fewer minutes than your own limit", max_turns: "optional: fewer turns than your own limit",
     max_tokens_with_helpers: "optional: a maximum of tokens for it and all the agents that it starts, together",
     it_may_stand_up_workcells: "optional, default false: if it can start agents itself, from the same count",
   };
@@ -295,6 +383,25 @@ export function registerCapabilitiesForStandingUpWorkcells(): void {
     arguments: helperArguments, risk: "write_local", default_gate: "logged",
     describe: (cell, args) => describeStandingUp(cell, args, "in_my_workcell"),
     handle: (cell, args) => standUp(cell, args, "in_my_workcell"),
+  });
+
+  registerCapability({
+    name: LOAD_A_SAVE_STATE,
+    description: "Bring back an agent of your workcell that is gone, from a save state: a new helper starts with what that agent knew at that moment, and with the reason that you write. Use it when work of that agent has a fault and the agent is no longer there. With no arguments, it lists the save states of your workcell.",
+    arguments: { save: "the name of the save state, for example story@item-5-to-verify", why: "what the agent must do now: the fault that was found, and where" },
+    risk: "write_local", default_gate: "logged",
+    describe: (cell, args) => ({ title: `${cell.name} brings an agent back from the save state ${String(args.save ?? "")}`, explanation: "A new helper starts in the same workcell with the conversation of the first agent up to the save state. It gets what the first agent had. Its limits are what the first agent did not use. It does the one task that you give it and then it stops.", destination: machineOf(cell).name, payload_sample: String(args.why ?? "").slice(0, 2000) }),
+    handle: async (cell, args) => {
+      if (args.save === undefined || args.save === "") {
+        return { save_states: saveStatesInTheWorkcellOf(cell).map((save) => ({ save: save.name, agent: save.cell_name, at: save.at, of: save.label, agent_is_now: agentOf(save)?.state ?? "gone", brought_back: save.loaded.length })) };
+      }
+      const save = saveStateNamed(requireString(args, "save", 200));
+      if (!save || ownerOfTheWorkspace(cell).id !== save.workcell_of) throw new Error(`there is no save state "${String(args.save)}" in your workcell. To see them: sf call ${LOAD_A_SAVE_STATE}`);
+      const first = agentOf(save);
+      if (first && !hasEnded(first)) throw new Error(`${first.name} is still there (${first.state}), so it is not brought back. Tell it what you found: post on the channel of the team, or ask the agent that started you.`);
+      const back = await bringBackFromASaveState(cell, save, notTooLong(cell, requireString(args, "why", Infinity), "why").trim());
+      return { workcell: back.name, state: "running", continues: `${save.cell_name}, from ${save.name}`, next: `It works in your workcell. Its summary goes to ${ownerOfTheWorkspace(cell).name} when it stops.` };
+    },
   });
 
   registerCapability({
@@ -320,7 +427,7 @@ export function registerCapabilitiesForStandingUpWorkcells(): void {
     risk: "read_only", default_gate: "free",
     describe: (cell, args) => {
       if (args.workcell !== undefined && args.workcell !== "") oneOfMine(cell, args.workcell);
-      return { title: "Read the results of the workcells that it made", explanation: args.workcell ? `It reads the results of ${String(args.workcell)}.` : "It reads the results of all of them." };
+      return { title: "Read the results of the agents that it started", explanation: args.workcell ? `It reads the results of ${String(args.workcell)}.` : "It reads the results of all of them." };
     },
     handle: (cell, args) => results(cell, args),
   });
@@ -331,13 +438,16 @@ export function registerCapabilitiesForStandingUpWorkcells(): void {
     arguments: { workcell: "its name", text: "the message" },
     risk: "write_local", default_gate: "logged",
     describe: (cell, args) => {
-      const other = oneOfMine(cell, args.workcell), text = requireString(args, "text", 8000);
+      const other = oneOfMine(cell, args.workcell), text = notTooLong(cell, requireString(args, "text", Infinity), "text");
       if (other.state === "killed") throw new Error(`${other.name} was killed and cannot get a message. If the work is still necessary, make a different workcell.`);
       if (machines.get(other.machine_id)?.state !== "running") throw new Error(`the machine of ${other.name} is not running`);
-      return { title: `${cell.name} tells ${other.name}: ${text.replace(/\s+/g, " ").slice(0, 100)}`, explanation: `One workcell sends a message to a workcell that it made.${hasEnded(other) ? ` ${other.name} stopped and starts again.` : ""}`, destination: other.name, payload_sample: text.slice(0, 2000) };
+      // A workcell that ended and starts again takes a place again.
+      const line = countInLine(cell);
+      if (hasEnded(other) && line.stood_up >= line.at_most) throw new Error(`${other.name} stopped, and the message would start it again, but the limit of workcells that work for you at one time is reached: ${line.stood_up} of ${line.at_most}. Send the message when one of them ends.`);
+      return { title: `${cell.name} tells ${other.name}: ${text.replace(/\s+/g, " ").slice(0, 100)}`, explanation: `One agent sends a message to an agent that it started.${hasEnded(other) ? ` ${other.name} stopped and starts again.` : ""}`, destination: other.name, payload_sample: text.slice(0, 2000) };
     },
     handle: async (cell, args) => {
-      const other = oneOfMine(cell, args.workcell), text = requireString(args, "text", 8000);
+      const other = oneOfMine(cell, args.workcell), text = notTooLong(cell, requireString(args, "text", Infinity), "text");
       const message = `[from workcell ${cell.name}, which stood you up; this is not from the user] ${text}`;
       emit("workcell.told", `${cell.name} to ${other.name}: ${text.replace(/\s+/g, " ").slice(0, 200)}`, { machine_id: other.machine_id, cell_id: other.id }, { from: cell.id, text });
       emit("workcell.told", `To ${other.name}: ${text.replace(/\s+/g, " ").slice(0, 200)}`, { machine_id: cell.machine_id, cell_id: cell.id }, { to: other.id, text });
@@ -359,7 +469,7 @@ export function registerCapabilitiesForStandingUpWorkcells(): void {
       if (signal === "pause" && !["running", "waiting"].includes(other.state)) throw new Error(`${other.name} is ${other.state}. You can pause only a running workcell.`);
       if (signal === "resume" && other.state !== "paused") throw new Error(`${other.name} is ${other.state}, not paused`);
       if (signal === "kill" && hasEnded(other)) throw new Error(`${other.name} already stopped (${other.state})`);
-      return { title: `${cell.name} sends ${signal} to ${other.name}`, explanation: "One workcell sends a signal to a workcell that it made.", destination: other.name };
+      return { title: `${cell.name} sends ${signal} to ${other.name}`, explanation: "One agent sends a signal to an agent that it started.", destination: other.name };
     },
     handle: async (cell, args) => {
       const other = oneOfMine(cell, args.workcell), signal = String(args.signal);

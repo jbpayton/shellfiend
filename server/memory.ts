@@ -42,7 +42,7 @@ function ensureRepository(): void {
 
 function git(args: string[], author?: Writer): string {
   ensureRepository();
-  const name = !author ? "the Demiurge" : author === "user" ? "the user" : `workcell ${author.name}`;
+  const name = !author ? "the Demiurge" : author === "user" ? "the user" : `agent ${author.name}`;
   const email = !author ? "control-plane@shellfiend.invalid" : author === "user" ? "user@shellfiend.invalid" : `${author.id}@workcell.shellfiend.invalid`;
   return execFileSync("git", ["-C", MEMORY_DIR, "-c", "commit.gpgsign=false", "-c", "core.quotepath=false", ...args], {
     encoding: "utf8", maxBuffer: 32 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],

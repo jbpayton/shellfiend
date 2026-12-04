@@ -8,7 +8,7 @@ import { GateSelect } from "./Workcell.tsx";
 import { PlanView } from "./Plan.tsx";
 
 interface Draft {
-  useRepo: boolean; count: number; each: boolean; goal: string; goals: string[];
+  useRepo: boolean; /** The paths of the other repositories that each workcell gets. */ moreRepos: string[]; count: number; each: boolean; goal: string; goals: string[];
   network: string; domains: string[]; placement: string; root: "default" | "yes" | "no";
   credentials: string[]; gates: Record<string, string>; model: string;
   /** "" for the standing rules, or who decides everything a gate holds for these workcells. */
@@ -24,11 +24,19 @@ interface Draft {
   stores: StoreAttachment[];
   /** A memory store to make for these workcells, or null for none. It then shows on the Memory page. */
   newStore: { kind: KindOfStore; name: string; folder: string } | null;
+  /** The persona of these agents: its id, or its name as a compiled signal gave it. "" for none. */
+  persona: string;
+  /** The skills that these agents get more than the skills that each new agent gets. */
+  skills: string[];
+  /** These agents are persistent agents: each stays when its work is done and waits for signals. */
+  stays: boolean;
+  /** The names that the user gave the agents. An empty name: the Demiurge makes one. */
+  names: string[];
 }
 const EMPTY: Draft = {
-  useRepo: true, count: 1, each: false, goal: "", goals: [], network: "public_web_via_proxy", domains: [], placement: "shared_machine", root: "default",
+  useRepo: true, moreRepos: [], count: 1, each: false, goal: "", goals: [], network: "public_web_via_proxy", domains: [], placement: "shared_machine", root: "default",
   credentials: [], gates: {}, model: "", asked: "", group: "", openOrigin: "", openRepositories: [], minutes: "", tokens: "", start: true, standUp: "", standUpAtMost: "",
-  stores: [], newStore: null,
+  stores: [], newStore: null, persona: "", skills: [], stays: false, names: [],
 };
 
 /** The memory stores of a compiled signal: the names of stores that exist, and one new store. */
@@ -62,6 +70,7 @@ function fromSignal(signal: Signal): Draft {
   const network = typeof signal.network === "string" ? signal.network : signal.network?.profile;
   return {
     ...EMPTY,
+    moreRepos: Array.isArray(signal.more_repo_paths) ? signal.more_repo_paths.map(String) : [],
     count: Math.min(8, Math.max(1, goals.length || Number(signal.count) || 1)), each: goals.length > 1 && !same,
     goal: same ? goals[0] : String(signal.goal ?? goals[0] ?? ""), goals,
     network: network || EMPTY.network, domains: [...(signal.approved_domains ?? []), ...(signal.network?.approved_domains ?? [])],
@@ -69,10 +78,13 @@ function fromSignal(signal: Signal): Draft {
     credentials: signal.credentials ?? [], gates: { ...(signal.capabilities ?? {}) }, model: signal.model ?? "",
     ...fromWhoDecides(signal.who_decides), ...fromOpen(signal.open_repositories), group: typeof signal.group === "string" ? signal.group : "",
     minutes: signal.limits?.max_minutes ? String(signal.limits.max_minutes) : "",
-    tokens: signal.limits?.max_tokens ? String(signal.limits.max_tokens) : "", start: signal.start !== false,
+    tokens: signal.limits?.max_tokens !== undefined ? String(signal.limits.max_tokens) : "", start: signal.start !== false,
     standUp: typeof signal.may_stand_up_workcells === "string" ? signal.may_stand_up_workcells : "",
     standUpAtMost: signal.limits?.max_workcells_stood_up ? String(signal.limits.max_workcells_stood_up) : "",
     ...fromMemory(signal.memory),
+    persona: typeof signal.persona === "string" && signal.persona !== "none" ? signal.persona : "",
+    skills: Array.isArray(signal.skills) ? signal.skills.map(String) : [],
+    stays: signal.stays === true || String(signal.stays).toLowerCase() === "true", names: Array.isArray(signal.names) ? signal.names.map(String) : [],
   };
 }
 
@@ -80,7 +92,7 @@ function requestOf(draft: Draft, repoPath: string, existing: boolean, forPlan: b
   const fill = (goal: string) => goal.trim() || (forPlan ? "(no goal yet)" : "");
   const limits: Record<string, number> = {};
   if (Number(draft.minutes) > 0) limits.max_minutes = Math.round(Number(draft.minutes));
-  if (Number(draft.tokens) > 0) limits.max_tokens = Math.round(Number(draft.tokens));
+  if (draft.tokens.trim() !== "" && Number(draft.tokens) >= 0) limits.max_tokens = Math.round(Number(draft.tokens));
   if (Number(draft.standUpAtMost) > 0 && draft.standUp !== "no") limits.max_workcells_stood_up = Math.round(Number(draft.standUpAtMost));
   // While the name of a new store is not written, the plan is made without the store.
   const fresh = draft.newStore && (!forPlan || newStoreIsReady(draft.newStore)) ? draft.newStore : null;
@@ -88,8 +100,10 @@ function requestOf(draft: Draft, repoPath: string, existing: boolean, forPlan: b
     ...(draft.stores.length ? { stores: draft.stores } : {}),
     ...(fresh ? { new_store: { kind: fresh.kind, name: fresh.name.trim(), ...(fresh.kind === "folder_of_markdown_files" ? { folder: fresh.folder.trim() } : {}) } } : {}),
   };
+  const moreRepos = [...new Set(draft.moreRepos.map((path) => path.trim()).filter(Boolean))];
   return {
     repo_path: draft.useRepo && repoPath ? repoPath : undefined,
+    more_repo_paths: moreRepos.length ? moreRepos : undefined,
     ...(draft.count > 1 && draft.each
       ? { goals: Array.from({ length: draft.count }, (_, n) => fill(draft.goals[n] ?? "")) }
       : { goal: fill(draft.goal), count: draft.count }),
@@ -105,7 +119,11 @@ function requestOf(draft: Draft, repoPath: string, existing: boolean, forPlan: b
     model: draft.model || undefined,
     may_stand_up_workcells: draft.standUp || undefined,
     memory: Object.keys(memory).length ? memory : undefined,
+    persona: draft.persona || undefined,
+    skills: draft.skills.length ? draft.skills : undefined,
     limits: Object.keys(limits).length ? limits : undefined,
+    stays: draft.stays || undefined,
+    names: draft.stays && draft.names.slice(0, draft.count).some((name) => name.trim()) ? Array.from({ length: draft.count }, (_, n) => (draft.names[n] ?? "").trim()) : undefined,
     start: draft.start,
   };
 }
@@ -126,9 +144,9 @@ export function SpawnView() {
   const change = (part: Partial<Draft>) => setDraft((now) => ({ ...now, ...part }));
   // What the standing settings give a new workcell, for the first choice in "Workcells of its own".
   const usual = snapshot?.new_workcell_capabilities ?? {};
-  const usuallySeparate = usual["workcell.stand_up_beside_me"] && usual["workcell.stand_up_on_its_own_machine"] ? "beside it or on machines of their own" : usual["workcell.stand_up_beside_me"] ? "beside it" : usual["workcell.stand_up_on_its_own_machine"] ? "on machines of their own" : "";
-  const usuallyStandsUp = usual["workcell.start_helper"] ? `allowed, helpers in its workcell${usuallySeparate ? `, and workcells ${usuallySeparate}` : ""}`
-    : usual["workcell.stand_up_beside_me"] && usual["workcell.stand_up_on_its_own_machine"] ? "allowed, either" : usuallySeparate ? `allowed, ${usuallySeparate}` : "";
+  const usuallySeparate = usual["workcell.stand_up_beside_me"] && usual["workcell.stand_up_on_its_own_machine"] ? "on the same machine or on machines of their own" : usual["workcell.stand_up_beside_me"] ? "on the same machine" : usual["workcell.stand_up_on_its_own_machine"] ? "on machines of their own" : "";
+  const usuallyStandsUp = usual["workcell.start_helper"] ? `allowed, helpers in its workcell${usuallySeparate ? `, and agents with workcells of their own ${usuallySeparate}` : ""}`
+    : usual["workcell.stand_up_beside_me"] && usual["workcell.stand_up_on_its_own_machine"] ? "allowed, agents with workcells of their own on the same machine or on machines of their own" : usuallySeparate ? `allowed, agents with workcells of their own ${usuallySeparate}` : "";
   const standsUp = draft.standUp ? draft.standUp !== "no" : !!usuallyStandsUp;
 
   // A draft handed over by the console is taken once.
@@ -163,6 +181,10 @@ export function SpawnView() {
   const goalsReady = draft.count > 1 && draft.each ? Array.from({ length: draft.count }, (_, n) => draft.goals[n] ?? "").every((goal) => goal.trim()) : !!draft.goal.trim();
   const otherStores = snapshot.memory_stores.stores.filter((store) => store.kind !== "notes");
   const kindsForNew = snapshot.memory_stores.kinds.filter((kind) => kind.kind !== "notes");
+  const personas = snapshot.library?.personas ?? [], skills = snapshot.library?.skills ?? [], skillsForNew = snapshot.library?.skills_for_new_agents ?? [];
+  // A compiled signal can name a persona or a skill by its name. The form shows it by its id.
+  const same = (given: string, one: { id: string; name: string }) => given === one.id || given.trim().toLowerCase() === one.name.toLowerCase();
+  const persona = personas.find((one) => same(draft.persona, one));
   const chosen = draft.stores.length + (draft.newStore ? 1 : 0);
   const storeReady = !draft.newStore || newStoreIsReady(draft.newStore);
   const setStore = (store: MemoryStore, part: Partial<StoreAttachment> | null) => {
@@ -203,8 +225,27 @@ export function SpawnView() {
                 <button type="button" className="linkish" onClick={() => go("repository", "open")}>{repo ? "another" : "open one"}</button>
               </div>
               {repo && <label className="check"><input type="checkbox" checked={draft.useRepo} onChange={(e) => change({ useRepo: e.target.checked })} />Give each workcell its own clone of it, on its own branch</label>}
-              {repo && repo.uncommitted > 0 && draft.useRepo && <div className="note warn">{repo.uncommitted} uncommitted change{repo.uncommitted === 1 ? "" : "s"} in your copy will not be in the clones. If the workcells need them, commit them first.</div>}
-              <Field label="How many workcells">
+              {repo && repo.uncommitted > 0 && draft.useRepo && <div className="note warn">{repo.uncommitted} uncommitted change{repo.uncommitted === 1 ? "" : "s"} in your copy will not be in the clones. If the agents need them, commit them first.</div>}
+              <div className="field">
+                {draft.moreRepos.length > 0 && <span className="field-label">More repositories</span>}
+                {draft.moreRepos.map((path, n) => (
+                  <div key={n} className="row tight">
+                    <input className="input mono grow" list="repositories-to-add" value={path} placeholder="/path/to/a/git/repository" spellCheck={false} aria-label={`Path of repository ${n + 2}`}
+                      onChange={(e) => change({ moreRepos: draft.moreRepos.map((had, i) => (i === n ? e.target.value : had)) })} />
+                    <Button small icon="x" title="Take this repository away" onClick={() => change({ moreRepos: draft.moreRepos.filter((_, i) => i !== n) })} />
+                  </div>
+                ))}
+                <datalist id="repositories-to-add">{(snapshot.settings.recent_repos ?? []).filter((path) => path !== repoPath && !draft.moreRepos.includes(path)).map((path) => <option key={path} value={path} />)}</datalist>
+                <div><Button small icon="plus" onClick={() => change({ moreRepos: [...draft.moreRepos, ""] })}>Add a repository</Button></div>
+                {draft.moreRepos.length > 0 && <span className="field-hint">Each workcell gets a clone of each repository, in a folder of its own and on a branch of its own. Write the path of the repository on this computer.{!(draft.useRepo && repoPath) ? " The first path is the repository that the workcell starts in." : ""}</span>}
+              </div>
+              <div className="field">
+                <span className="field-label">Kind of agent</span>
+                <label className="check"><input type="radio" name="kind-of-agent" checked={!draft.stays} onChange={() => change({ stays: false })} />A task: the agent stops when the work is done</label>
+                <label className="check"><input type="radio" name="kind-of-agent" checked={draft.stays} onChange={() => change({ stays: true })} />A persistent agent: it stays and waits for signals</label>
+                {draft.stays && <span className="field-hint">A persistent agent rests when its work is done. A message, a post on a channel or a time signal starts it again. The limits of minutes and tokens are for one piece of work.</span>}
+              </div>
+              <Field label="How many agents" hint="Each agent gets a workcell of its own: a clone and a boundary.">
                 <div className="segmented">{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <button key={n} type="button" className={draft.count === n ? "on" : ""} onClick={() => change({ count: n })}>{n}</button>)}</div>
               </Field>
               {draft.count > 1 && (
@@ -215,17 +256,59 @@ export function SpawnView() {
               )}
               {draft.count > 1 && draft.each
                 ? Array.from({ length: draft.count }, (_, n) => (
-                  <Field key={n} label={`Goal of workcell ${n + 1}`}>
+                  <Field key={n} label={draft.stays ? `What agent ${n + 1} is there for` : `Goal of agent ${n + 1}`}>
                     <textarea value={draft.goals[n] ?? ""} rows={2} onChange={(e) => { const goals = Array.from({ length: draft.count }, (_, i) => draft.goals[i] ?? ""); goals[n] = e.target.value; change({ goals }); }} />
                   </Field>
                 ))
-                : <Field label="Goal" hint="The agent gets this text as it is. Write what the completed work is and how to make sure that it is complete."><textarea value={draft.goal} rows={4} placeholder="Fix the test that fails in tests/. Then tell me what was wrong." onChange={(e) => change({ goal: e.target.value })} /></Field>}
+                : draft.stays
+                  ? <Field label="What it is there for" hint="The agent gets this text as it is. Write what the agent looks after, what it does when a signal comes, and when it must tell you."><textarea value={draft.goal} rows={4} placeholder="Look after the tests of this repository. When a test fails, find the cause and tell me." onChange={(e) => change({ goal: e.target.value })} /></Field>
+                  : <Field label="Goal" hint="The agent gets this text as it is. Write what the completed work is and how to make sure that it is complete."><textarea value={draft.goal} rows={4} placeholder="Fix the test that fails in tests/. Then tell me what was wrong." onChange={(e) => change({ goal: e.target.value })} /></Field>}
+              {draft.stays && (
+                <Field label={draft.count === 1 ? "Name" : "Names"} hint="A name of one or two words that says who the agent is. If you write no name, the Demiurge makes one.">
+                  {Array.from({ length: draft.count }, (_, n) => (
+                    <input key={n} className="mono" value={draft.names[n] ?? ""} placeholder={n === 0 ? "watchman" : `agent ${n + 1}`} aria-label={`Name of agent ${n + 1}`}
+                      onChange={(e) => { const names = Array.from({ length: draft.count }, (_, i) => draft.names[i] ?? ""); names[n] = e.target.value; change({ names }); }} />
+                  ))}
+                </Field>
+              )}
+            </div>
+          </Panel>
+
+          <Panel title="Persona and skills">
+            <div className="pad stack">
+              {personas.length === 0 && skills.length === 0 && !draft.persona && draft.skills.length === 0
+                ? <div className="dim">The library has no persona and no skill. Make them on the <button type="button" className="linkish" onClick={() => go("personas")}>Personas page</button> and on the <button type="button" className="linkish" onClick={() => go("extensions", "skills")}>Skills tab of Extensions</button>.</div>
+                : <>
+                    <Field label="Persona" hint={persona?.description || (draft.persona ? undefined : "A persona is who an agent is. Its text goes into the system prompt.")}>
+                      <select value={persona?.id ?? draft.persona} onChange={(e) => change({ persona: e.target.value })}>
+                        <option value="">None</option>
+                        {personas.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
+                        {draft.persona && !persona && <option value={draft.persona}>{draft.persona} (not in the library)</option>}
+                      </select>
+                    </Field>
+                    {skills.length > 0 && (
+                      <div className="field">
+                        <span className="field-label">Skills</span>
+                        {skills.map((skill) => {
+                          const always = skillsForNew.includes(skill.id);
+                          return (
+                            <label key={skill.id} className="check" style={{ alignItems: "baseline", height: "auto", padding: "3px 0" }}>
+                              <input type="checkbox" disabled={always} checked={always || draft.skills.some((given) => same(given, skill))}
+                                onChange={(e) => change({ skills: [...draft.skills.filter((given) => !same(given, skill)), ...(e.target.checked ? [skill.id] : [])] })} />
+                              <span style={{ minWidth: 0 }}><span className="mono">{skill.id}</span>{always && <span className="faint small-text"> · each new agent gets it</span>}<span className="dim small-text" style={{ display: "block" }}>{skill.description}</span></span>
+                            </label>
+                          );
+                        })}
+                        <span className="field-hint">A skill is instructions and files that the agent reads in its workcell. It gives no new way out.</span>
+                      </div>
+                    )}
+                  </>}
             </div>
           </Panel>
 
           <Panel title="Boundary">
             <div className="pad stack">
-              <Field label="Machine" hint={existing ? "The workcells join that machine and get its network as it is." : draft.placement === "machine_each" ? "Each workcell is alone in its own machine, apart from the others." : draft.count > 1 ? "They share one container as separate Unix users. That shows which workcell did what, but it does not keep the workcells apart." : undefined}>
+              <Field label="Machine" hint={existing ? "The workcells join that machine and get its network as it is." : draft.placement === "machine_each" ? "Each workcell is alone in its own machine, apart from the others." : draft.count > 1 ? "They share one container as separate Unix users. That shows which agent did what, but it does not keep the workcells apart." : undefined}>
                 <select value={draft.placement} onChange={(e) => change({ placement: e.target.value })}>
                   <option value="shared_machine">{draft.count > 1 ? "One new machine, shared" : "A new machine"}</option>
                   {draft.count > 1 && <option value="machine_each">A new machine each</option>}
@@ -251,7 +334,7 @@ export function SpawnView() {
                   </select>
                 </Field>
               )}
-              <Field label="When a gate holds a request" hint={draft.asked === "nobody" ? "Each request that a gate usually holds goes through, and the timeline records it. The Demiurge refuses what is set to “never”, as before. The network profile above applies as before." : draft.asked ? "It answers by your instructions. It sends to you what it cannot decide." : "The rules for all workcells in Demiurge settings apply."}>
+              <Field label="When a gate holds a request" hint={draft.asked === "nobody" ? "Each request that a gate usually holds goes through, and the timeline records it. The Demiurge refuses what is set to “never”, as before. The network profile above applies as before." : draft.asked ? "It answers by your instructions. It sends to you what it cannot decide." : "The rules for all agents in Demiurge settings apply."}>
                 <select value={draft.asked} onChange={(e) => change({ asked: e.target.value })}>
                   <option value="">The standing rules</option>
                   <option value="me">Ask me about all of it</option>
@@ -259,7 +342,7 @@ export function SpawnView() {
                   <option value="nobody">Nobody is asked</option>
                 </select>
               </Field>
-              <Field label="Group" hint={draft.group.trim() ? "They obey the rules of this group for who decides. They start with the gates of the group. The workcells that they make join the group too." : "A group is a name for many workcells. You can give a rule or a signal to all of them at one time."}>
+              <Field label="Group" hint={draft.group.trim() ? "They obey the rules of this group for who decides. They start with the gates of the group. The agents that they start join the group too." : "A group is a name for many agents. You can give a rule or a signal to all of them at one time."}>
                 <input className="mono" list="groups-to-spawn-into" value={draft.group} placeholder="none" onChange={(e) => change({ group: e.target.value })} />
                 <datalist id="groups-to-spawn-into">{(snapshot.groups ?? []).map((one) => <option key={one.name} value={one.name} />)}</datalist>
               </Field>
@@ -290,7 +373,7 @@ export function SpawnView() {
           <Panel title="Memory stores" aside={<button type="button" className="linkish" onClick={() => setMemoryOpen(!memoryOpen)}>{memoryOpen ? "fold" : chosen ? `${chosen} selected` : "select or make one"}</button>}>
             {!memoryOpen && <div className="pad dim">{chosen
               ? <>{[...draft.stores.map((a) => otherStores.find((store) => sameStore(a.store, store))?.name ?? a.store), ...(draft.newStore ? [`${draft.newStore.name.trim() || "a new store"} (new)`] : [])].join(", ")}</>
-              : "The workcells get the notes of the repository and your notes. A memory store is optional."}</div>}
+              : "The agents get the notes of the repository and your notes. A memory store is optional."}</div>}
             {memoryOpen && (
               <div className="pad stack">
                 {otherStores.map((store) => {
@@ -315,7 +398,7 @@ export function SpawnView() {
                 })}
                 <label className="check">
                   <input type="checkbox" checked={!!draft.newStore} onChange={(e) => change({ newStore: e.target.checked ? { kind: kindsForNew.find((kind) => kind.available)?.kind ?? "associative", name: "", folder: "" } : null })} />
-                  <span>Make a new memory store for {draft.count === 1 ? "this workcell" : `these ${draft.count} workcells`}</span>
+                  <span>Make a new memory store for {draft.count === 1 ? "this agent" : `these ${draft.count} agents`}</span>
                 </label>
                 {draft.newStore && (
                   <div className="form-grid">
@@ -334,7 +417,7 @@ export function SpawnView() {
                     )}
                   </div>
                 )}
-                <div className="dim small-text">Each store here is also on the <button type="button" className="linkish" onClick={() => go("memory")}>Memory page</button>. There you look at what it holds, search it, and attach it to other workcells.</div>
+                <div className="dim small-text">Each store here is also on the <button type="button" className="linkish" onClick={() => go("memory")}>Memory page</button>. There you look at what it holds, search it, and attach it to other agents.</div>
               </div>
             )}
           </Panel>
@@ -365,22 +448,22 @@ export function SpawnView() {
                   {snapshot.models.filter((model) => model.id !== "local").map((model) => <option key={model.id} value={model.id}>{model.id} · {model.model}</option>)}
                 </select>
               </Field>
-              <Field label="Minutes"><input className="mono" inputMode="numeric" value={draft.minutes} placeholder="60" onChange={(e) => change({ minutes: e.target.value })} /></Field>
-              <Field label="Tokens" wide><input className="mono" inputMode="numeric" value={draft.tokens} placeholder="4000000" onChange={(e) => change({ tokens: e.target.value })} /></Field>
-              <Field label="Workcells of its own" wide={!standsUp} hint={standsUp
-                ? "Each workcell writes the goals of the workcells that it makes, and reads only their summaries. Those workcells get the same model and no more than their parent has. Thus all of them together can use many times these limits."
-                : "A workcell that can make workcells can give parts of its work to them. That keeps its own context short."}>
+              <Field label="Minutes"><input className="mono" inputMode="numeric" value={draft.minutes} placeholder="no limit" onChange={(e) => change({ minutes: e.target.value })} /></Field>
+              <Field label="Tokens" wide><input className="mono" inputMode="numeric" value={draft.tokens} placeholder={((limit) => (limit ? String(limit) : "no limit"))(snapshot.models.find((model) => model.id === (draft.model || "local"))?.tokens_when_no_limit_is_given)} onChange={(e) => change({ tokens: e.target.value })} /></Field>
+              <Field label="Agents that it starts" wide={!standsUp} hint={standsUp
+                ? "Each agent writes the goals of the agents that it starts, and reads only their summaries. Those agents get the same model and no more than their parent has. Thus all of them together can use many times these limits."
+                : "An agent that can start agents can give parts of its work to them. That keeps its own context short."}>
                 <select value={draft.standUp} onChange={(e) => change({ standUp: e.target.value })}>
-                  <option value="">{usuallyStandsUp ? `As usual for new workcells (${usuallyStandsUp})` : "Not allowed"}</option>
+                  <option value="">{usuallyStandsUp ? `As usual for new agents (${usuallyStandsUp})` : "Not allowed"}</option>
                   {usuallyStandsUp && <option value="no">Not allowed</option>}
                   <option value="in_its_workcell">Helpers in its workcell</option>
-                  <option value="beside_it">Allowed, beside it on its machine</option>
-                  <option value="on_their_own_machines">Allowed, on machines of their own</option>
-                  <option value="both">Allowed, either</option>
-                  <option value="all">Helpers, and workcells beside it or on machines of their own</option>
+                  <option value="beside_it">Agents with workcells of their own on the same machine</option>
+                  <option value="on_their_own_machines">Agents with workcells of their own on machines of their own</option>
+                  <option value="both">Agents with workcells of their own on the same machine or on machines of their own</option>
+                  <option value="all">Helpers, and agents with workcells of their own on the same machine or on machines of their own</option>
                 </select>
               </Field>
-              {standsUp && <Field label="At most, in all"><input className="mono" inputMode="numeric" value={draft.standUpAtMost} placeholder="4" onChange={(e) => change({ standUpAtMost: e.target.value })} /></Field>}
+              {standsUp && <Field label="At most, at one time"><input className="mono" inputMode="numeric" value={draft.standUpAtMost} placeholder="4" onChange={(e) => change({ standUpAtMost: e.target.value })} /></Field>}
               <label className="check field wide" style={{ flexDirection: "row" }}><input type="checkbox" checked={draft.start} onChange={(e) => change({ start: e.target.checked })} />Start them immediately</label>
             </div>
           </Panel>
@@ -390,11 +473,11 @@ export function SpawnView() {
           <div className="spawn-go">
             <div>
               <div className="eyebrow">What the Demiurge will make</div>
-              <div className="dim">{plan ? `${plan.workcells.length} workcell${plan.workcells.length === 1 ? "" : "s"}, ${plan.machines}` : "Waiting for the plan"}</div>
+              <div className="dim">{plan ? `${plan.workcells.length} agent${plan.workcells.length === 1 ? "" : "s"}, ${plan.machines}` : "Waiting for the plan"}</div>
             </div>
             <span className="grow" />
-            <Button kind="primary" icon="play" disabled={!plan || !!problem || !goalsReady || !storeReady || busy} onClick={spawn} title={!goalsReady ? "Each workcell must have a goal" : !storeReady ? "The new memory store must have a name" : ""}>
-              {busy ? "Making the workcells" : `${draft.start ? "Make and start" : "Make"} ${draft.count} workcell${draft.count === 1 ? "" : "s"}`}
+            <Button kind="primary" icon="play" disabled={!plan || !!problem || !goalsReady || !storeReady || busy} onClick={spawn} title={!goalsReady ? "Each agent must have a goal" : !storeReady ? "The new memory store must have a name" : ""}>
+              {busy ? "Making the agents" : `${draft.start ? "Make and start" : "Make"} ${draft.count} agent${draft.count === 1 ? "" : "s"}`}
             </Button>
           </div>
           {problem && <div className="note bad">{problem}</div>}

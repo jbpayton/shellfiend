@@ -48,13 +48,13 @@ export async function passGate(configured: GateLevel, crossing: Crossing, cell: 
   approvals.save(approval);
   emit("approval.requested", `Waiting for approval: ${crossing.title}`, where, { approval_id: approval.id, crossing, clearance });
   const before = cell?.state;
-  if (cell && cell.state === "running") setCellState(cell, "waiting", `Workcell ${cell.name} waits for approval: ${crossing.title}`, { waiting_on: approval.id });
+  if (cell && cell.state === "running") setCellState(cell, "waiting", `${cell.name} waits for approval: ${crossing.title}`, { waiting_on: approval.id });
   const answer = await new Promise<{ decision: Approval["decision"]; note: string }>((resolve) => waiting.set(approval.id, resolve));
   waiting.delete(approval.id);
   const current = cell ? cells.get(cell.id) : null;
   if (current && current.waiting_on === approval.id) {
     // A workcell paused while it waited stays paused; it only stops waiting.
-    setCellState(current, current.state === "waiting" ? "running" : current.state, `Workcell ${current.name} resumed after the decision`, { waiting_on: null });
+    setCellState(current, current.state === "waiting" ? "running" : current.state, `${current.name} resumed after the decision`, { waiting_on: null });
   }
   if (answer.decision === "deny" || !answer.decision) {
     return { allowed: false, by: "user", level, approval_id: approval.id, reason: `The user denied this${answer.note ? `: ${answer.note}` : "."}` };

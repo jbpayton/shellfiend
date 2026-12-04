@@ -16,9 +16,11 @@ import { SpawnView } from "./views/Spawn.tsx";
 import { ExtensionsView } from "./views/Extensions.tsx";
 import { BrokerView } from "./views/Broker.tsx";
 import { MemoryView } from "./views/Memory.tsx";
+import { PersonasView } from "./views/Personas.tsx";
 import { MachinesView } from "./views/Machines.tsx";
 import { ChannelsView } from "./views/Channels.tsx";
 import { MapView } from "./views/Map.tsx";
+import { PluginView } from "./views/Plugins.tsx";
 
 function Wordmark() {
   return (
@@ -53,12 +55,13 @@ function Rail({ here, open }: { here: string; open: boolean }) {
   const repo = useStore((s) => s.repo);
   const repoPath = useStore((s) => s.repoPath);
   const events = useStore((s) => s.events);
+  const route1 = useStore((s) => s.route[1]);
   const cells = snapshot?.cells.filter((cell) => !cell.extension_id) ?? [];
   const running = cells.filter((cell) => cell.state === "running").length;
   const pending = (snapshot?.approvals.pending.length ?? 0) + (snapshot?.questions?.length ?? 0);
   // Workcells that wait on you or look wrong. One that only finished does not turn the rail amber.
   const needing = cells.filter((cell) => snapshot?.attention.by_workcell[cell.id]?.some((reason) => reason.urgency !== "when_you_can")).length;
-  const drafts = snapshot?.extensions.filter((e) => e.state === "draft" || e.state === "reviewed").length ?? 0;
+  const drafts = (snapshot?.extensions.filter((e) => e.state === "draft" || e.state === "reviewed").length ?? 0) + (snapshot?.library?.offered_skills?.length ?? 0);
   return (
     <nav className={`rail ${open ? "open" : ""}`}>
       <Wordmark />
@@ -68,7 +71,7 @@ function Rail({ here, open }: { here: string; open: boolean }) {
       </button>
       <div className="nav">
         <div className="nav-group">Work</div>
-        <NavLink here={here} to="workcells" icon="grid" tally={needing ? <span className="count wait" title="Workcells that wait for you or that have a problem">{needing} need{needing === 1 ? "s" : ""} you</span> : <span className={`count ${running ? "run" : ""}`}>{running ? `${running} running` : cells.length || ""}</span>}>Workcells</NavLink>
+        <NavLink here={here} to="workcells" icon="grid" tally={needing ? <span className="count wait" title="Agents that wait for you or that have a problem">{needing} need{needing === 1 ? "s" : ""} you</span> : <span className={`count ${running ? "run" : ""}`}>{running ? `${running} running` : cells.length || ""}</span>}>Agents</NavLink>
         <NavLink here={here} to="map" icon="map">Map</NavLink>
         <NavLink here={here} to="channels" icon="chat" tally={<span className="count">{snapshot?.channels?.length || ""}</span>}>Channels</NavLink>
         <NavLink here={here} to="spawn" icon="plus">Spawn</NavLink>
@@ -79,9 +82,14 @@ function Rail({ here, open }: { here: string; open: boolean }) {
         <NavLink here={here} to="timeline" icon="clock">Timeline</NavLink>
         <NavLink here={here} to="machines" icon="server" tally={<span className="count">{snapshot?.machines.filter((m) => m.state === "running").length || ""}</span>}>Machines</NavLink>
         <div className="nav-group">Demiurge</div>
-        <NavLink here={here} to="extensions" icon="book" tally={drafts ? <span className="count wait">{drafts}</span> : <span className="count">{snapshot?.extensions.filter((e) => e.state === "installed").length || ""}</span>}>Extensions</NavLink>
+        <NavLink here={here} to="extensions" icon="book" tally={drafts ? <span className="count wait" title="Tools and offered skills that wait for your decision">{drafts}</span> : <span className="count">{snapshot?.extensions.filter((e) => e.state === "installed").length || ""}</span>}>Extensions</NavLink>
+        <NavLink here={here} to="personas" icon="speaker" tally={<span className="count">{snapshot?.library?.personas.length || ""}</span>}>Personas</NavLink>
         <NavLink here={here} to="memory" icon="store" tally={<span className="count">{snapshot?.memory_stores.stores.length || ""}</span>}>Memory</NavLink>
         <NavLink here={here} to="broker" icon="key">Demiurge settings</NavLink>
+        {(snapshot?.plugins ?? []).some((plugin) => plugin.on && plugin.cockpit && plugin.rail) && <div className="nav-group">Plugins</div>}
+        {(snapshot?.plugins ?? []).filter((plugin) => plugin.on && plugin.cockpit && plugin.rail).map((plugin) => (
+          <a key={plugin.id} href={`#/plugin/${plugin.id}`} className={here === "plugin" && route1 === plugin.id ? "here" : ""}><Icon name={plugin.rail!.icon || "book"} size={15} />{plugin.rail!.label}</a>
+        ))}
       </div>
       <div className="rail-foot">
         <ThemePicker />
@@ -144,11 +152,13 @@ export function App() {
     case "spawn": view = <SpawnView />; break;
     case "channels": view = <ChannelsView id={route[1]} />; break;
     case "map": view = <MapView />; break;
-    case "extensions": view = <ExtensionsView id={route[1]} />; break;
+    case "extensions": view = route[1] === "skills" || route[1] === "tools" || route[1] === "plugins" ? <ExtensionsView kind={route[1]} id={route[2]} sub={route[3]} /> : <ExtensionsView id={route[1]} />; break;
+    case "personas": view = <PersonasView id={route[1]} />; break;
     case "memory": view = <MemoryView id={route[1]} tab={route[2]} />; break;
     // The notes were a tab of the broker settings before memory stores had a page of their own.
     case "broker": view = route[1] === "memory" ? <MemoryView /> : <BrokerView tab={route[1]} />; break;
     case "machines": view = <MachinesView id={route[1]} />; break;
+    case "plugin": view = <PluginView id={route[1] ?? ""} rest={route.slice(2)} />; break;
     default: view = <NotBuilt name={here} />;
   }
   return (

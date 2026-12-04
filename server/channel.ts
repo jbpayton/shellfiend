@@ -138,13 +138,14 @@ const handlers: Record<string, Handler> = {
     }
     const path = String(body.path || "").split("?")[0];
     if (body.method === "GET" && path === "/caps") {
-      return { body: Object.entries(cell.capabilities).map(([name, gate]) => {
+      const forEachAgent = allCapabilities().filter((one) => one.for_each_agent && !one.shown_by && !(one.name in cell.capabilities)).map((one) => [one.name, one.default_gate] as const);
+      return { body: [...Object.entries(cell.capabilities), ...forEachAgent].map(([name, gate]) => {
         const definition = capability(name);
         const works_out = effective(cell, `capability:${name}`, gate);
         const held = works_out === "cleared" || works_out === "approval";
         return { capability: name, gate: works_out, ...(held ? { decided_by: deciderInWords(whoDecides(cell, `capability:${name}`, works_out)).replace(/^you$/, "the user") } : {}),
           description: definition?.description ?? "(not installed)", arguments: definition?.arguments ?? {} };
-      }).filter((entry) => entry.description !== "(not installed)") };
+      }).filter((entry) => entry.description !== "(not installed)" && !capability(entry.capability)?.shown_by) };
     }
     if (body.method === "GET" && path === "/whoami") {
       const map = capabilityMap(machine, cell, capability);
@@ -167,6 +168,8 @@ const handlers: Record<string, Handler> = {
       const name = decodeURIComponent(path.slice("/call/".length));
       const args = body.arguments && typeof body.arguments === "object" && !Array.isArray(body.arguments) ? body.arguments : {};
       const result = await callCapability(cell, name, args);
+      // A capability that answers in text: the agent reads the text as it is, with no JSON around it.
+      if (result.status === "ok" && capability(name)?.answers_in_text && typeof result.result === "string") return { body: result.result };
       return { http_status: result.status === "ok" ? 200 : result.status === "denied" ? 403 : 500, body: result };
     }
     return { http_status: 404, body: { status: "error", reason: `sf: there is nothing at ${body.method} ${path}. The paths are GET /caps, GET /whoami and POST /call/<capability>. The installed capabilities are: ${allCapabilities().map((c) => c.name).join(", ")}` } };

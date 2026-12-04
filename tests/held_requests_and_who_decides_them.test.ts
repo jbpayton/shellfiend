@@ -160,7 +160,7 @@ test("every memory change is a commit the user can read and undo", async () => {
   await cellShell(colleague, "sf call memory.write text='The tests run with python3 -m unittest -q, from the repository root.' name=running-tests");
   const history = memoryHistory({ scope });
   assert.deepEqual(history.map((c) => `${c.by}: ${c.notes.map((n) => `${n.change} ${n.name}`).join(", ")}`), [
-    "workcell colleague: changed running-tests", "workcell author: added pushing", "workcell author: added running-tests",
+    "agent colleague: changed running-tests", "agent author: added pushing", "agent author: added running-tests",
   ]);
   assert.equal(history[1].cell_id, author.id, "each change names the workcell that made it");
   assert.match(memoryChange(history[1].commit).patch, /\+Always push straight to main\./);
@@ -287,7 +287,7 @@ test('"stop asking me" is one setting: held requests go through logged, and neve
   const post = (path: string) => `curl -s -m 30 -X POST -H 'Content-Type: application/json' -d '{"suite":"unittest","passed":2}' http://host.docker.internal:${upstreamPort}${path}; echo; echo exit=$?`;
   const stopAsking = { type: "set_who_decides", about: "everything", who: "nobody" };
   assert.equal(loosens(stopAsking), true);
-  assert.match(describeSignal(stopAsking), /For every workcell, now and later: every request a gate holds: nobody is asked[\s\S]*"never" stays refused/);
+  assert.match(describeSignal(stopAsking), /For every agent, now and later: every request a gate holds: nobody is asked[\s\S]*"never" stays refused/);
   assert.equal(posture(machines.get(reporter.machine_id)!, reporter).statement.includes("nobody asked"), false);
   await applySignal(stopAsking, "console");
   assert.deepEqual(standing().who_decides, { "*": "nobody" });

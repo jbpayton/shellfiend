@@ -10,7 +10,7 @@
 //
 // <route> is what follows "#/", e.g. "workcells" or "workcell/wc_123/boundary".
 // Steps, separated by ";":  click=<css or text=...> | type=<css>=<text> | clickinframe=<css or text=...> | typeinframe=<css>=<text> | keys=<text> | press=<key> | wait=<ms> | waitfor=<css> | hover=<css>
-//                           scroll=<css>=<px> | select=<css>=<value> | go=<route> | shot=<file.png> (a picture in the middle)
+//                           scroll=<css>=<px> | wheel=<css>=<px> | drag=<css>=<fx>,<fy>,<dx>,<dy> | clickat=<css>=<fx>,<fy> | select=<css>=<value> | go=<route> | shot=<file.png> (a picture in the middle)
 // The control plane is found through SHELLFIEND_PORT (default 8666) and SHELLFIEND_DATA_DIR (for the session token).
 // Console errors and failed requests of the page are printed, so a run is also a check that the page is clean.
 import { chromium } from "playwright-core";
@@ -90,6 +90,13 @@ for (const step of steps.split(";").map((s) => s.trim()).filter(Boolean)) {
     await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
   }
   else if (verb === "wheel") { const cut = value.lastIndexOf("="); await page.locator(value.slice(0, cut)).first().hover(); await page.mouse.wheel(0, Number(value.slice(cut + 1))); }
+  else if (verb === "drag") {
+    // drag=<css>=<fx>,<fy>,<dx>,<dy>: the mouse goes down at the fractions fx,fy of the element's box and moves by dx,dy pixels
+    const cut = value.lastIndexOf("="); const [fx, fy, dx, dy] = value.slice(cut + 1).split(",").map(Number);
+    const box = await page.locator(value.slice(0, cut)).first().boundingBox();
+    const x = box.x + box.width * fx, y = box.y + box.height * fy;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx, y + dy, { steps: 8 }); await page.mouse.up();
+  }
   else if (verb === "down") { await page.locator(value).first().hover(); await page.mouse.down(); }
   else if (verb === "up") await page.mouse.up();
   else if (verb === "hover") await page.locator(value).first().hover({ timeout: 8000 });

@@ -1,20 +1,21 @@
 // One workcell, whole: what its agent is doing, a shell in it, its diff, tests and checkpoints, the boundary it runs
 // behind, and everything that was recorded about it.
 import { useEffect, useMemo, useState } from "react";
-import { get, type Cell, type CellDetail, type Diff, type GateLevel, type Machine, type Snapshot, type StoreAttachment, type ToolsOfAStore, type TranscriptEntry } from "../api.ts";
-import { go, refreshDiff, set, signal, tellAWorkcell, useStore, whatItWaitsOn } from "../store.ts";
+import { get, repositoriesOf, repositoryQuery, type Cell, type CellDetail, type Diff, type GateLevel, type Machine, type Snapshot, type StoreAttachment, type ToolsOfAStore, type TranscriptEntry } from "../api.ts";
+import { changedFilesOf, diffOfRepository, go, refreshDiff, set, signal, tellAWorkcell, useStore, whatItWaitsOn } from "../store.ts";
 import { useWhatWasSaid } from "../what_was_said.ts";
 import { Talk } from "./Talk.tsx";
 import {
-  Button, CapabilityColumns, Credentials, DiffStat, DiffView, Empty, Facts, GATE_SAYS, GateChip, Icon, PROFILE_LABEL, Panel, PostureBlock, Seal, StateMark, Sure, WhoSelect,
-  aboutChoices, ago, bytes, count, dayAndClock, legsOfCell, scopeName, useStickToBottom, useTick, whoSays,
+  Button, CapabilityColumns, Credentials, DiffStat, DiffView, Empty, Facts, Field, GATE_SAYS, GateChip, Icon, PROFILE_LABEL, Panel, PostureBlock, Seal, StateMark, Sure, WhoSelect,
+  aboutChoices, ago, bytes, count, dayAndClock, inTime, legsOfCell, scopeName, shortPath, useStickToBottom, useTick, whoSays,
 } from "../bits.tsx";
 import { CellSignals, TestsMark, countOfMade, isLive, tokensUsed } from "./Grid.tsx";
 import { EventBrowser } from "./Timeline.tsx";
 import { Terminal } from "./Terminal.tsx";
+import { FilesTab } from "./FilesOfAWorkcell.tsx";
 import { ApprovalCard, QuestionCard } from "./Approvals.tsx";
 
-const TABS: [string, string][] = [["activity", "Activity"], ["terminal", "Terminal"], ["diff", "Diff"], ["tests", "Tests"], ["checkpoints", "Checkpoints"], ["boundary", "Boundary"], ["timeline", "Timeline"]];
+const TABS: [string, string][] = [["activity", "Activity"], ["terminal", "Terminal"], ["diff", "Diff"], ["files", "Files"], ["tests", "Tests"], ["checkpoints", "Checkpoints"], ["boundary", "Boundary"], ["timeline", "Timeline"]];
 
 // ---- activity -------------------------------------------------------------------------------------------------------------
 
@@ -74,7 +75,7 @@ function Activity({ cell }: { cell: Cell }) {
     <div className="activity">
       <div className="activity-log" ref={box}>
         {!log.loaded && <span className="working">Loading what was said</span>}
-        {log.loaded && log.list.length === 0 && <Empty title="Nothing was said">{cell.state === "created" ? "Start the workcell. Then the messages and commands of its agent show here when they occur." : "This workcell has no transcript."}</Empty>}
+        {log.loaded && log.list.length === 0 && <Empty title="Nothing was said">{cell.state === "created" ? "Start the agent. Then its messages and commands show here when they occur." : "This agent has no transcript."}</Empty>}
         {log.list.map((entry, index) => <Said key={index} entry={entry} first={index === firstUser} />)}
         {live && isLive(cell) && (
           <div className="say say-live">
@@ -101,27 +102,81 @@ function Activity({ cell }: { cell: Cell }) {
 // ---- diff, tests, checkpoints ------------------------------------------------------------------------------------------------
 
 function DiffTab({ cell }: { cell: Cell }) {
-  const [diff, setDiff] = useState<Diff | null>(null);
-  const [error, setError] = useState("");
+  const repositories = repositoriesOf(cell);
+  const [selected, setSelected] = useState("");
+  const workspace = repositories.find((one) => one.repo_path === selected) ?? repositories[0];
+  const path = workspace?.repo_path ?? "", query = repositoryQuery(cell, workspace);
+  // What was read is kept with the repository that it is of. Thus the diff of one repository does not show for a different one.
+  const [read, setRead] = useState<{ path: string; diff?: Diff; error?: string } | null>(null);
   const [round, setRound] = useState(0);
+  const diffs = useStore((s) => s.diffs), diffsOfMore = useStore((s) => s.diffsOfMore);
+  const events = useStore((s) => s.events);
   useEffect(() => {
+    if (!path) return;
     let current = true;
-    get<Diff>(`/api/cells/${cell.id}/diff`).then((found) => { if (current) { setDiff(found); setError(""); } }, (problem) => { if (current) setError(String(problem.message ?? problem)); });
+    get<Diff>(`/api/cells/${cell.id}/diff${query ? `?${query}` : ""}`).then((found) => { if (current) setRead({ path, diff: found }); }, (problem) => { if (current) setRead({ path, error: String(problem.message ?? problem) }); });
     return () => { current = false; };
-  }, [cell.id, round, cell.usage.turns, cell.state]);
-  if (!cell.workspace) return <Empty title="No repository">This workcell has no repository. There is nothing to compare.</Empty>;
-  if (error) return <Empty title="The Demiurge cannot read the diff">{error}</Empty>;
-  if (!diff) return <div className="pad"><span className="working">Reading the diff</span></div>;
+  }, [cell.id, path, query, round, cell.usage.turns, cell.state]);
+  if (!workspace) return <Empty title="No repository">This workcell has no repository. There is nothing to compare.</Empty>;
+  const several = repositories.length > 1;
+  const mine = read?.path === path ? read : null, diff = mine?.diff;
+  // An event from before a workcell could hold several repositories has no `repo`: it is about the first repository.
+  const landed = events.some((event) => event.type === "workspace.landed" && event.cell_id === cell.id && (event.details?.repo ?? cell.workspace?.repo_path) === path);
   return (
     <div className="difftab">
-      <div className="difftab-head">
-        <DiffStat files={diff.files} />
-        <span className="dim">against <span className="mono">{cell.workspace.base_branch}</span> at <span className="mono">{cell.workspace.base_commit.slice(0, 10)}</span></span>
-        <span className="dim">{diff.commits.length} commit{diff.commits.length === 1 ? "" : "s"} on <span className="mono">{cell.workspace.branch}</span></span>
-        <span className="grow" />
-        <Button small icon="refresh" onClick={() => setRound(round + 1)}>Read again</Button>
-      </div>
-      <div className="difftab-body"><DiffView diff={diff.diff} truncated={diff.truncated} /></div>
+      {several && (
+        <div className="difftab-head">
+          <span className="dim">Repository</span>
+          <div className="segmented wrap">
+            {repositories.map((one) => {
+              const summary = diffOfRepository({ diffs, diffsOfMore }, cell, one);
+              return (
+                <button key={one.repo_path} type="button" className={one === workspace ? "on" : ""} title={`${shortPath(one.repo_path)}, branch ${one.branch}`} onClick={() => setSelected(one.repo_path)}>
+                  <span className="mono">{one.repo_name}</span> · {summary ? `${summary.files.length} file${summary.files.length === 1 ? "" : "s"}` : "…"}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {mine?.error && <Empty title="The Demiurge cannot read the diff">{mine.error}</Empty>}
+      {!mine && <div className="pad"><span className="working">Reading the diff</span></div>}
+      {diff && (
+        <>
+          <div className="difftab-head">
+            <DiffStat files={diff.files} />
+            <span className="dim">against <span className="mono">{workspace.base_branch}</span> at <span className="mono">{workspace.base_commit.slice(0, 10)}</span></span>
+            <span className="dim">{diff.commits.length} commit{diff.commits.length === 1 ? "" : "s"} on <span className="mono">{workspace.branch}</span></span>
+            {several && landed && <span className="chip good">branch landed in your repository</span>}
+            <span className="grow" />
+            {several && <Sure small kind="plain" icon="land" sure={`Land the branch of ${workspace.repo_name}`} onConfirm={() => signal({ type: "land", cell: cell.id, repository: path })}
+              disabled={!diff.files.length && !diff.commits.length}
+              title={!diff.files.length && !diff.commits.length ? "The agent changed nothing in this repository, so there is nothing to land." : "Put the branch of this repository into your repository as a branch. The Demiurge does not merge it and does not check it out."}>{landed ? "Land again" : "Land"}</Sure>}
+            <Button small icon="refresh" onClick={() => setRound(round + 1)}>Read again</Button>
+          </div>
+          <div className="difftab-body"><DiffView diff={diff.diff} truncated={diff.truncated} /></div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The control that gives a workcell one more repository. A helper has the workcell of a different agent, thus it has no such control. */
+function GiveOneMoreRepository({ cell, snapshot }: { cell: Cell; snapshot: Snapshot }) {
+  const [path, setPath] = useState("");
+  const has = repositoriesOf(cell).map((one) => one.repo_path);
+  const recent = (snapshot.settings.recent_repos ?? []).filter((one) => !has.includes(one));
+  const give = async () => { const given = path.trim(); if (!given) return; if (await signal({ type: "add_repository", cell: cell.id, repo_path: given })) setPath(""); };
+  if (cell.in_workcell_of || cell.extension_id) return null;
+  return (
+    <div>
+      <div className="eyebrow">Give one more repository</div>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); void give(); }}>
+        <input className="input small mono grow" list={`repositories-for-${cell.id}`} value={path} placeholder="/path/to/a/git/repository" spellCheck={false} aria-label="Path of the repository on this computer" onChange={(e) => setPath(e.target.value)} />
+        <datalist id={`repositories-for-${cell.id}`}>{recent.map((one) => <option key={one} value={one} />)}</datalist>
+        <button type="submit" className="button small" disabled={!path.trim()}>Give the repository</button>
+      </form>
+      <div className="dim small-text">The workcell gets a clone of the repository in a folder of its own, on a branch of its own. You can do this while the agent runs.</div>
     </div>
   );
 }
@@ -144,7 +199,17 @@ function TestsTab({ cell }: { cell: Cell }) {
       {cell.tests
         ? (
           <Panel title={<>Last result <TestsMark tests={cell.tests} /></>} aside={<span title={new Date(cell.tests.at).toLocaleString()}>{ago(cell.tests.at)}</span>}>
-            <div className="pad"><div className="say-command"><span>$</span><pre>{cell.tests.command}</pre></div><pre className="output-block">{cell.tests.summary || "(no output)"}</pre></div>
+            <div className="pad stack">
+              {cell.tests.runs?.length
+                ? <div className="note">You set this test command for the repository. The Demiurge ran it when the agent finished, in each repository that the agent changed.</div>
+                : cell.tests.chosen_by === "the agent" && <div className="note">The agent chose this command, and the Demiurge ran it again. The command can be narrower than all the tests of the repository. To use a command of your own, set the test command on the Repository page.</div>}
+              {cell.tests.passed === false && cell.tests.failed_at_the_start === true && <div className="note">The Demiurge ran the command also on the files as they were before the agent started, and it failed there too. Thus some or all of this failure was there before the work of the agent. The agent was told to leave such a failure and to report it.</div>}
+              {cell.tests.passed === false && cell.tests.failed_at_the_start === false && <div className="note">The Demiurge ran the command also on the files as they were before the agent started, and it passed there. Thus the changes of the agent caused this failure.</div>}
+              {(cell.tests.runs?.length ?? 0) > 1
+                ? cell.tests.runs!.map((run) => <div key={run.repository}><div className="say-command"><span className="mono">{run.repository}</span><span>$</span><pre>{run.command}</pre><TestsMark tests={{ ...run, at: cell.tests!.at }} /></div><pre className="output-block">{run.summary || "(no output)"}</pre></div>)
+                : <div><div className="say-command"><span>$</span><pre>{cell.tests.command}</pre></div><pre className="output-block">{cell.tests.summary || "(no output)"}</pre></div>}
+              {cell.tests.passed === false && cell.tests.failed_at_the_start === true && cell.tests.summary_at_the_start && <div><div className="dim">The output on the files as they were before the agent started:</div><pre className="output-block">{cell.tests.summary_at_the_start}</pre></div>}
+            </div>
           </Panel>
         )
         : <Panel><Empty title="No test was run">Run a command above, or let the agent run its tests. The Demiurge records each result here and on the card.</Empty></Panel>}
@@ -169,7 +234,8 @@ function TestsTab({ cell }: { cell: Cell }) {
 
 function CheckpointsTab({ cell, detail }: { cell: Cell; detail: CellDetail }) {
   const [label, setLabel] = useState("");
-  if (!cell.workspace) return <Empty title="No repository">A checkpoint saves a workspace. This workcell has no workspace.</Empty>;
+  const repositories = repositoriesOf(cell).length;
+  if (!repositories) return <Empty title="No repository">A checkpoint saves a workspace. This workcell has no workspace.</Empty>;
   const save = async () => { await signal({ type: "checkpoint", cell: cell.id, label: label.trim() || "saved from the cockpit" }); setLabel(""); };
   return (
     <div className="pad stack">
@@ -177,19 +243,21 @@ function CheckpointsTab({ cell, detail }: { cell: Cell; detail: CellDetail }) {
         <input className="input grow" placeholder="A few words for this state" value={label} onChange={(e) => setLabel(e.target.value)} />
         <Button kind="primary" icon="flag" onClick={() => void save()}>Save a checkpoint</Button>
       </form>
-      <div className="note">A checkpoint is a commit of the workspace that the Demiurge keeps outside the machine. It stays after the workcell is gone, and you can roll back to it. {cell.state === "running" ? "Pause the workcell before you roll back." : ""}</div>
+      <div className="note">A checkpoint is a commit of the workspace that the Demiurge keeps outside the machine. It stays after the workcell is gone, and you can roll back to it. {repositories > 1 ? `A checkpoint saves all ${repositories} repositories of this workcell. A rollback puts all of them back. ` : ""}{cell.state === "running" ? "Pause the agent before you roll back." : ""}</div>
       <Panel title="Checkpoints" aside={`${detail.checkpoints.length}`}>
         {detail.checkpoints.length === 0 && <Empty title="None yet">The Demiurge saves a checkpoint when the agent completes its work, and when you save one.</Empty>}
         {detail.checkpoints.length > 0 && (
           <table className="table">
-            <thead><tr><th>When</th><th>Label</th><th>Commit</th><th /></tr></thead>
+            <thead><tr><th>When</th><th>Label</th><th>{repositories > 1 ? "Commit in each repository" : "Commit"}</th><th /></tr></thead>
             <tbody>
               {detail.checkpoints.map((point) => (
                 <tr key={point.commit}>
                   <td className="mono dim" title={new Date(point.time).toLocaleString()}>{dayAndClock(point.time)}</td>
                   <td>{point.label}</td>
-                  <td className="mono">{point.commit.slice(0, 10)}</td>
-                  <td className="right"><Sure small icon="rewind" sure="Roll the workspace back" disabled={cell.state === "running"} title={cell.state === "running" ? "Pause the workcell first" : "Put the workspace back to this state. Work from after this state stays only in the other checkpoints."} onConfirm={() => signal({ type: "rollback", cell: cell.id, commit: point.commit })}>Roll back</Sure></td>
+                  <td className="mono">{point.more?.length
+                    ? [{ name: cell.workspace?.repo_name ?? "work", commit: point.commit }, ...point.more.map((one) => ({ name: one.folder, commit: one.commit }))].map((one) => <div key={one.name}>{one.commit.slice(0, 10)} <span className="dim">{one.name}</span></div>)
+                    : point.commit.slice(0, 10)}</td>
+                  <td className="right"><Sure small icon="rewind" sure="Roll the workspace back" disabled={cell.state === "running"} title={cell.state === "running" ? "Pause the agent first" : "Put the workspace back to this state. Work from after this state stays only in the other checkpoints."} onConfirm={() => signal({ type: "rollback", cell: cell.id, commit: point.commit })}>Roll back</Sure></td>
                 </tr>
               ))}
             </tbody>
@@ -295,32 +363,32 @@ function WhoDecidesPanel({ cell, detail, snapshot }: { cell: Cell; detail: CellD
   const hasStoodUp = snapshot.cells.some((other) => other.stood_up_by === cell.id);
   const named = group.trim();
   return (
-    <Panel title="Who decides what is held" aside={<button type="button" className="linkish" onClick={() => go("broker", "deciding")}>For every workcell, and for groups</button>}>
+    <Panel title="Who decides what is held" aside={<button type="button" className="linkish" onClick={() => go("broker", "deciding")}>For every agent, and for groups</button>}>
       <div className="pad stack">
         <form className="row" onSubmit={(e) => { e.preventDefault(); void signal({ type: "set_group", cell: cell.id, name: named || "none", ...(withLine ? { with_those_it_stood_up: true } : {}) }); }}>
           <span className="dim">Group</span>
-          <input className="input small mono" style={{ width: 200 }} list="groups-there-are" value={group} placeholder="none" onChange={(e) => setGroup(e.target.value)} aria-label="The group that this workcell is in" />
+          <input className="input small mono" style={{ width: 200 }} list="groups-there-are" value={group} placeholder="none" onChange={(e) => setGroup(e.target.value)} aria-label="The group that this agent is in" />
           <datalist id="groups-there-are">{(snapshot.groups ?? []).map((one) => <option key={one.name} value={one.name} />)}</datalist>
-          {hasStoodUp && <label className="check" title="Also the workcells that it made"><input type="checkbox" checked={withLine} onChange={(e) => setWithLine(e.target.checked)} />with the workcells that it made</label>}
+          {hasStoodUp && <label className="check" title="Also the agents that it started"><input type="checkbox" checked={withLine} onChange={(e) => setWithLine(e.target.checked)} />with the agents that it started</label>}
           <span className="grow" />
           <button type="submit" className="button small" disabled={named === (cell.group ?? "") && !withLine}>{named ? (named === cell.group ? "Set" : "Put it in the group") : "Take it out"}</button>
         </form>
-        <div className="dim small-text">{cell.group ? "A rule for the group applies to this workcell. The workcells that it makes go into the group too." : "A group is a name for many workcells. Use it to give a rule or a signal to all of them."}</div>
+        <div className="dim small-text">{cell.group ? "A rule for the group applies to this agent. The agents that it starts go into the group too." : "A group is a name for many agents. Use it to give a rule or a signal to all of them."}</div>
         {own.length + line.length + above.length === 0 && <div className="dim">{standing.length === 0
           ? "The usual rules apply. The reviewer decides the requests with the gate “cleared”. You decide the requests with the gate “approval”."
-          : `The rules for all workcells apply (${standing.length} standing ${standing.length === 1 ? "rule" : "rules"}). A rule here has priority over them.`}</div>}
+          : `The rules for all agents apply (${standing.length} standing ${standing.length === 1 ? "rule" : "rules"}). A rule here has priority over them.`}</div>}
         {own.map(([key, to]) => (
           <div key={key} className="who-rule">
             <span>{snapshot.who_decides_in_words[key] ?? key}<span className="mono faint small-text"> {key}</span></span>
             <WhoSelect value={to} agents={agents} usual="Remove this rule" onChange={(next) => signal({ type: "set_who_decides", cell: cell.id, about: key, who: next })} />
-            <span className="who-rule-where dim small-text">set for this workcell</span>
+            <span className="who-rule-where dim small-text">set for this agent</span>
           </div>
         ))}
         {line.map(([key, to]) => (
           <div key={`line:${key}`} className="who-rule">
             <span>{snapshot.who_decides_in_words[key] ?? key}<span className="mono faint small-text"> {key}</span></span>
             <WhoSelect value={to} agents={agents} usual="Remove this rule" onChange={(next) => signal({ type: "set_who_decides", cell: cell.id, with_those_it_stood_up: true, about: key, who: next })} />
-            <span className="who-rule-where dim small-text">set for this workcell and the workcells that it makes</span>
+            <span className="who-rule-where dim small-text">set for this agent and the agents that it starts</span>
           </div>
         ))}
         {above.map((rule) => (
@@ -328,15 +396,15 @@ function WhoDecidesPanel({ cell, detail, snapshot }: { cell: Cell; detail: CellD
             <span>{rule.in_words}<span className="mono faint small-text"> {rule.key}</span></span>
             <span className="dim">{whoSays(rule.who, agents)}</span>
             <button type="button" className="linkish who-rule-where small-text" title="A rule from farther away applies only when no nearer rule is about the request." onClick={() => (rule.set_by === "line" && rule.set_on_id ? go("workcell", rule.set_on_id, "boundary") : go("broker", "deciding"))}>
-              {rule.set_by === "line" ? `set for ${rule.set_on} and the workcells that it makes` : `set for the group ${rule.set_on}`}</button>
+              {rule.set_by === "line" ? `set for ${rule.set_on} and the agents that it starts` : `set for the group ${rule.set_on}`}</button>
           </div>
         ))}
         <form className="row" onSubmit={(e) => { e.preventDefault(); void signal({ type: "set_who_decides", ...aimedAt, about, who }); }}>
           <select className="input small" style={{ width: "auto", maxWidth: 250 }} value={about} onChange={(e) => setAbout(e.target.value)}>{aboutChoices(snapshot).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
           <WhoSelect value={who} agents={agents} onChange={setWho} />
           <select className="input small" style={{ width: "auto" }} value={scope} onChange={(e) => setScope(e.target.value as typeof scope)} aria-label="Whom the rule is for">
-            <option value="workcell">for this workcell</option>
-            <option value="line">for it and the workcells that it makes</option>
+            <option value="workcell">for this agent</option>
+            <option value="line">for it and the agents that it starts</option>
             {cell.group && <option value="group">for the group {cell.group}</option>}
           </select>
           <span className="grow" />
@@ -379,10 +447,10 @@ function OpenRepositoriesPanel({ cell, snapshot }: { cell: Cell; snapshot: Snaps
 }
 
 const START_A_HELPER = "workcell.start_helper", STAND_UP_BESIDE_ME = "workcell.stand_up_beside_me", STAND_UP_ON_ITS_OWN_MACHINE = "workcell.stand_up_on_its_own_machine";
-const WHERE_IT_MAY_STAND_UP: [string, string][] = [["no", "No"], ["in_its_workcell", "Helpers in its workcell"], ["beside_it", "Beside it, on this machine"], ["on_their_own_machines", "On machines of their own"], ["both", "Beside it or on machines of their own"],
-  ["all", "Helpers, and workcells beside it or on machines of their own"]];
+const WHERE_IT_MAY_STAND_UP: [string, string][] = [["no", "No"], ["in_its_workcell", "Helpers in its workcell"], ["beside_it", "Agents with a workcell of their own, on this machine"], ["on_their_own_machines", "Agents with a workcell of their own, on machines of their own"], ["both", "Agents with a workcell of their own, on this machine or on machines of their own"],
+  ["all", "Helpers, and agents with a workcell of their own on this machine or on machines of their own"]];
 /** A set of capabilities that the signal has no word for. The gates of the capabilities can make it. */
-const HELPERS_AND_ONE_PLACE: Record<string, string> = { helpers_and_beside_it: "Helpers, and workcells beside it", helpers_and_on_their_own_machines: "Helpers, and workcells on machines of their own" };
+const HELPERS_AND_ONE_PLACE: Record<string, string> = { helpers_and_beside_it: "Helpers, and agents with a workcell of their own on this machine", helpers_and_on_their_own_machines: "Helpers, and agents with a workcell of their own on machines of their own" };
 
 /** Whether this workcell may stand up workcells of its own, where, how many, and the ones it has. */
 function WorkcellsOfItsOwnPanel({ cell, snapshot }: { cell: Cell; snapshot: Snapshot }) {
@@ -403,14 +471,14 @@ function WorkcellsOfItsOwnPanel({ cell, snapshot }: { cell: Cell; snapshot: Snap
   const [atMost, setAtMost] = useState("");
   const by = cell.stood_up_by ? byId.get(cell.stood_up_by) : null;
   return (
-    <Panel title="Workcells of its own" aside={where === "no" && mine.length === 0 ? "it can make none" : `${inLine} made of at most ${top.limits.max_workcells_stood_up}`}>
+    <Panel title="Agents that it starts" aside={where === "no" && mine.length === 0 ? "it can start none" : `${inLine} started of at most ${top.limits.max_workcells_stood_up}`}>
       <div className="pad stack">
         {cell.stood_up_by && (
-          <div className="note"><b>{by ? <button type="button" className="linkish mono" onClick={() => go("workcell", by.id, "boundary")}>{by.name}</button> : "A workcell that is gone"} made this workcell, not you.</b> That workcell wrote its goal and reads its result. It got no more than that workcell had.</div>
+          <div className="note"><b>{by ? <button type="button" className="linkish mono" onClick={() => go("workcell", by.id, "boundary")}>{by.name}</button> : "An agent that is gone"} started this agent, not you.</b> That agent wrote its goal and reads its result. This agent got no more than that agent had.</div>
         )}
         <div className="row">
-          <span className="grow">It can make workcells</span>
-          <select className="input small" style={{ width: "auto" }} value={where} aria-label="where it can make workcells" onChange={(e) => void signal({ type: "set_standing_up_workcells", cell: cell.id, where: e.target.value })}>
+          <span className="grow">It can start agents</span>
+          <select className="input small" style={{ width: "auto" }} value={where} aria-label="which agents it can start, and where" onChange={(e) => void signal({ type: "set_standing_up_workcells", cell: cell.id, where: e.target.value })}>
             {WHERE_IT_MAY_STAND_UP.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             {HELPERS_AND_ONE_PLACE[where] && <option value={where}>{HELPERS_AND_ONE_PLACE[where]}</option>}
           </select>
@@ -423,14 +491,14 @@ function WorkcellsOfItsOwnPanel({ cell, snapshot }: { cell: Cell; snapshot: Snap
             </div>
             <form className="row" onSubmit={(e) => { e.preventDefault(); const next = Math.round(Number(atMost)); if (!(next > 0)) return; setAtMost(""); void signal({ type: "set_limits", cell: cell.id, max_workcells_stood_up: next }); }}>
               <span className="grow">At most <b className="mono">{top.limits.max_workcells_stood_up}</b> in total{top.id !== cell.id && <span className="dim"> · one count for the full line, kept on <button type="button" className="linkish mono" onClick={() => go("workcell", top.id, "boundary")}>{top.name}</button></span>}</span>
-              <input className="input small mono" style={{ width: 70 }} inputMode="numeric" value={atMost} placeholder={String(top.limits.max_workcells_stood_up)} aria-label="at most this many workcells" onChange={(e) => setAtMost(e.target.value)} />
+              <input className="input small mono" style={{ width: 70 }} inputMode="numeric" value={atMost} placeholder={String(top.limits.max_workcells_stood_up)} aria-label="at most this many agents" onChange={(e) => setAtMost(e.target.value)} />
               <button type="submit" className="button small" disabled={!(Number(atMost) > 0)}>Set</button>
             </form>
           </>
         )}
         {mine.length > 0 && (
           <table className="table compact">
-            <thead><tr><th>Made</th><th>State</th><th>Where</th><th>Goal it was given</th></tr></thead>
+            <thead><tr><th>Agent</th><th>State</th><th>Where</th><th>Goal it was given</th></tr></thead>
             <tbody>
               {mine.map((other) => {
                 const through = other.stood_up_by !== cell.id ? byId.get(other.stood_up_by ?? "") : null;
@@ -438,8 +506,8 @@ function WorkcellsOfItsOwnPanel({ cell, snapshot }: { cell: Cell; snapshot: Snap
                 return (
                   <tr key={other.id}>
                     <td className="nowrap"><button type="button" className="linkish mono" onClick={() => go("workcell", other.id)}>{other.name}</button>{through && <div className="faint small-text">by {through.name}</div>}</td>
-                    <td><StateMark state={other.state} /></td>
-                    <td className="nowrap">{other.in_workcell_of ? <span className="dim">{other.in_workcell_of === cell.id ? "in its workcell" : `in the workcell of ${byId.get(other.in_workcell_of)?.name ?? "an agent that is gone"}`}</span> : other.machine_id === cell.machine_id ? <span className="dim">beside it</span> : <span className="mono" title="a machine of its own">{itsMachine?.name ?? "machine gone"}</span>}</td>
+                    <td><StateMark state={other.state} stays={other.stays} /></td>
+                    <td className="nowrap">{other.in_workcell_of ? <span className="dim">{other.in_workcell_of === cell.id ? "in its workcell" : `in the workcell of ${byId.get(other.in_workcell_of)?.name ?? "an agent that is gone"}`}</span> : other.machine_id === cell.machine_id ? <span className="dim" title="It has a workcell of its own on the machine of this agent">its own workcell, this machine</span> : <span className="mono" title="It has a workcell of its own on a machine of its own">{itsMachine?.name ?? "machine gone"}</span>}</td>
                     <td className="dim" title={other.goal}>{other.goal.length > 90 ? `${other.goal.slice(0, 90)}…` : other.goal}</td>
                   </tr>
                 );
@@ -448,8 +516,8 @@ function WorkcellsOfItsOwnPanel({ cell, snapshot }: { cell: Cell; snapshot: Snap
           </table>
         )}
         <div className="dim small-text">{where === "no"
-          ? mine.length > 0 ? "It can make no more workcells. It still gets messages from the workcells in the table above, and can message, pause, resume and kill them." : "If you let it make workcells, it writes the goal of each one and reads only the summary of each one. Thus its own context stays short."
-          : "It writes the goal of each one and reads only its summary. Each gets the same model and no more capabilities, credentials or limits than this workcell has, thus together they can use many times its limits. If you kill this workcell, the Demiurge kills them too, but a pause does not pause them."}</div>
+          ? mine.length > 0 ? "It can make no more agents. It still gets messages from the agents in the table above, and can message, pause, resume and kill them." : "If you let it start agents, it writes the goal of each one and reads only the summary of each one. Thus its own context stays short."
+          : "It writes the goal of each one and reads only its summary. Each gets the same model and no more capabilities, credentials or limits than this agent has, thus together they can use many times its limits. If you kill this agent, the Demiurge kills them too, but a pause does not pause them."}</div>
       </div>
     </Panel>
   );
@@ -459,7 +527,7 @@ function WorkcellsOfItsOwnPanel({ cell, snapshot }: { cell: Cell; snapshot: Snap
 function MemoryScopesPanel({ cell, snapshot }: { cell: Cell; snapshot: Snapshot }) {
   const memory = cell.memory ?? { reads: [], writes: [] };
   const [fresh, setFresh] = useState("");
-  const scopes = [...new Set([...(cell.workspace ? [`repo:${cell.workspace.repo_path}`] : []), "user", ...memory.reads, ...memory.writes, ...snapshot.memory.scopes.map((s) => s.scope)])];
+  const scopes = [...new Set([...repositoriesOf(cell).map((one) => `repo:${one.repo_path}`), "user", ...memory.reads, ...memory.writes, ...snapshot.memory.scopes.map((s) => s.scope)])];
   const toggle = (which: "reads" | "writes", scope: string, on: boolean) => {
     const next = { reads: [...memory.reads], writes: [...memory.writes], [which]: on ? [...memory[which], scope] : memory[which].filter((s) => s !== scope) };
     void signal({ type: "set_memory_scopes", cell: cell.id, reads: next.reads, writes: next.writes });
@@ -485,6 +553,49 @@ function MemoryScopesPanel({ cell, snapshot }: { cell: Cell; snapshot: Snapshot 
           <span className="dim grow small-text">It writes and does not ask. Each change is a commit that you can undo.</span>
         </form>
         <StoresOfTheWorkcell cell={cell} snapshot={snapshot} />
+      </div>
+    </Panel>
+  );
+}
+
+/** Who the agent is and what it knows how to do: its persona, and the skills from the library that it has. */
+function PersonaAndSkillsPanel({ cell, snapshot }: { cell: Cell; snapshot: Snapshot }) {
+  const personas = snapshot.library?.personas ?? [], skills = snapshot.library?.skills ?? [];
+  const attached = cell.skills ?? [];
+  const others = skills.filter((skill) => !attached.includes(skill.id));
+  return (
+    <Panel title="Persona and skills" aside={<span className="row tight"><button type="button" className="linkish" onClick={() => go("personas")}>All personas</button><span className="faint">·</span><button type="button" className="linkish" onClick={() => go("extensions", "skills")}>All skills</button></span>}>
+      <div className="pad stack">
+        <Field label="Persona" hint={personas.find((one) => one.id === cell.persona)?.description || undefined}>
+          <select value={cell.persona ?? "none"} onChange={(e) => void signal({ type: "set_persona", cell: cell.id, persona: e.target.value })}>
+            <option value="none">None</option>
+            {personas.map((persona) => <option key={persona.id} value={persona.id}>{persona.name}</option>)}
+            {cell.persona && !personas.some((one) => one.id === cell.persona) && <option value={cell.persona}>{cell.persona} (not in the library)</option>}
+          </select>
+        </Field>
+        <div>
+          <div className="field-label">Skills</div>
+          {attached.length === 0 && <div className="dim" style={{ marginTop: 6 }}>This agent has no skills.</div>}
+          {attached.map((id) => {
+            const skill = skills.find((one) => one.id === id);
+            return (
+              <div key={id} style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "flex-start" }}>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <button type="button" className="linkish mono" onClick={() => go("extensions", "skills", id)}>{id}</button>
+                  <span className="faint small-text" style={{ display: "block" }}>{skill ? skill.description : "This skill is not in the library."}</span>
+                </span>
+                <button type="button" className="button small" onClick={() => void signal({ type: "detach_skill", cell: cell.id, skill: id })}>Take away</button>
+              </div>
+            );
+          })}
+          {others.length > 0 && (
+            <select className="input small" style={{ marginTop: 10 }} value="" aria-label="Give it a skill" onChange={(e) => { if (e.target.value) void signal({ type: "attach_skill", cell: cell.id, skill: e.target.value }); }}>
+              <option value="">Give it a skill</option>
+              {others.map((skill) => <option key={skill.id} value={skill.id}>{skill.id}: {skill.description}</option>)}
+            </select>
+          )}
+        </div>
+        <div className="dim small-text">An agent that runs is told about a change with its next step.</div>
       </div>
     </Panel>
   );
@@ -529,13 +640,101 @@ function StoresOfTheWorkcell({ cell, snapshot }: { cell: Cell; snapshot: Snapsho
           <button type="button" className="button small" disabled={!fresh} onClick={() => { const store = fresh; setFresh(""); attach(store); }}>Attach it</button>
         </div>
       )}
-      <div className="dim small-text" style={{ marginTop: 6 }}>The workcell gets the tools of an attached store. An associative store can also keep the work of the workcell and give it related lines, with no tool call.</div>
+      <div className="dim small-text" style={{ marginTop: 6 }}>The agent gets the tools of an attached store. An associative store can also keep the work of the agent and give the agent related lines, with no tool call.</div>
     </>
   );
 }
 
+/** What the agent does when its work is done: it stops (a task agent) or it stays (a persistent agent). For a persistent agent, also its tokens of one day. */
+function WhenItsWorkIsDonePanel({ cell }: { cell: Cell }) {
+  const [most, setMost] = useState("");
+  const stays = !!cell.stays;
+  const limit = cell.limits.max_tokens_per_day ?? 0;
+  const today = cell.tokens_of_the_day?.day === new Date().toDateString() ? cell.tokens_of_the_day.tokens : 0;
+  const share = limit > 0 ? Math.min(1, today / limit) : 0;
+  const setTo = (next: boolean) => { if (next !== stays) void signal({ type: "set_stays", cell: cell.id, stays: next }); };
+  const sendMost = () => { const next = Math.round(Number(most)); if (!(next > 0)) return; setMost(""); void signal({ type: "set_limits", cell: cell.id, max_tokens_per_day: next }); };
+  return (
+    <Panel title="When its work is done" aside={stays ? "a persistent agent" : "a task agent"}>
+      <div className="pad stack">
+        <label className="check"><input type="radio" name={`stays-${cell.id}`} checked={!stays} onChange={() => setTo(false)} />It stops (a task agent)</label>
+        <label className="check"><input type="radio" name={`stays-${cell.id}`} checked={stays} onChange={() => setTo(true)} />It stays and waits for the next signal (a persistent agent)</label>
+        {stays && (
+          <div>
+            <div className="eyebrow">Tokens today</div>
+            {limit > 0 && <div className="meter" title={`${count(today)} of ${count(limit)} tokens`}><i style={{ width: `${share * 100}%` }} className={share > 0.8 ? "high" : ""} /></div>}
+            <form className="row" onSubmit={(e) => { e.preventDefault(); sendMost(); }}>
+              <span className="mono grow">{count(today)} used of {limit > 0 ? count(limit) : "no limit"}</span>
+              <input className="input small mono" style={{ width: 110 }} inputMode="numeric" value={most} placeholder={limit > 0 ? String(limit) : "tokens"} aria-label="new limit of tokens for one day" onChange={(e) => setMost(e.target.value)} />
+              <button type="submit" className="button small" disabled={!(Number(most) > 0)}>Set the limit for one day</button>
+            </form>
+          </div>
+        )}
+        <div className="dim small-text">{stays
+          ? "It rests when its work is done, and a message, a post on a channel or a time signal starts it again. Its limits of minutes and tokens are for one piece of work. It can set time signals for itself and ask you questions."
+          : "A persistent agent rests when its work is done, and the next signal starts it again. Its limits of minutes and tokens are then for one piece of work, and it gets a limit of tokens for one day. It can set time signals for itself and ask you questions."}</div>
+      </div>
+    </Panel>
+  );
+}
+
+type KindOfSchedule = "every" | "daily" | "once";
+/** The time signals of this agent, and the form that makes one. */
+function TimeSignalsPanel({ cell, snapshot }: { cell: Cell; snapshot: Snapshot }) {
+  const signals = (snapshot.time_signals ?? []).filter((one) => one.cell === cell.id);
+  const [text, setText] = useState("");
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<KindOfSchedule>("every");
+  const [minutes, setMinutes] = useState("");
+  const [at, setAt] = useState("09:00");
+  const ready = !!text.trim() && (kind === "daily" ? /^\d{1,2}:\d{2}$/.test(at) : Number(minutes) > 0);
+  const make = async () => {
+    if (!ready) return;
+    const schedule = kind === "every" ? { every_minutes: Math.round(Number(minutes)) } : kind === "daily" ? { daily_at: at } : { in_minutes: Number(minutes) };
+    if (await signal({ type: "set_time_signal", cell: cell.id, text: text.trim(), ...(name.trim() ? { name: name.trim() } : {}), ...schedule })) { setText(""); setName(""); setMinutes(""); }
+  };
+  return (
+    <Panel title="Time signals" aside={signals.length ? `${signals.filter((one) => one.on).length} on of ${signals.length}` : undefined}>
+      <div className="pad stack">
+        {signals.length === 0 && <div className="dim">This agent has no time signal.</div>}
+        {signals.map((one) => (
+          <div key={one.id} className={`time-signal ${one.on ? "" : "off"}`}>
+            <div className="row">
+              <Icon name="clock" size={13} /><b className="time-signal-name">{one.name}</b>
+              <label className="check" title={one.on ? "Switch this time signal off. It stays in the list." : "Switch this time signal on"}><input type="checkbox" checked={one.on} onChange={(e) => void signal({ type: "set_time_signal", cell: cell.id, signal: one.id, on: e.target.checked })} />on</label>
+              <Sure small icon="trash" sure="Remove it" title="Remove this time signal" onConfirm={() => void signal({ type: "remove_time_signal", cell: cell.id, signal: one.id })} />
+            </div>
+            <div className="small-text"><span className="mono">{one.when}</span><span className="dim"> · {one.made_by === "the user" ? "set by you" : one.made_by === cell.id ? "set by the agent itself" : `set by ${one.set_by}`}</span></div>
+            <div className="time-signal-text" title={one.text}>{one.text}</div>
+            <div className="dim small-text mono">
+              {one.on && one.next_at ? <span title={new Date(one.next_at).toLocaleString()}>next: {inTime(one.next_at)} ({dayAndClock(one.next_at)})</span> : one.on ? "no next time" : "off"}
+              {one.last_at && <span title={new Date(one.last_at).toLocaleString()}> · last: {one.last_result || "no result"}, {ago(one.last_at)}</span>}
+            </div>
+          </div>
+        ))}
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); void make(); }}>
+          <textarea className="input" rows={2} value={text} aria-label="Text of the new time signal" placeholder="What the agent is told each time. Write it as an instruction to the agent." onChange={(e) => setText(e.target.value)} />
+          <div className="row">
+            <input className="input small" style={{ width: 150 }} value={name} placeholder="Name (optional)" aria-label="Name of the new time signal" onChange={(e) => setName(e.target.value)} />
+            <select className="input small" style={{ width: "auto" }} value={kind} aria-label="Schedule of the new time signal" onChange={(e) => setKind(e.target.value as KindOfSchedule)}>
+              <option value="every">Each N minutes</option><option value="daily">Each day at a time</option><option value="once">One time, in N minutes</option>
+            </select>
+            {kind === "daily"
+              ? <input className="input small mono" style={{ width: 110 }} type="time" value={at} aria-label="The time of day" onChange={(e) => setAt(e.target.value)} />
+              : <input className="input small mono" style={{ width: 80 }} inputMode="numeric" value={minutes} placeholder={kind === "every" ? "30" : "10"} aria-label="Minutes" onChange={(e) => setMinutes(e.target.value)} />}
+            {kind !== "daily" && <span className="dim">minutes</span>}
+            <span className="grow" />
+            <button type="submit" className="button small" disabled={!ready}>Set the time signal</button>
+          </div>
+        </form>
+        <div className="dim small-text">When a time signal is due, its text goes to the agent as a message. A time signal also starts a task agent again. If the Demiurge was off at that time, the signal comes late.</div>
+      </div>
+    </Panel>
+  );
+}
+
 /** A new limit is a number more than 0. For the tokens with its helpers, 0 is also correct: it removes the limit. */
-const isNewLimit = (key: string, value: string): boolean => Number(value) > 0 || (key === "max_tokens_with_helpers" && value.trim() !== "" && Number(value) === 0);
+const isNewLimit = (key: string, value: string): boolean => Number(value) > 0 || (value.trim() !== "" && Number(value) === 0);
 
 function BoundaryTab({ cell, detail, snapshot }: { cell: Cell; detail: CellDetail; snapshot: Snapshot }) {
   const machine = detail.machine;
@@ -551,7 +750,8 @@ function BoundaryTab({ cell, detail, snapshot }: { cell: Cell; detail: CellDetai
   };
   const below = (id: string, depth = 0): Cell[] => (depth > 8 ? [] : snapshot.cells.filter((other) => other.stood_up_by === id).flatMap((other) => [other, ...below(other.id, depth + 1)]));
   const withHelpers = [cell, ...below(cell.id)].reduce((sum, one) => sum + tokensUsed(one), 0);
-  const minutes = cell.started_at ? Math.round(((cell.ended_at ? Date.parse(cell.ended_at) : Date.now()) - Date.parse(cell.started_at)) / 60000) : 0;
+  const repositories = repositoriesOf(cell);
+  const minutes = cell.minutes_worked !== undefined ? Math.round(cell.minutes_worked) : cell.started_at ? Math.round(((cell.ended_at ? Date.parse(cell.ended_at) : Date.now()) - Date.parse(cell.started_at)) / 60000) : 0;
   return (
     <div className="pad stack boundary">
       <PostureBlock posture={detail.posture} />
@@ -571,8 +771,11 @@ function BoundaryTab({ cell, detail, snapshot }: { cell: Cell; detail: CellDetai
                 ["Address", <span className="mono">{machine.address} in {machine.subnet}</span>],
                 ["Image", <span className="mono">{machine.image}</span>],
                 ["Size", <span className="mono">{machine.limits.cpus} CPUs · {machine.limits.memory_gb} GB · {machine.limits.pids} processes</span>],
-                ["Workspace", cell.workspace ? <span className="mono">{cell.workspace.path} · branch {cell.workspace.branch}</span> : <span className="dim">none</span>],
+                repositories.length > 1
+                  ? ["Repositories", <>{repositories.map((one) => <div key={one.repo_path} className="mono" title={shortPath(one.repo_path)}>{one.repo_name}: {one.path} · branch {one.branch}</div>)}</>]
+                  : ["Workspace", repositories.length ? <span className="mono">{repositories[0].path} · branch {repositories[0].branch}</span> : <span className="dim">none</span>],
               ]} />
+              <GiveOneMoreRepository cell={cell} snapshot={snapshot} />
               {detail.siblings.length > 0
                 ? <div className="note warn"><b>Shared machine.</b> {detail.siblings.map((sibling, index) => <span key={sibling.id}>{index ? ", " : ""}<button type="button" className="linkish mono" onClick={() => go("workcell", sibling.id, "boundary")}>{sibling.name}</button></span>)} {detail.siblings.length === 1 ? "runs" : "run"} here too. Each workcell has a different Unix user, which shows who did what. The Unix users do not isolate the workcells, thus assume that they can reach each other.</div>
                 : <div className="note">This workcell is the only one in its machine.</div>}
@@ -580,8 +783,11 @@ function BoundaryTab({ cell, detail, snapshot }: { cell: Cell; detail: CellDetai
           </Panel>
           <NetworkPanel machine={machine} snapshot={snapshot} used={cell.usage.upload_bytes} />
           <MemoryScopesPanel cell={cell} snapshot={snapshot} />
+          <PersonaAndSkillsPanel cell={cell} snapshot={snapshot} />
         </div>
         <div className="stack">
+          <WhenItsWorkIsDonePanel cell={cell} />
+          <TimeSignalsPanel cell={cell} snapshot={snapshot} />
           <Panel title="Credentials" aside={<Credentials names={cell.credentials} />}>
             <div className="pad stack">
               {cell.credentials.length === 0 && <div className="dim">This workcell has no credentials. Nothing that it sends can contain one of your secrets.</div>}
@@ -625,8 +831,8 @@ function BoundaryTab({ cell, detail, snapshot }: { cell: Cell; detail: CellDetai
               <table className="table compact">
                 <thead><tr><th /><th>Used</th><th>Limit</th><th>New limit</th></tr></thead>
                 <tbody>
-                  {([["max_minutes", "Minutes", String(minutes), String(cell.limits.max_minutes)], ["max_tokens", "Tokens", count(tokensUsed(cell)), count(cell.limits.max_tokens)],
-                    ["max_tokens_with_helpers", "Tokens with its helpers", count(withHelpers), cell.limits.max_tokens_with_helpers ? count(cell.limits.max_tokens_with_helpers) : "none"]] as const).map(([key, name, used, limit]) => (
+                  {([["max_minutes", "Minutes", String(minutes), cell.limits.max_minutes > 0 ? String(cell.limits.max_minutes) : "none"], ["max_tokens", withHelpers > tokensUsed(cell) ? "Tokens, with the agents that it started" : "Tokens", count(withHelpers), cell.limits.max_tokens > 0 ? count(cell.limits.max_tokens) : "none"],
+                    ...(cell.limits.max_tokens_with_helpers ? [["max_tokens_with_helpers", "A second limit of tokens for the same sum", count(withHelpers), count(cell.limits.max_tokens_with_helpers)] as const] : [])] as const).map(([key, name, used, limit]) => (
                     <tr key={key}><td>{name}</td><td className="mono">{used}</td><td className="mono">{limit}</td>
                       <td><input className="input small mono" style={{ width: 110 }} inputMode="numeric" aria-label={`new limit: ${name}`} title={key === "max_tokens_with_helpers" ? "The limit for this agent and all agents below it together. Write 0 to remove the limit." : undefined} value={limits[key]} onChange={(e) => setLimits({ ...limits, [key]: e.target.value })} /></td></tr>
                   ))}
@@ -652,20 +858,22 @@ function BoundaryTab({ cell, detail, snapshot }: { cell: Cell; detail: CellDetai
 export function WorkcellView({ id, tab }: { id: string; tab?: string }) {
   useTick(20000);
   const snapshot = useStore((s) => s.snapshot);
-  const diffs = useStore((s) => s.diffs);
+  const diffs = useStore((s) => s.diffs), diffsOfMore = useStore((s) => s.diffsOfMore);
   const cell = snapshot?.cells.find((c) => c.id === id);
   const [detail, setDetail] = useState<CellDetail | null>(null);
+  // A checkpoint does not change the records of the snapshot, so the last checkpoint event also reads the detail again.
+  const lastCheckpoint = useStore((s) => s.events.reduce((last, event) => (event.cell_id === id && event.type === "snapshot.created" ? event.seq : last), 0));
   useEffect(() => {
     let current = true;
     if (cell) get<CellDetail>(`/api/cells/${id}`).then((found) => { if (current) setDetail(found); }, () => {});
     return () => { current = false; };
-  }, [id, snapshot]);
+  }, [id, snapshot, lastCheckpoint]);
   useEffect(() => { refreshDiff(id, 100); }, [id]);
   // The dock follows: what is typed or said there goes to the workcell on screen. It is not opened if it was folded away.
   const there = !!cell;
   useEffect(() => { if (there) set({ selectedCell: id }); }, [id, there]);
   if (!snapshot) return <div className="view"><span className="working">Loading the records</span></div>;
-  if (!cell) return <div className="view"><div className="panel"><Empty title="No such workcell">It is possible that it was removed. <button type="button" className="linkish" onClick={() => go("workcells")}>Back to the grid</button></Empty></div></div>;
+  if (!cell) return <div className="view"><div className="panel"><Empty title="No such agent">It is possible that it was removed. <button type="button" className="linkish" onClick={() => go("workcells")}>Back to the grid</button></Empty></div></div>;
   const machine = snapshot.machines.find((m) => m.id === cell.machine_id);
   const here = TABS.some(([key]) => key === tab) ? tab! : "activity";
   const pending = snapshot.approvals.pending.filter((approval) => approval.cell_id === cell.id).length;
@@ -673,14 +881,14 @@ export function WorkcellView({ id, tab }: { id: string; tab?: string }) {
   const stoodUpBy = cell.stood_up_by ? snapshot.cells.find((other) => other.id === cell.stood_up_by) : undefined;
   const itStoodUp = snapshot.cells.filter((other) => other.stood_up_by === cell.id);
   const owner = cell.in_workcell_of ? snapshot.cells.find((other) => other.id === cell.in_workcell_of) : undefined;
-  const diff = diffs[cell.id];
+  const changed = changedFilesOf({ diffs, diffsOfMore }, cell)?.length ?? 0;
   return (
     <div className="view fill workcell">
       <div className="workcell-head">
         <button type="button" className="back" onClick={() => go("workcells")} title="Back to the grid"><Icon name="left" size={16} /></button>
         <button type="button" className="seal-button" onClick={() => go("workcell", cell.id, "boundary")} title="Open the boundary view"><Seal legs={legsOfCell(cell)} level={cell.posture_level} size={40} /></button>
         <div className="workcell-title">
-          <div className="row tight nowrap"><h1>{cell.name}</h1><StateMark state={cell.state} />{pending > 0 && <span className="chip wait">{pending} waiting for you</span>}{question && <span className="chip wait">asks for you</span>}{cell.group && <button type="button" className="chip" style={{ cursor: "pointer" }} title="The group that you put it in. The rules for the group are under Who decides." onClick={() => go("broker", "deciding")}>group {cell.group}</button>}</div>
+          <div className="row tight nowrap"><h1>{cell.name}</h1><StateMark state={cell.state} stays={cell.stays} />{pending > 0 && <span className="chip wait">{pending} waiting for you</span>}{question && <span className="chip wait">asks for you</span>}{cell.group && <button type="button" className="chip" style={{ cursor: "pointer" }} title="The group that you put it in. The rules for the group are under Who decides." onClick={() => go("broker", "deciding")}>group {cell.group}</button>}</div>
           <div className="workcell-goal" title={cell.goal}>{cell.goal}</div>
         </div>
         <dl className="workcell-facts">
@@ -690,17 +898,17 @@ export function WorkcellView({ id, tab }: { id: string; tab?: string }) {
           {stoodUpBy && <div><dt>Made by</dt><dd><button type="button" className="linkish mono" onClick={() => go("workcell", stoodUpBy.id)}>{stoodUpBy.name}</button></dd></div>}
           {owner && <div><dt>Helper</dt><dd>in the workcell of <button type="button" className="linkish mono" onClick={() => go("workcell", owner.id)}>{owner.name}</button></dd></div>}
           {itStoodUp.length > 0 && <div><dt>Made</dt><dd title={itStoodUp.map((other) => `${other.name}: ${other.state}`).join("\n")}><button type="button" className="linkish" onClick={() => go("workcell", cell.id, "boundary")}>{countOfMade(itStoodUp)}</button></dd></div>}
-          <div><dt>Tokens</dt><dd className="mono" title={`${cell.usage.turns} turns`}>{count(tokensUsed(cell))}{cell.limits.max_tokens > 0 ? ` of ${count(cell.limits.max_tokens)}` : ""}</dd></div>
+          <div><dt>Tokens</dt><dd className="mono" title={`${cell.usage.turns} turns${cell.usage.cached_prompt_tokens ? `. The model endpoint took ${count(cell.usage.cached_prompt_tokens)} of the tokens that it read from its cache` : ""}`}>{count(tokensUsed(cell))}{cell.limits.max_tokens > 0 ? ` of ${count(cell.limits.max_tokens)}` : ""}</dd></div>
         </dl>
       </div>
-      <div className="workcell-signals"><CellSignals cell={cell} small={false} /></div>
+      <div className="workcell-signals"><CellSignals cell={cell} small={false} landEach withoutPlaces /></div>
       {question && <div className="workcell-question"><QuestionCard question={question} cell={cell} compact /></div>}
       <div className="tabs">
         {TABS.map(([key, label]) => (
           <button key={key} type="button" className={here === key ? "on" : ""} onClick={() => go("workcell", cell.id, key)}>
             {label}
-            {key === "diff" && diff && diff.files.length > 0 && <span className="count"> {diff.files.length}</span>}
-            {key === "tests" && cell.tests && <span className="count"> <TestsMark tests={cell.tests} /></span>}
+            {key === "diff" && changed > 0 && <span className="count"> {changed}</span>}
+            {key === "tests" && cell.tests && <span className="count"> <TestsMark tests={cell.tests} short /></span>}
             {key === "checkpoints" && detail && detail.checkpoints.length > 0 && <span className="count"> {detail.checkpoints.length}</span>}
             {key === "boundary" && <span className={`count level level-${cell.posture_level}`}> {cell.posture_level}</span>}
           </button>
@@ -710,6 +918,7 @@ export function WorkcellView({ id, tab }: { id: string; tab?: string }) {
         {here === "activity" && <Activity cell={cell} />}
         {here === "terminal" && <Terminal cellId={cell.id} user={cell.unix_user} available={machine?.state === "running"} />}
         {here === "diff" && <DiffTab cell={cell} />}
+        {here === "files" && <FilesTab cell={cell} available={machine?.state === "running"} />}
         {here === "tests" && <TestsTab cell={cell} />}
         {here === "checkpoints" && (detail ? <CheckpointsTab cell={cell} detail={detail} /> : <div className="pad"><span className="working">Loading</span></div>)}
         {here === "boundary" && (detail ? <BoundaryTab cell={cell} detail={detail} snapshot={snapshot} /> : <div className="pad"><span className="working">Loading</span></div>)}

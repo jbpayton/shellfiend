@@ -1,0 +1,84 @@
+# Shellfiend with Docker Compose: the Demiurge, the cockpit, and the two images that the Demiurge makes machines from.
+#
+#   docker compose up --build
+#
+# The Demiurge makes the machines of the agents itself, with the Docker of this computer. Thus it gets the Docker
+# socket, and it runs on the network of the host, where the model endpoint and the cockpit address are.
+# Whoever can reach the Docker socket has the power of root on this computer. That is true of the Demiurge with or
+# without Compose; no agent gets the socket.
+#
+# Three folders must have the same path inside the container as on this computer, because the Demiurge gives these
+# paths to Docker when it makes a machine: the data folder, and each folder with repositories that agents work on.
+#
+# Speech is optional. With "--profile speech" two more containers start: one turns speech into text (Parakeet) and one
+# speaks text (Kokoro), both on the CPU. Without them Shellfiend works; the cockpit then uses the voice of the browser
+# and has no "Talk" button that works. Each downloads its model (640 MB and 340 MB) at its first start.
+#
+#   docker compose --profile speech up --build
+#
+# Settings come from the environment or from a file ".env" beside this file (see compose.env.example).
+
+services:
+  # Built and then done: these two only make the images. The Demiurge starts containers from them.
+  machine-image:
+    image: shellfiend-machine:dev
+    build: ./machine
+    entrypoint: ["true"]
+    restart: "no"
+  proxy-image:
+    image: shellfiend-proxy:dev
+    build: ./proxy
+    entrypoint: ["true"]
+    restart: "no"
+
+  demiurge:
+    build: .
+    image: shellfiend-demiurge:dev
+    depends_on:
+      machine-image: { condition: service_completed_successfully }
+      proxy-image: { condition: service_completed_successfully }
+    network_mode: host
+    restart: unless-stopped
+    # The user of this computer, so that the files in the data folder are yours, and the group that can use Docker.
+    user: "${SHELLFIEND_UID:-1000}:${SHELLFIEND_DOCKER_GID:-999}"
+    environment:
+      HOME: ${SHELLFIEND_DATA_DIR:-${HOME}/.local/share/shellfiend}
+      SHELLFIEND_DATA_DIR: ${SHELLFIEND_DATA_DIR:-${HOME}/.local/share/shellfiend}
+      SHELLFIEND_PORT: ${SHELLFIEND_PORT:-8666}
+      SHELLFIEND_NAME_PREFIX: ${SHELLFIEND_NAME_PREFIX:-sf}
+      SHELLFIEND_PROXY_NAME: ${SHELLFIEND_PROXY_NAME:-sf-proxy}
+      SHELLFIEND_MODEL_URL: ${SHELLFIEND_MODEL_URL:-http://127.0.0.1:8090/v1}
+      SHELLFIEND_MODEL: ${SHELLFIEND_MODEL:-}
+      SHELLFIEND_OTHER_DEVICES: ${SHELLFIEND_OTHER_DEVICES:-}
+      SHELLFIEND_LAN_ADDRESS: ${SHELLFIEND_LAN_ADDRESS:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${SHELLFIEND_DATA_DIR:-${HOME}/.local/share/shellfiend}:${SHELLFIEND_DATA_DIR:-${HOME}/.local/share/shellfiend}
+      - ${SHELLFIEND_REPOSITORIES:-${HOME}}:${SHELLFIEND_REPOSITORIES:-${HOME}}
+
+  speech-to-text:
+    profiles: ["speech"]
+    build: ./speech
+    image: shellfiend-speech:dev
+    network_mode: host
+    restart: unless-stopped
+    user: "${SHELLFIEND_UID:-1000}:${SHELLFIEND_DOCKER_GID:-999}"
+    environment:
+      PORT: ${SHELLFIEND_SPEECH_TO_TEXT_PORT:-8091}
+    volumes:
+      - ${SHELLFIEND_SPEECH_MODELS:-${HOME}/.cache/shellfiend-speech}:/models
+    command: ["python", "speech_to_text_server.py"]
+
+  text-to-speech:
+    profiles: ["speech"]
+    build: ./speech
+    image: shellfiend-speech:dev
+    network_mode: host
+    restart: unless-stopped
+    user: "${SHELLFIEND_UID:-1000}:${SHELLFIEND_DOCKER_GID:-999}"
+    environment:
+      PORT: ${SHELLFIEND_TEXT_TO_SPEECH_PORT:-8092}
+      VOICE: ${SHELLFIEND_VOICE:-af_heart}
+    volumes:
+      - ${SHELLFIEND_SPEECH_MODELS:-${HOME}/.cache/shellfiend-speech}:/models
+    command: ["python", "text_to_speech_server.py"]

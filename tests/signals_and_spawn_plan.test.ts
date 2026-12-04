@@ -80,17 +80,17 @@ test("the plan for a spawn shows the environment and creates nothing", async () 
 
 test("a signal that makes no sense is refused before anything happens", async () => {
   assert.throws(() => describeSignal({ type: "summon" }), /not a signal/);
-  assert.throws(() => describeSignal({ type: "pause", cell: "nobody" }), /no workcell/);
+  assert.throws(() => describeSignal({ type: "pause", cell: "nobody" }), /no agent/);
   assert.throws(() => describeSignal({ type: "spawn", goals: Array.from({ length: 9 }, () => "x") }), /at most eight/);
   assert.throws(() => describeSignal({ type: "spawn", goal: "x", network: "wide_open" }), /not a network profile/);
-  assert.throws(() => describeSignal({ type: "land", cell: "all" }), /needs one workcell/);
+  assert.throws(() => describeSignal({ type: "land", cell: "all" }), /needs one agent/);
   await assert.rejects(applySignal({ type: "spawn", goal: "x", credentials: ["no-such-credential"] }), /no stored credential/);
   assert.ok(SIGNALS.every((s) => s.what && s.target), "every signal is described for the console");
 });
 
 test("a spawn signal creates what its plan said: workcells as separate Unix users on one machine", async () => {
   const done = await applySignal({ type: "spawn", repo_path: repo, goal: GOAL, count: 2, network: "approved_domains", capabilities: { "github.pr.create_draft": "denied" }, start: false }, "console");
-  assert.equal(done.did, `Spawn 2 workcells on ${repo} with the network profile approved_domains: "${GOAL}"`);
+  assert.equal(done.did, `Spawn 2 agents on ${repo}, each in a workcell of its own with the network profile approved_domains: "${GOAL}"`);
   const made = (done.result as { cells: { id: string }[] }).cells.map((c) => cells.get(c.id)!);
   [first, second] = made;
   assert.deepEqual(made.map((c) => c.name), ["attempt-1", "attempt-2"]);
@@ -135,6 +135,14 @@ test("signals that widen access are marked by the code, and network signals take
   assert.equal(loosens({ type: "set_network_profile", machine: machine.id, profile: "public_web_via_proxy" }), true);
   assert.equal(loosens({ type: "allow_domain", machine: machine.id, domain: "example.com" }), true);
   assert.equal(loosens({ type: "set_capability_gate", cell: first.id, capability: "github.pr.create_draft", gate: "approval" }), true, "giving back a capability widens");
+  // The model of this agent is on the user's own endpoint, so the agent starts with no limit of tokens.
+  assert.equal(cells.get(first.id)!.limits.max_tokens, 0);
+  assert.equal(loosens({ type: "set_limits", cell: first.id, max_tokens: 1000, max_minutes: 1 }), false, "a limit for an agent that has none does not widen");
+  cells.save({ ...cells.get(first.id)!, limits: { ...cells.get(first.id)!.limits, max_tokens: 5000 } });
+  assert.equal(loosens({ type: "set_limits", cell: first.id, max_tokens: 10000 }), true, "a higher limit widens");
+  assert.equal(loosens({ type: "set_limits", cell: first.id, max_tokens: 0 }), true, "to take the limit away widens");
+  assert.equal(loosens({ type: "set_limits", cell: first.id, max_tokens: 1000 }), false, "a lower limit does not widen");
+  cells.save({ ...cells.get(first.id)!, limits: { ...cells.get(first.id)!.limits, max_tokens: 0 } });
   assert.equal(loosens({ type: "set_capability_gate", cell: first.id, capability: "memory.write", gate: "never" }), false);
   assert.equal(loosens({ type: "set_upload_budget", machine: machine.id, bytes: 10 }), false);
   assert.throws(() => describeSignal({ type: "grant_credential", cell: first.id, credential: "nope" }), /no stored credential/);
@@ -166,7 +174,7 @@ test("kill, remove and the all target", async () => {
   assert.equal(cells.get(second.id), undefined);
   const gone = await cellShell(first, `id ${second.unix_user} 2>&1`);
   assert.match(gone.output, /no such user/);
-  assert.match(describeSignal({ type: "pause", cell: "all" }), /every workcell/);
+  assert.match(describeSignal({ type: "pause", cell: "all" }), /every agent/);
 });
 
 test("a spoken sentence becomes a proposed spawn with its plan, and nothing is created until it is applied", { skip: !modelAnswers && "no model server answers", timeout: 300_000 }, async () => {
@@ -191,6 +199,23 @@ test("a spoken sentence becomes a proposed spawn with its plan, and nothing is c
   assert.notEqual(cells.get(first.id)!.state, "killed");
 });
 
+test("for large work with a model that costs money and no limit of tokens given, the Demiurge asks one question before it proposes the spawn", { skip: !modelAnswers && "no model server answers", timeout: 600_000 }, async () => {
+  models.save({ id: "costs-money", provider: "openai_compatible", base_url: "https://api.example.com/v1", model: "m", key_credential: "", context_tokens: 200000, extra_body: {} });
+  try {
+    const small = (await compileSignal("Use the model costs-money to correct the spelling in the README of this repository.", repo)).proposals.find((proposal) => proposal.signal.type === "spawn");
+    assert.equal(small?.plan?.limits.max_tokens, 4_000_000, `small work gets the limit of a model that costs money with no question: ${JSON.stringify(small?.signal)}`);
+    const asked = await compileSignal("Build a full accounting product in this repository, with a web app, reports and an importer for bank files. This is a big task of many days: use the model costs-money and let the agent use helpers.", repo);
+    assert.equal(asked.proposals.filter((proposal) => proposal.signal.type === "spawn").length, 0, JSON.stringify(asked.proposals.map((proposal) => proposal.signal)));
+    assert.match(asked.reply, /\?/);
+    assert.match(asked.reply, /4[,.\s]?000[,.\s]?000|4 million|four million/i);
+    const answered = await compileSignal("Give it 30 million tokens.", repo);
+    const spawn = answered.proposals.find((proposal) => proposal.signal.type === "spawn");
+    assert.ok(spawn, answered.reply);
+    assert.equal(spawn!.signal.model, "costs-money");
+    assert.equal(Number((spawn!.signal.limits as { max_tokens?: number }).max_tokens), 30_000_000);
+  } finally { models.drop("costs-money"); }
+});
+
 test("how much to be asked is set in plain words, and nothing changes until the proposal is applied", { skip: !modelAnswers && "no model server answers", timeout: 300_000 }, async () => {
   const said = async (text: string) => {
     const compiled = await compileSignal(text, repo);
@@ -202,7 +227,7 @@ test("how much to be asked is set in plain words, and nothing changes until the 
   assert.equal(stop[0].signal.type, "set_who_decides");
   assert.equal(stop[0].signal.cell, undefined, "it is for every workcell");
   assert.equal(stop[0].error, undefined);
-  assert.match(stop[0].says, /^For every workcell, now and later: every request a gate holds: nobody is asked/);
+  assert.match(stop[0].says, /^For every agent, now and later: every request a gate holds: nobody is asked/);
   assert.equal(stop[0].loosens, true, "and the interface will say that it widens access before it is applied");
   assert.deepEqual(standing().who_decides, {}, "compiling applies nothing");
 

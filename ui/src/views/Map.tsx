@@ -1,27 +1,30 @@
 // The map: what is there, what talks to what, and what moves at this time. It is a picture to look at, not a builder:
 // nobody draws or drags a line. The layout is computed from the records (see `layout`, a pure function). To change
 // something the user selects things and tells the Demiurge in words; the dock shows what it proposes.
-//   left     You and the gateways
+//   left     You, the gateways and the time signals
 //   then     the channels
-//   middle   the machines, each with its workcells, each workcell with its agent and the helpers of that agent
-//   right    what the agents use: model endpoints, memory stores, credentials, repositories, the web
+//   middle   the agents, each in its workcell with its helpers
+//   right    what the agents use: model endpoints, memory stores, credentials, repositories, machines, the web
+// An agent is not in a machine: it uses one. Thus a machine is on the right, with a line from each agent that uses it.
 // The Demiurge is the ground of the map, not a thing on it: every line goes through it.
 // Traffic is drawn outside React: a dot travels along a line and the line stays bright for some seconds.
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
-import type { Cell, CellState, EventRecord, Snapshot } from "../api.ts";
+// The user can move the picture and make it larger or smaller. That is one transform on the ground, which holds the
+// boxes, the lines and the traffic, so all coordinates stay those of the layout.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { repositoriesOf, type Cell, type CellState, type EventRecord, type Snapshot } from "../api.ts";
 import { compile, go, onEvent, onTraffic, useStore, type Traffic } from "../store.ts";
-import { Empty, Icon, PROFILE_LABEL, StateMark, count } from "../bits.tsx";
+import { Empty, Icon, PROFILE_LABEL, StateMark, count, inTime, rests } from "../bits.tsx";
 
 // ---- the layout: a pure function from the records to things and lines with coordinates ---------------------------------
 
-export type KindOfThing = "you" | "gateway" | "channel" | "machine" | "agent" | "model" | "store" | "credential" | "repository" | "web";
-export type KindOfLine = "you" | "gateway" | "channel" | "helper" | "made" | "model" | "store" | "credential" | "repository" | "web";
+export type KindOfThing = "you" | "gateway" | "time" | "channel" | "machine" | "agent" | "model" | "store" | "credential" | "repository" | "web";
+export type KindOfLine = "you" | "gateway" | "time" | "channel" | "helper" | "made" | "model" | "store" | "credential" | "repository" | "machine" | "web";
 export interface Thing {
   id: string; kind: KindOfThing; x: number; y: number; w: number; h: number;
-  /** Where its lines meet it, from the top of the canvas. For a machine this is the middle of its head. */
+  /** Where its lines meet it, from the top of the canvas. */
   cy: number;
   name: string;
-  /** The small text at its right: the state of an agent, the network profile of a machine. */
+  /** The small text at its right: the state of an agent. */
   aside?: string;
   /** A small text above the name. */
   above?: string;
@@ -31,15 +34,11 @@ export interface Thing {
   words: string;
   /** The page that a double click opens, or null. */
   page: string[] | null;
-  /** The machine that an agent is in. */
-  inside?: string;
   state?: CellState; helper?: boolean; ended?: boolean;
   /** Ended and on no channel: on the map only because of the switch, or because a helper of it is shown. */
   stopped?: boolean;
   /** No line goes to it. */
   alone?: boolean;
-  /** For a machine with no workcell on the map. */
-  note?: string;
 }
 export interface Line {
   id: string; kind: KindOfLine;
@@ -55,9 +54,10 @@ export interface Layout {
   machines: number;
 }
 
+const CHIPS: KindOfThing[] = ["model", "store", "credential", "repository", "machine", "web"];
 const ENDED = ["finished", "failed", "killed"];
-const TOP = 34, HEAD = 24, FRAME_PAD = 4, GUTTER = 30, INDENT = 16;
-// The nine parts of the width, from left to right: edge, You and the gateways, space, channels, space, machines, space,
+const TOP = 34, FRAME_PAD = 4, GUTTER = 30, INDENT = 16;
+// The nine parts of the width, from left to right: edge, You and the gateways, space, channels, space, agents, space,
 // what the agents use, edge. Below NARROWEST the map does not get smaller and scrolls sideways. Between NARROWEST and
 // USUAL each part grows in proportion. Above USUAL the SHARE says which part gets how much of the space that is left.
 const NARROW = [14, 116, 44, 116, 58, 236, 78, 184, 14], WIDE = [26, 138, 78, 136, 92, 264, 128, 200, 26];
@@ -137,7 +137,11 @@ export function layout(snapshot: Snapshot, options: { showStopped: boolean; /** 
   const cells = snapshot.cells.filter((cell) => !cell.extension_id && runs.has(cell.machine_id));
   const cellById = new Map(cells.map((cell) => [cell.id, cell]));
   const onAChannel = new Set(channels.flatMap((channel) => channel.cells));
-  const isEnded = (cell: Cell): boolean => ENDED.includes(cell.state);
+  // A persistent agent that rests is not ended: the next signal starts it again.
+  const isEnded = (cell: Cell): boolean => ENDED.includes(cell.state) && !rests(cell);
+  // A time signal that is on keeps its agent on the map, as a channel does.
+  const timeSignals = (snapshot.time_signals ?? []).filter((signal) => signal.on);
+  for (const signal of timeSignals) onAChannel.add(signal.cell);
   /** The agent whose workcell this one works in: itself, if it is not a helper. */
   const ownerOf = (cell: Cell): Cell => {
     let at = cell;
@@ -159,12 +163,12 @@ export function layout(snapshot: Snapshot, options: { showStopped: boolean; /** 
   const agent = (cell: Cell, x: number, y: number, w: number): Thing => {
     const owner = ownerOf(cell), helper = owner !== cell;
     return add({
-      id: `agent:${cell.id}`, kind: "agent", x, y, w, h: agentHeight, cy: y + agentHeight / 2, name: cell.name, aside: cell.state, record: cell.id,
-      words: helper ? `the helper ${cell.name} in the workcell ${owner.name}` : `the workcell ${cell.name}`, page: ["workcell", cell.id],
-      inside: `machine:${cell.machine_id}`, state: cell.state, helper, ended: isEnded(cell), stopped: isEnded(cell) && !onAChannel.has(cell.id),
+      id: `agent:${cell.id}`, kind: "agent", x, y, w, h: agentHeight, cy: y + agentHeight / 2, name: cell.name, aside: rests(cell) ? "rests" : cell.state, record: cell.id,
+      words: helper ? `the helper ${cell.name} in the workcell of ${owner.name}` : `the agent ${cell.name}`, page: ["workcell", cell.id],
+      state: cell.state, helper, ended: isEnded(cell), stopped: isEnded(cell) && !onAChannel.has(cell.id),
     });
   };
-  /** A captain, then the workcells that it made in the same machine, then the next captain. */
+  /** A captain, then the workcells that it made, then the next captain. */
   const captainsFirst = (owners: Cell[]): Cell[] => {
     const here = new Set(owners), madeBy = new Map<Cell, Cell[]>(), roots: Cell[] = [];
     for (const cell of owners) {
@@ -178,37 +182,26 @@ export function layout(snapshot: Snapshot, options: { showStopped: boolean; /** 
     return sequence;
   };
 
-  // ---- the middle: machines, and in each its workcells, one below the other
+  // ---- the middle: the workcells, one below the other. Agents that use the same machine stay together.
   let y = TOP;
-  for (const machine of machines) {
-    const top = y, all = cells.filter((cell) => cell.machine_id === machine.id), inIt = all.filter((cell) => shown.has(cell.id));
-    const box = add({
-      id: `machine:${machine.id}`, kind: "machine", x: X_MACHINES, y: top, w: MACHINE_W, h: 0, cy: top + HEAD / 2, name: machine.name,
-      aside: PROFILE_LABEL[machine.network.profile] ?? machine.network.profile, record: machine.id, words: `the machine ${machine.name}`, page: ["machines", machine.id],
-    });
-    y += HEAD + 6;
-    const owners = captainsFirst(inIt.filter((cell) => ownerOf(cell) === cell));
-    for (const owner of owners) {
-      const frameTop = y;
-      y += FRAME_PAD;
-      const captain = agent(owner, X_AGENTS, y, AGENT_W);
+  const sequence = new Map(machines.map((machine, index) => [machine.id, index]));
+  const owners = captainsFirst(cells.filter((cell) => shown.has(cell.id) && ownerOf(cell) === cell).sort((a, b) => sequence.get(a.machine_id)! - sequence.get(b.machine_id)!));
+  for (const owner of owners) {
+    const frameTop = y;
+    y += FRAME_PAD;
+    const captain = agent(owner, X_AGENTS, y, AGENT_W);
+    y += agentHeight;
+    for (const helper of cells.filter((cell) => cell !== owner && shown.has(cell.id) && ownerOf(cell) === owner)) {
+      y += 4;
+      const under = agent(helper, X_AGENTS + INDENT, y, AGENT_W - INDENT), turn = captain.x + 8;
       y += agentHeight;
-      for (const helper of inIt.filter((cell) => cell !== owner && ownerOf(cell) === owner)) {
-        y += 4;
-        const under = agent(helper, X_AGENTS + INDENT, y, AGENT_W - INDENT), turn = captain.x + 8;
-        y += agentHeight;
-        tie("helper", captain, under, { d: `M${turn} ${captain.y + captain.h}V${under.cy - 5}Q${turn} ${under.cy} ${turn + 5} ${under.cy}H${under.x}` });
-      }
-      y += FRAME_PAD;
-      workcells.push({ id: owner.id, x: X_AGENTS - FRAME_PAD, y: frameTop, w: AGENT_W + 2 * FRAME_PAD, h: y - frameTop });
-      y += 6;
+      tie("helper", captain, under, { d: `M${turn} ${captain.y + captain.h}V${under.cy - 5}Q${turn} ${under.cy} ${turn + 5} ${under.cy}H${under.x}` });
     }
-    if (owners.length) y -= 6; else { box.note = all.length ? "Stopped workcells only" : "No workcell"; y += 18; }
-    y += 8;
-    box.h = y - top;
-    y += 16;
+    y += FRAME_PAD;
+    workcells.push({ id: owner.id, x: X_AGENTS - FRAME_PAD, y: frameTop, w: AGENT_W + 2 * FRAME_PAD, h: y - frameTop });
+    y += 12;
   }
-  const middleBottom = Math.max(TOP, y - 16);
+  const middleBottom = Math.max(TOP, y - 12);
   for (const cell of cells) {
     if (!cell.stood_up_by || ownerOf(cell) !== cell) continue;
     const made = byId.get(`agent:${cell.id}`), captain = byId.get(`agent:${cell.stood_up_by}`);
@@ -251,13 +244,28 @@ export function layout(snapshot: Snapshot, options: { showStopped: boolean; /** 
       }), channel),
     });
   }
+  // Each time signal that is on, near its agent. If its agent is not on the map, it has no line.
+  for (const signal of timeSignals) {
+    const to = byId.get(`agent:${signal.cell}`), agentName = snapshot.cells.find((cell) => cell.id === signal.cell)?.name;
+    left.push({
+      want: to ? to.cy : TOP, h: 38,
+      make: (top) => {
+        const thing = add({
+          id: `time:${signal.id}`, kind: "time", x: X_LEFT, y: top, w: LEFT_W, h: 38, cy: top + 19, name: signal.name, above: signal.when,
+          record: signal.id, words: `the time signal ${signal.name}${agentName ? ` of ${agentName}` : ""}`, page: ["workcell", signal.cell, "boundary"],
+        });
+        if (to) tie("time", thing, to);
+      },
+    });
+  }
   left.sort((a, b) => a.want - b.want);
   place(left, 10, TOP).forEach((top, index) => { left[index].make(top); bottom = Math.max(bottom, top + left[index].h); });
 
   // ---- the right: what the agents use, in groups
   type Chip = { id: string; kind: KindOfThing; line: KindOfLine; name: string; record: string; words: string; page: string[] | null; users: { thing: Thing; dashed?: boolean }[] };
   const agents = cells.map((cell) => ({ cell, thing: byId.get(`agent:${cell.id}`) })).filter((one): one is { cell: Cell; thing: Thing } => !!one.thing);
-  const repositories = [...new Set(agents.filter((one) => !one.thing.helper && one.cell.workspace?.repo_name).map((one) => one.cell.workspace!.repo_name))];
+  const withTheWeb = new Set(machines.filter((machine) => !["none", "localhost_only"].includes(machine.network.profile)).map((machine) => machine.id));
+  const repositories = [...new Set(agents.filter((one) => !one.thing.helper).flatMap((one) => repositoriesOf(one.cell).map((workspace) => workspace.repo_name)).filter(Boolean))];
   const groups: { label: string; chips: Chip[] }[] = [
     { label: "Model endpoints", chips: snapshot.models.map((model) => ({
       id: `model:${model.id}`, kind: "model", line: "model", name: model.id, record: model.id, words: `the model endpoint ${model.id}`, page: ["broker", "models"],
@@ -273,11 +281,16 @@ export function layout(snapshot: Snapshot, options: { showStopped: boolean; /** 
     })).filter((chip) => chip.users.length > 0) },
     { label: "Repositories", chips: repositories.map((name) => ({
       id: `repository:${name}`, kind: "repository", line: "repository", name, record: name, words: `the repository ${name}`, page: ["repository"],
-      users: agents.filter((one) => !one.thing.helper && one.cell.workspace?.repo_name === name),
+      users: agents.filter((one) => !one.thing.helper && repositoriesOf(one.cell).some((workspace) => workspace.repo_name === name)),
+    })) },
+    // A helper works in the workcell of its agent, thus on the same machine: the line of the agent is sufficient.
+    { label: "Machines", chips: machines.map((machine) => ({
+      id: `machine:${machine.id}`, kind: "machine", line: "machine", name: machine.name, record: machine.id, words: `the machine ${machine.name}`, page: ["machines", machine.id],
+      users: agents.filter((one) => !one.thing.helper && one.cell.machine_id === machine.id),
     })) },
     { label: "Network", chips: [{
       id: "web", kind: "web", line: "web", name: "The web, through the proxy", record: "", words: "the web", page: null,
-      users: machines.filter((machine) => !["none", "localhost_only"].includes(machine.network.profile)).map((machine) => ({ thing: byId.get(`machine:${machine.id}`)! })),
+      users: agents.filter((one) => withTheWeb.has(one.cell.machine_id)),
     }] },
   ];
   const CHIP = 26, CHIP_GAP = 5, LABEL = 17;
@@ -307,17 +320,17 @@ export function layout(snapshot: Snapshot, options: { showStopped: boolean; /** 
   }
   // What the agents can use, but no agent on the map uses: it stays, drawn quieter.
   const withALine = new Set(lines.flatMap((line) => [line.from, line.to]));
-  for (const thing of things) if (["model", "store", "credential", "repository", "web"].includes(thing.kind) && !withALine.has(thing.id)) thing.alone = true;
+  for (const thing of things) if (CHIPS.includes(thing.kind) && !withALine.has(thing.id)) thing.alone = true;
   return { width, height: bottom + 30, things, byId, lines, between, workcells, labels, machines: machines.length };
 }
 
 // ---- traffic: what crosses a line, as it occurs ------------------------------------------------------------------------
 
-type KindOfTraffic = "agents" | "person" | "model" | "web" | "memory" | "decision" | "refusal";
+type KindOfTraffic = "agents" | "person" | "time" | "model" | "web" | "memory" | "decision" | "refusal";
 /** One dot from thing `a` to thing `b`. `until` is how far it gets: 0.5 for a refusal. */
 interface Leg { a: string; b: string; kind: KindOfTraffic; until?: number }
 const LEGEND: [KindOfTraffic, string][] = [
-  ["agents", "Message between agents"], ["person", "Message from a person"], ["model", "Model use"], ["web", "Web request"],
+  ["agents", "Message between agents"], ["person", "Message from a person"], ["time", "Time signal"], ["model", "Model use"], ["web", "Web request"],
   ["memory", "Memory"], ["decision", "Request for your decision"], ["refusal", "Refusal"],
 ];
 const MOST_DOTS = 60, GLOW_MS = 4200, STOPPED_MS = 800, NOT_HISTORY_MS = 15000;
@@ -338,7 +351,7 @@ function legsOfTraffic(traffic: Traffic, snapshot: Snapshot): Leg[][] {
     const agent = `agent:${traffic.cell_id}`, model = `model:${traffic.model ?? cell?.model ?? ""}`;
     return [[{ a: agent, b: model, kind: "model" }], [{ a: model, b: agent, kind: "model" }]];
   }
-  return cell ? [[{ a: `machine:${cell.machine_id}`, b: "web", kind: "web" }]] : [];
+  return cell ? [[{ a: `agent:${traffic.cell_id}`, b: "web", kind: "web" }]] : [];
 }
 /** What an event of the timeline is, as dots. An event that the map does not show gives no dots. */
 function legsOfEvent(event: EventRecord, snapshot: Snapshot): Leg[][] {
@@ -351,10 +364,12 @@ function legsOfEvent(event: EventRecord, snapshot: Snapshot): Leg[][] {
     return [[{ a: sender, b: channel, kind }], [...to.map((id) => ({ a: channel, b: `agent:${id}`, kind })), ...out.map((id) => ({ a: channel, b: `gateway:${details.channel}:${id}`, kind }))]];
   }
   if (event.type === "network.denied") {
-    const machine = event.machine_id ?? snapshot.cells.find((cell) => cell.id === event.cell_id)?.machine_id;
-    return machine ? [[{ a: `machine:${machine}`, b: "web", kind: "refusal", until: 0.5 }]] : [];
+    // The refusal starts at the agent that made the request. If the event names only the machine, it starts there.
+    const from = event.cell_id ? `agent:${event.cell_id}` : event.machine_id ? `machine:${event.machine_id}` : "";
+    return from ? [[{ a: from, b: "web", kind: "refusal", until: 0.5 }]] : [];
   }
   if (!agent) return [];
+  if (event.type === "time_signal.given") return details.time_signal ? [[{ a: `time:${details.time_signal}`, b: agent, kind: "time" }]] : [];
   if (event.type === "signal.tell") return [[{ a: "you", b: agent, kind: "person" }]];
   if (event.type === "workcell.told") return details.to ? [[{ a: agent, b: `agent:${details.to}`, kind: "agents" }]] : [];
   if (event.type === "workcell.result_delivered") return details.from ? [[{ a: `agent:${details.from}`, b: agent, kind: "agents" }]] : [];
@@ -512,8 +527,8 @@ function factsOf(thing: Thing, snapshot: Snapshot): ReactNode[] {
       const machine = snapshot.machines.find((one) => one.id === cell.machine_id), used = cell.usage.prompt_tokens + cell.usage.completion_tokens;
       const on = channels.filter((channel) => channel.cells.includes(cell.id)).map((channel) => `#${channel.name}`);
       return [
-        <StateMark state={cell.state} />, thing.helper ? "helper" : null, `model ${cell.model}`,
-        machine ? `network: ${PROFILE_LABEL[machine.network.profile] ?? machine.network.profile}` : null,
+        <StateMark state={cell.state} stays={cell.stays} />, thing.helper ? "helper" : cell.stays ? "persistent" : null, `model ${cell.model}`,
+        machine ? `machine ${machine.name}` : null, machine ? `network: ${PROFILE_LABEL[machine.network.profile] ?? machine.network.profile}` : null,
         cell.limits.max_tokens ? `${count(used)} of ${count(cell.limits.max_tokens)} tokens` : `${count(used)} tokens, no limit`,
         on.length ? `on ${on.join(", ")}` : "on no channel",
       ];
@@ -532,15 +547,25 @@ function factsOf(thing: Thing, snapshot: Snapshot): ReactNode[] {
       const gateway = channels.flatMap((channel) => channel.gateways).find((one) => one.id === thing.record);
       return gateway ? [`credential ${gateway.credential}`, gateway.state ?? null] : [];
     }
+    case "time": {
+      const signal = (snapshot.time_signals ?? []).find((one) => one.id === thing.record);
+      if (!signal) return [];
+      const text = signal.text.replace(/\s+/g, " ");
+      return [
+        signal.when, signal.made_by === "the user" ? "set by you" : signal.made_by === signal.cell ? "set by the agent itself" : `set by ${signal.set_by}`,
+        signal.next_at ? `next: ${inTime(signal.next_at)}` : "no next time", `text: ${text.length > 110 ? `${text.slice(0, 110)}…` : text}`,
+      ];
+    }
     case "store": {
       const store = snapshot.memory_stores?.stores.find((one) => one.id === thing.record);
       if (!store) return [];
-      return [store.kind_name, store.attached.length ? `attached: ${store.attached.map((one) => `${one.cell_name} (${TOOLS_SAY[one.tools] ?? one.tools})`).join(", ")}` : "no workcell is attached"];
+      return [store.kind_name, store.attached.length ? `attached: ${store.attached.map((one) => `${one.cell_name} (${TOOLS_SAY[one.tools] ?? one.tools})`).join(", ")}` : "no agent is attached"];
     }
     case "machine": {
       const machine = snapshot.machines.find((one) => one.id === thing.record);
       if (!machine) return [];
-      return [`network: ${PROFILE_LABEL[machine.network.profile] ?? machine.network.profile}`, machine.image, several(snapshot.cells.filter((cell) => cell.machine_id === machine.id && !cell.extension_id).length, "workcell")];
+      const names = snapshot.cells.filter((cell) => cell.machine_id === machine.id && !cell.extension_id).map((cell) => cell.name);
+      return [`network: ${PROFILE_LABEL[machine.network.profile] ?? machine.network.profile}`, machine.image, names.length ? `used by ${names.join(", ")}` : "no agent uses it"];
     }
     case "model": {
       const model = snapshot.models.find((one) => one.id === thing.record);
@@ -552,7 +577,7 @@ function factsOf(thing: Thing, snapshot: Snapshot): ReactNode[] {
       return credential ? [credential.hosts.length ? `for ${credential.hosts.join(", ")}` : "for no host", names.length ? `granted to ${names.join(", ")}` : null] : [];
     }
     case "repository":
-      return [`workcells: ${snapshot.cells.filter((cell) => !cell.in_workcell_of && cell.workspace?.repo_name === thing.record).map((cell) => cell.name).join(", ")}`];
+      return [`workcells of: ${snapshot.cells.filter((cell) => !cell.in_workcell_of && repositoriesOf(cell).some((workspace) => workspace.repo_name === thing.record)).map((cell) => cell.name).join(", ")}`];
     case "web": return ["All web traffic of a machine goes through the proxy."];
     case "you": return ["You can post on each channel."];
   }
@@ -560,7 +585,13 @@ function factsOf(thing: Thing, snapshot: Snapshot): ReactNode[] {
 
 // ---- the page -----------------------------------------------------------------------------------------------------------
 
-const ICON: Partial<Record<KindOfThing, string>> = { machine: "server", channel: "chat", model: "terminal", store: "store", credential: "key", repository: "branch", web: "globe" };
+/** Where the user put the picture: the scale, and where the top left of the ground is in the area. */
+interface View { k: number; x: number; y: number }
+const SMALLEST = 0.3, SMALLEST_FIT = 0.6, LARGEST = 2.5, STEP = 1.25, IN_SIGHT = 60, NOT_A_CLICK = 4, AFTER_DRAG_MS = 250;
+/** The view that the user set. It stays while the cockpit is open. Null: the map shows everything. */
+let keptView: View | null = null;
+
+const ICON: Partial<Record<KindOfThing, string>> = { time: "clock", machine: "server", channel: "chat", model: "terminal", store: "store", credential: "key", repository: "branch", web: "globe" };
 
 export function MapView() {
   const snapshot = useStore((s) => s.snapshot);
@@ -568,7 +599,7 @@ export function MapView() {
   const [selected, setSelected] = useState<string[]>([]);
   const [over, setOver] = useState<string | null>(null);
   const [text, setText] = useState("");
-  // The map takes the width that there is. Below the narrowest layout it scrolls sideways.
+  // The map takes the width that there is. Below the narrowest layout the picture gets smaller, so that all of it shows.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState(0);
   useEffect(() => {
@@ -589,39 +620,125 @@ export function MapView() {
     if (!map || !over || !map.byId.has(over)) return null;
     const things = new Set([over]), lines = new Set<string>();
     for (const line of map.lines) if (line.from === over || line.to === over) { lines.add(line.id); things.add(line.from); things.add(line.to); }
-    for (const thing of map.things) if (thing.inside === over) things.add(thing.id);
     return { things, lines };
   }, [map, over]);
 
-  // A drag on the empty ground moves the picture. A click there clears the selection.
-  const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
-  const moved = useRef(false);
+  // ---- the view. It is written to the element directly, so that a drag does not make the page render again.
+  const [ground, setGround] = useState<HTMLDivElement | null>(null);
+  const [fitted, setFitted] = useState(keptView === null);
+  const view = useRef<View>({ k: 1, x: 0, y: 0 });
+  /** Show this view, or with null the view that shows everything. `glide` makes the change smooth (for a button). */
+  const show = (next: View | null, glide = false): void => {
+    if (!scroller || !ground) return;
+    const areaW = scroller.clientWidth, areaH = scroller.clientHeight, groundW = ground.offsetWidth, groundH = ground.offsetHeight;
+    if (!areaW || !areaH || !groundW || !groundH) return;
+    let now: View;
+    if (next) {
+      // Some of the ground always stays in the area, so that the user cannot lose the picture.
+      const k = Math.max(SMALLEST, Math.min(LARGEST, next.k));
+      const hold = (value: number, size: number, area: number): number => Math.max(Math.min(IN_SIGHT, area / 2) - size * k, Math.min(area - Math.min(IN_SIGHT, area / 2), value));
+      now = { k, x: hold(next.x, groundW, areaW), y: hold(next.y, groundH, areaH) };
+    } else {
+      // The view that the page opens with: the map at its full size from the top, made smaller only when it is wider
+      // than the area. A tall map continues below the area, and the user moves the picture or uses "Fit" to see all of it.
+      const k = Math.max(SMALLEST_FIT, Math.min(1, areaW / groundW));
+      now = { k, x: Math.max(0, (areaW - groundW * k) / 2), y: 0 };
+    }
+    keptView = next ? now : null;
+    view.current = now;
+    ground.classList.toggle("map-glide", glide);
+    ground.style.transform = `translate(${Math.round(now.x)}px, ${Math.round(now.y)}px) scale(${Math.round(now.k * 1000) / 1000})`;
+    setFitted(!next);
+  };
+  /** Make the picture larger or smaller. The point of the picture at (x, y) of the area stays there. */
+  const zoom = (factor: number, x: number, y: number, glide = false): void => {
+    const from = view.current, k = Math.max(SMALLEST, Math.min(LARGEST, from.k * factor));
+    show({ k, x: x - (x - from.x) * (k / from.k), y: y - (y - from.y) * (k / from.k) }, glide);
+  };
+  /** Show all of the map in the area. */
+  const fitAll = (): void => {
+    if (!scroller || !ground) return;
+    const areaW = scroller.clientWidth, areaH = scroller.clientHeight, groundW = ground.offsetWidth, groundH = ground.offsetHeight;
+    const k = Math.max(SMALLEST, Math.min(1, areaW / groundW, areaH / groundH));
+    show({ k, x: (areaW - groundW * k) / 2, y: Math.max(0, (areaH - groundH * k) / 2) }, true);
+  };
+  const zoomAtMiddle = (factor: number): void => { if (scroller) zoom(factor, scroller.clientWidth / 2, scroller.clientHeight / 2, true); };
+  // The layout or the size of the area changed: the view that shows everything is computed again, a view of the user stays.
+  useLayoutEffect(() => {
+    if (!scroller || !ground) return;
+    show(keptView);
+    const watch = new ResizeObserver(() => show(keptView));
+    watch.observe(scroller);
+    watch.observe(ground);
+    return () => watch.disconnect();
+  }, [scroller, ground, map]);
+  // The wheel, and a pinch on a trackpad (a wheel with the Control key), change the size around the pointer.
+  useEffect(() => {
+    if (!scroller || !ground) return;
+    const wheel = (event: WheelEvent): void => {
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1, by = Math.max(-240, Math.min(240, event.deltaY * unit));
+      const area = scroller.getBoundingClientRect();
+      zoom(Math.exp(-by * (event.ctrlKey ? 0.01 : 0.0018)), event.clientX - area.left - scroller.clientLeft, event.clientY - area.top - scroller.clientTop);
+    };
+    scroller.addEventListener("wheel", wheel, { passive: false });
+    return () => scroller.removeEventListener("wheel", wheel);
+  }, [scroller, ground]);
+
+  // A drag moves the picture. Two fingers move it and change its size. A click on the empty ground clears the selection.
+  const fingers = useRef(new Map<number, { x: number; y: number }>());
+  const hold = useRef<{ view: View; x: number; y: number; spread: number; moving: boolean } | null>(null);
+  const draggedAt = useRef(-AFTER_DRAG_MS);
+  /** The click that ends a drag is not a click. */
+  const dragged = (): boolean => performance.now() - draggedAt.current < AFTER_DRAG_MS;
+  /** The middle of the pointers that are down, and the distance between two of them. */
+  const grip = (): { x: number; y: number; spread: number } => {
+    const points = [...fingers.current.values()];
+    return { x: mean(points.map((point) => point.x)), y: mean(points.map((point) => point.y)), spread: points.length > 1 ? Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) : 0 };
+  };
+  /** Start again from the pointers that are down at this time. */
+  const take = (moving: boolean): void => {
+    if (!fingers.current.size) { hold.current = null; scroller?.classList.remove("map-panning"); return; }
+    hold.current = { view: view.current, ...grip(), moving };
+    if (!moving || !scroller) return;
+    scroller.classList.add("map-panning");
+    for (const id of fingers.current.keys()) try { scroller.setPointerCapture(id); } catch { /* the pointer is gone */ }
+  };
   const down = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    const target = event.target as Element;
-    if (event.pointerType !== "mouse" || event.button !== 0 || target === event.currentTarget || target.closest("[data-thing]")) return;
-    drag.current = { x: event.clientX, y: event.clientY, left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop, moved: false };
+    if ((event.pointerType === "mouse" && event.button !== 0) || (!fingers.current.has(event.pointerId) && fingers.current.size >= 2)) return;
+    fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    take(fingers.current.size > 1 || !!hold.current?.moving);
+  };
+  const up = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!fingers.current.delete(event.pointerId)) return;
+    const moving = !!hold.current?.moving;
+    if (moving) draggedAt.current = performance.now();
+    take(moving);
   };
   const move = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    const from = drag.current;
-    if (!from) return;
-    const dx = event.clientX - from.x, dy = event.clientY - from.y;
-    if (!from.moved) {
-      if (Math.hypot(dx, dy) < 4) return;
-      from.moved = true;
-      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* the pointer is gone */ }
-      event.currentTarget.classList.add("map-panning");
+    if (!fingers.current.has(event.pointerId)) return;
+    // The button of the mouse went up outside the map.
+    if (event.pointerType === "mouse" && event.buttons === 0) { up(event); return; }
+    fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const from = hold.current, now = grip();
+    if (!from || !scroller) return;
+    if (!from.moving) {
+      if (Math.hypot(now.x - from.x, now.y - from.y) < NOT_A_CLICK) return;
+      take(true);
+      return;
     }
-    event.currentTarget.scrollLeft = from.left - dx;
-    event.currentTarget.scrollTop = from.top - dy;
+    const area = scroller.getBoundingClientRect(), left = area.left + scroller.clientLeft, top = area.top + scroller.clientTop;
+    const k = Math.max(SMALLEST, Math.min(LARGEST, from.view.k * (from.spread > 0 && now.spread > 0 ? now.spread / from.spread : 1)));
+    // The point of the picture that was below the fingers stays below them.
+    show({ k, x: now.x - left - (from.x - left - from.view.x) * (k / from.view.k), y: now.y - top - (from.y - top - from.view.y) * (k / from.view.k) });
   };
-  const up = (): void => {
-    const from = drag.current;
-    drag.current = null;
-    scroller?.classList.remove("map-panning");
-    if (!from?.moved) return;
-    // The click that ends a drag is not a click on the ground.
-    moved.current = true;
-    window.setTimeout(() => { moved.current = false; }, 0);
+  const keys = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "+" || event.key === "=") zoomAtMiddle(STEP);
+    else if (event.key === "-" || event.key === "_") zoomAtMiddle(1 / STEP);
+    else if (event.key === "0") show(null, true);
+    else return;
+    event.preventDefault();
   };
 
   if (!snapshot || !map) return <div className="view"><span className="working">Loading the records</span></div>;
@@ -635,20 +752,21 @@ export function MapView() {
     void compile(`About ${words}: ${said}`, "typed");
     setText("");
   };
+  const one = chosen.length === 1 ? chosen[0] : null;
   const facts = chosen.length === 1 ? factsOf(chosen[0], snapshot).filter((fact) => fact !== null && fact !== "") : [];
 
   const box = (thing: Thing): ReactNode => {
     const isSelected = selected.includes(thing.id), faded = !!lit && !lit.things.has(thing.id) && !isSelected;
     const classes = [
       "map-thing", `map-${thing.kind}`, thing.kind === "agent" ? `map-state-${thing.state}` : "", thing.helper ? "map-helper" : "", thing.ended ? "map-ended" : "",
-      thing.stopped ? "map-stopped" : "", thing.alone ? "map-alone" : "", ["model", "store", "credential", "repository", "web"].includes(thing.kind) ? "map-chip" : "",
+      thing.stopped ? "map-stopped" : "", thing.alone ? "map-alone" : "", CHIPS.includes(thing.kind) ? "map-chip" : "",
       isSelected ? "map-selected" : "", faded ? "map-faded" : "", lit && over === thing.id ? "map-over" : "",
     ].filter(Boolean).join(" ");
     const icon = ICON[thing.kind];
-    const head = (
+    return (
       <div key={thing.id} data-thing={thing.id} className={classes} role="button" tabIndex={0} aria-pressed={isSelected} title={thing.above ? `${thing.above} ${thing.name}` : thing.name}
-        style={{ left: thing.x, top: thing.y, width: thing.w, height: thing.kind === "machine" ? HEAD : thing.h }}
-        onClick={(event) => { event.stopPropagation(); toggle(thing.id); }}
+        style={{ left: thing.x, top: thing.y, width: thing.w, height: thing.h }}
+        onClick={(event) => { event.stopPropagation(); if (!dragged()) toggle(thing.id); }}
         onDoubleClick={() => { if (thing.page) go(...thing.page); }}
         onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(thing.id); } }}
         onPointerEnter={(event) => { if (event.pointerType === "mouse") setOver(thing.id); }}
@@ -659,13 +777,6 @@ export function MapView() {
         {thing.aside && <span className="map-aside">{thing.aside}</span>}
       </div>
     );
-    if (thing.kind !== "machine") return head;
-    return [
-      <div key={`${thing.id}:frame`} className={`map-machine-frame ${isSelected ? "map-selected" : ""}`} style={{ left: thing.x, top: thing.y, width: thing.w, height: thing.h }}>
-        {thing.note && <span className="map-machine-note">{thing.note}</span>}
-      </div>,
-      head,
-    ];
   };
 
   return (
@@ -674,20 +785,23 @@ export function MapView() {
         <h1>Map</h1>
         <span className="sub">The map shows what is there and what can talk to what. Each line on the map goes through the Demiurge, which records it. Select things on the map, then tell the Demiurge what to change.</span>
         <span className="grow" />
-        <label className="check"><input type="checkbox" checked={showStopped} onChange={(event) => setShowStopped(event.target.checked)} />Show stopped workcells</label>
+        <label className="check"><input type="checkbox" checked={showStopped} onChange={(event) => setShowStopped(event.target.checked)} />Show stopped agents</label>
       </div>
       <div className="map-legend">
         {LEGEND.map(([kind, label]) => <span key={kind} className={`map-traffic-${kind}`}><i />{label}</span>)}
         <span><i className="map-legend-dashes" />Dashed line: read only</span>
       </div>
       {map.machines === 0
-        ? <Empty title="No machine runs">Spawn a workcell. Then the map shows its machine, its agent and what the agent uses.</Empty>
+        ? <Empty title="No machine runs">Spawn an agent. Then the map shows the agent and what it uses.</Empty>
         : (
-          <div className="map-area"><div className="map-scroll" ref={setScroller} onClick={() => { if (!moved.current) setSelected([]); }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-            <div className="map-ground">
+          <div className="map-area"><div className="map-scroll" ref={setScroller} tabIndex={0} role="group" aria-label="Map" onClick={() => { if (!dragged()) setSelected([]); }}
+            onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={keys}
+            // The browser scrolls the area when a thing out of sight gets the focus. The view is the transform only.
+            onScroll={(event) => { event.currentTarget.scrollLeft = 0; event.currentTarget.scrollTop = 0; }}>
+            <div className="map-ground" ref={setGround}>
               <span className="map-ground-name">The Demiurge</span>
               <div className="map-canvas" style={{ width: map.width, height: map.height }}>
-                {map.workcells.map((frame) => <div key={frame.id} className="map-workcell" style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }} />)}
+                {map.workcells.map((frame) => <div key={frame.id} className="map-workcell" title={`The workcell of ${map.byId.get(`agent:${frame.id}`)?.name ?? "an agent"}`} style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }} />)}
                 {map.labels.map((label) => <span key={label.text} className="map-label" style={{ left: label.x, top: label.y }}>{label.text}</span>)}
                 {map.things.map(box)}
                 <svg className="map-lines" width={map.width} height={map.height} viewBox={`0 0 ${map.width} ${map.height}`} aria-hidden="true">
@@ -702,11 +816,25 @@ export function MapView() {
                 </svg>
               </div>
             </div>
+          </div>
+          <div className="map-controls">
+            <button type="button" className="button small icon-only" title="Zoom in" aria-label="Zoom in" onClick={() => zoomAtMiddle(STEP)}>+</button>
+            <button type="button" className="button small icon-only" title="Zoom out" aria-label="Zoom out" onClick={() => zoomAtMiddle(1 / STEP)}>−</button>
+            <button type="button" className="button small" title="Fit the map" aria-label="Fit the map" onClick={fitAll}>Fit</button>
+            <button type="button" className="button small" title="Show the map as it was when the page opened" aria-label="Show the map as it was when the page opened" disabled={fitted} onClick={() => show(null, true)}>Start</button>
           </div></div>
         )}
       {chosen.length > 0 && (
         <form className="map-bar" onSubmit={(event) => { event.preventDefault(); send(); }}>
-          <div className="map-bar-what"><span className="eyebrow">Selected</span><b>{words}</b></div>
+          <div className="map-bar-what"><span className="eyebrow">Selected</span><b>{words}</b>
+            {one?.page && (
+              <span className="map-bar-places">
+                <button type="button" className="button small" title="Open its page. A double click on the map does the same." onClick={() => go(...one.page!)}>Open</button>
+                {one.kind === "agent" && <button type="button" className="button small" title="Look through the files of this workcell" onClick={() => go("workcell", one.record, "files")}>Files</button>}
+                {one.kind === "agent" && <button type="button" className="button small" title="Open a shell in this workcell, as its Unix user" onClick={() => go("workcell", one.record, "terminal")}>Terminal</button>}
+              </span>
+            )}
+          </div>
           {facts.length > 0 && <div className="map-facts">{facts.map((fact, index) => <span key={index}>{fact}</span>)}</div>}
           <div className="map-bar-tell">
             <input className="input" value={text} placeholder="Tell the Demiurge what to change" aria-label="Tell the Demiurge what to change" onChange={(event) => setText(event.target.value)} />

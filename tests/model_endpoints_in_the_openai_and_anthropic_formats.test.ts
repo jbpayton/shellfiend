@@ -223,3 +223,33 @@ test("a JSON answer that was cut off in the reasoning gets one more try with mor
   assert.equal(requests[0].body.max_tokens, 1200);
   assert.equal(requests[1].body.max_tokens, 8000);
 });
+
+test("a request in the Anthropic format asks the endpoint to keep the start of the conversation in its cache; an endpoint that refuses the field gets the request again without it, and is not asked again", async () => {
+  const model = endpoint("anthropic", { model: "scripted-for-the-cache" });
+  answers = [anthropicSays([{ type: "text", text: "one" }])];
+  await chat(model, [{ role: "system", content: "You are an agent." }, { role: "user", content: "hello" }], TOOLS);
+  assert.deepEqual(requests[0].body.cache_control, { type: "ephemeral" });
+
+  answers = [{ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "cache_control: Extra inputs are not permitted" } } }, anthropicSays([{ type: "text", text: "two" }]), anthropicSays([{ type: "text", text: "three" }])];
+  const reply = await chat(model, [{ role: "user", content: "hello" }], TOOLS);
+  assert.equal(reply.message.content, "two");
+  assert.equal(requests[2].body.cache_control, undefined);
+  await chat(model, [{ role: "user", content: "hello" }], TOOLS);
+  assert.equal(requests[3].body.cache_control, undefined, "it is not asked again");
+});
+
+test("in the OpenAI format, a Claude model behind a gateway is asked to keep the start of the conversation in its cache, a model that does this by itself gets no field, and the tokens that came from the cache are counted", async () => {
+  const cached = { body: { choices: [{ finish_reason: "stop", message: { role: "assistant", content: "ok" } }], usage: { prompt_tokens: 900, completion_tokens: 3, prompt_tokens_details: { cached_tokens: 800 } } } };
+  answers = [cached, openaiSays("ok")];
+  const behindAGateway = await chat(endpoint("openai_compatible", { model: "anthropic/claude-for-the-cache" }), [{ role: "user", content: "hello" }], TOOLS, { cell_id: "wc_one" });
+  assert.deepEqual(requests[0].body.cache_control, { type: "ephemeral" });
+  assert.equal(requests[0].body.prompt_cache_key, undefined, "the key of the conversation goes only to a service that is known to take it");
+  assert.equal(behindAGateway.cached_prompt_tokens, 800);
+  const other = await chat(endpoint("openai_compatible", { model: "some-other-model" }), [{ role: "user", content: "hello" }], TOOLS, { cell_id: "wc_one" });
+  assert.equal(requests[1].body.cache_control, undefined);
+  assert.equal(other.cached_prompt_tokens, undefined);
+  // A gateway that refuses the field gets the request again without it.
+  answers = [{ status: 400, body: { error: { message: "Unrecognized request argument supplied: cache_control" } } }, openaiSays("again")];
+  assert.equal((await chat(endpoint("openai_compatible", { model: "claude-behind-a-strict-gateway" }), [{ role: "user", content: "hello" }], TOOLS)).message.content, "again");
+  assert.equal(requests[3].body.cache_control, undefined);
+});

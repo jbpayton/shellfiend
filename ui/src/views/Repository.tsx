@@ -2,8 +2,8 @@
 // Pick two and their diffs are shown side by side.
 import { useEffect, useMemo, useState } from "react";
 import type { Approval, Cell, Diff, DiffSummary, EventRecord } from "../api.ts";
-import { get } from "../api.ts";
-import { go, openRepo, say, signal, useStore } from "../store.ts";
+import { get, repositoriesOf, repositoryQuery, workspaceFor } from "../api.ts";
+import { diffOfRepository, go, openRepo, say, signal, useStore } from "../store.ts";
 import { Button, DiffStat, DiffView, Empty, Icon, Level, Panel, Seal, StateMark, Sure, ago, dayAndClock, legsOfCell, useTick } from "../bits.tsx";
 import { TestsMark, tokensOfLimit } from "./Grid.tsx";
 import { OpenRepositoryView, RepoFacts } from "./OpenRepository.tsx";
@@ -27,22 +27,26 @@ function draftOf(cell: Cell, approvals: Approval[], events: EventRecord[]): { to
   return null;
 }
 
-function Attempt({ cell, diff, picked, canPick, onPick, landed, draft }: {
+function Attempt({ cell, repoPath, diff, picked, canPick, onPick, landed, draft }: {
+  /** The repository of the page. The workcell can hold it as its first repository or as one of the others. */
+  repoPath: string;
   cell: Cell; diff?: DiffSummary; picked: number; canPick: boolean; onPick: () => void; landed: boolean; draft: ReturnType<typeof draftOf>;
 }) {
   const added = diff?.files.reduce((sum, file) => sum + file.added, 0) ?? 0;
+  const workspace = workspaceFor(cell, repoPath), others = repositoriesOf(cell).filter((one) => one !== workspace);
   return (
     <article className={`attempt state-${cell.state} ${picked ? "picked" : ""}`}>
-      <div className="attempt-head" onClick={() => go("workcell", cell.id)} title="Open this workcell">
+      <div className="attempt-head" onClick={() => go("workcell", cell.id)} title="Open this agent">
         <Seal legs={legsOfCell(cell)} level={cell.posture_level} size={24} />
         <span className="card-name">{cell.name}</span>
-        <StateMark state={cell.state} />
+        <StateMark state={cell.state} stays={cell.stays} />
       </div>
       <p className="attempt-goal" title={cell.goal}>{cell.goal}</p>
       <dl className="attempt-facts">
         <div><dt>Tests</dt><dd title={cell.tests?.command}><TestsMark tests={cell.tests} />{cell.tests && <span className="dim mono"> · {cell.tests.command}</span>}</dd></div>
         <div><dt>Diff</dt><dd>{diff ? <DiffStat files={diff.files} /> : <span className="dim">…</span>}{diff && diff.commits.length > 0 && <span className="dim"> · {diff.commits.length} commit{diff.commits.length === 1 ? "" : "s"}</span>}</dd></div>
-        <div><dt>Branch</dt><dd className="mono" title={cell.workspace?.branch}>{cell.workspace?.branch}</dd></div>
+        <div><dt>Branch</dt><dd className="mono" title={workspace?.branch}>{workspace?.branch}</dd></div>
+        {others.length > 0 && <div><dt>Also holds</dt><dd className="mono" title={others.map((one) => one.repo_path).join("\n")}>{others.map((one) => one.repo_name).join(", ")}</dd></div>}
         <div><dt>Posture</dt><dd><Level level={cell.posture_level} /></dd></div>
         <div><dt>Cost</dt><dd className="mono">{tokensOfLimit(cell)} · {cell.usage.turns} turns</dd></div>
       </dl>
@@ -53,7 +57,7 @@ function Attempt({ cell, diff, picked, canPick, onPick, landed, draft }: {
         </ul>
       )}
       <div className="attempt-result" title={cell.result ?? ""}>
-        <p>{cell.result ? <><b>Result</b>{cell.result}</> : <span className="dim">{cell.status_line || (cell.state === "created" ? "The workcell is not started." : "The workcell reported no result.")}</span>}</p>
+        <p>{cell.result ? <><b>Result</b>{cell.result}</> : <span className="dim">{cell.status_line || (cell.state === "created" ? "The agent is not started." : "The agent reported no result.")}</span>}</p>
       </div>
       {(landed || draft) && (
         <div className="attempt-marks">
@@ -68,7 +72,7 @@ function Attempt({ cell, diff, picked, canPick, onPick, landed, draft }: {
         </Button>
         <span className="spacer" />
         {added + (diff?.commits.length ?? 0) > 0 && (
-          <Sure small kind="plain" icon="land" sure="Land the branch" onConfirm={() => signal({ type: "land", cell: cell.id })}
+          <Sure small kind="plain" icon="land" sure="Land the branch" onConfirm={() => signal({ type: "land", cell: cell.id, ...(others.length ? { repository: repoPath } : {}) })}
             title="Put the branch of this workcell into your repository as a branch. The Demiurge does not merge it and does not check it out.">{landed ? "Land again" : "Land"}</Sure>
         )}
       </div>
@@ -80,28 +84,30 @@ function Side({ cell, diff, problem }: { cell: Cell; diff?: Diff; problem?: stri
   return (
     <div className="compare-side">
       <div className="compare-side-head">
-        <span className="card-name">{cell.name}</span><StateMark state={cell.state} />
+        <span className="card-name">{cell.name}</span><StateMark state={cell.state} stays={cell.stays} />
         <span className="grow" />
         <span title={cell.tests?.command}>tests <TestsMark tests={cell.tests} /></span>
         {diff && <DiffStat files={diff.files} />}
       </div>
       {problem && <div className="pad"><div className="note bad">{problem}</div></div>}
       {!diff && !problem && <div className="pad"><span className="working">Reading the diff</span></div>}
-      {diff && (diff.diff.trim() ? <DiffView diff={diff.diff} truncated={diff.truncated} /> : <Empty title="No changes">This workcell did not change its clone.</Empty>)}
+      {diff && (diff.diff.trim() ? <DiffView diff={diff.diff} truncated={diff.truncated} /> : <Empty title="No changes">The agent did not change the clone of this workcell.</Empty>)}
     </div>
   );
 }
 
-function Compare({ left, right }: { left: Cell; right: Cell }) {
-  const summaries = useStore((s) => s.diffs);
+function Compare({ left, right, repoPath }: { left: Cell; right: Cell; repoPath: string }) {
+  const firsts = useStore((s) => s.diffs), ofMore = useStore((s) => s.diffsOfMore);
+  const summaryOf = (cell: Cell) => { const workspace = workspaceFor(cell, repoPath); return workspace ? diffOfRepository({ diffs: firsts, diffsOfMore: ofMore }, cell, workspace) : undefined; };
   const [diffs, setDiffs] = useState<Record<string, Diff>>({});
   const [problems, setProblems] = useState<Record<string, string>>({});
   // Read again when the summary of either side changes, so a workcell still at work is not compared from an old diff.
-  const stamp = `${left.id}:${summaries[left.id]?.stat ?? ""}|${right.id}:${summaries[right.id]?.stat ?? ""}`;
+  const stamp = `${repoPath}|${left.id}:${summaryOf(left)?.stat ?? ""}|${right.id}:${summaryOf(right)?.stat ?? ""}`;
   useEffect(() => {
     let current = true;
     for (const cell of [left, right]) {
-      get<Diff>(`/api/cells/${cell.id}/diff`).then(
+      const query = repositoryQuery(cell, workspaceFor(cell, repoPath));
+      get<Diff>(`/api/cells/${cell.id}/diff${query ? `?${query}` : ""}`).then(
         (diff) => { if (current) { setDiffs((had) => ({ ...had, [cell.id]: diff })); setProblems((had) => ({ ...had, [cell.id]: "" })); } },
         (error) => { if (current) setProblems((had) => ({ ...had, [cell.id]: say(error) })); },
       );
@@ -141,6 +147,21 @@ function Compare({ left, right }: { left: Cell; right: Cell }) {
   );
 }
 
+/** The test command that the user sets for the repository. The Demiurge runs it when an agent that changed the repository finishes. */
+function TestCommand({ repoPath, now }: { repoPath: string; now: string }) {
+  const [command, setCommand] = useState(now);
+  useEffect(() => setCommand(now), [now, repoPath]);
+  const save = () => signal({ type: "set_test_command", repo_path: repoPath, command: command.trim() });
+  return (
+    <Panel title="Test command of this repository" aside={<span className="dim small-text">{now ? "The Demiurge runs it when an agent that changed this repository finishes." : "None is set. Each agent chooses the test command itself, and it can choose a narrow one."}</span>}>
+      <form className="pad row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <input className="input mono grow" aria-label="Test command of this repository" placeholder="For example npm test, pytest -q or make check" value={command} onChange={(e) => setCommand(e.target.value)} />
+        <Button kind="primary" icon="test" disabled={command.trim() === now} onClick={() => void save()}>{command.trim() || !now ? "Set" : "Take away"}</Button>
+      </form>
+    </Panel>
+  );
+}
+
 export function RepositoryView({ sub }: { sub?: string }) {
   useTick(20000);
   const repo = useStore((s) => s.repo);
@@ -148,15 +169,18 @@ export function RepositoryView({ sub }: { sub?: string }) {
   const snapshot = useStore((s) => s.snapshot);
   const events = useStore((s) => s.events);
   const diffs = useStore((s) => s.diffs);
+  const diffsOfMore = useStore((s) => s.diffsOfMore);
   const [picks, setPicks] = useState<string[]>([]);
   const [facts, setFacts] = useState(false);
   if (sub === "open" || !repoPath || !repo) return <OpenRepositoryView />;
   if (!snapshot) return <div className="view"><span className="working">Loading the records</span></div>;
 
-  const cells = snapshot.cells.filter((cell) => !cell.extension_id && cell.workspace?.repo_path === repoPath).sort((x, y) => x.created_at.localeCompare(y.created_at));
+  const cells = snapshot.cells.filter((cell) => !cell.extension_id && !!workspaceFor(cell, repoPath)).sort((x, y) => x.created_at.localeCompare(y.created_at));
   const approvals = [...snapshot.approvals.pending, ...snapshot.approvals.recent];
-  const landed = new Set(events.filter((event) => event.type === "workspace.landed").map((event) => event.cell_id));
-  const byBranch = new Map(cells.map((cell) => [cell.workspace!.branch, cell]));
+  // An event from before a workcell could hold several repositories has no `repo`: it is about the first repository.
+  const firstRepoOf = new Map(cells.map((cell) => [cell.id, cell.workspace?.repo_path]));
+  const landed = new Set(events.filter((event) => event.type === "workspace.landed" && (event.details?.repo ?? firstRepoOf.get(event.cell_id ?? "")) === repoPath).map((event) => event.cell_id));
+  const byBranch = new Map(cells.map((cell) => [workspaceFor(cell, repoPath)!.branch, cell]));
   const chosen = picks.map((id) => cells.find((cell) => cell.id === id)).filter((cell): cell is Cell => !!cell);
   const pick = (id: string) => setPicks(picks.includes(id) ? picks.filter((other) => other !== id) : [...picks, id].slice(-2));
   return (
@@ -176,7 +200,7 @@ export function RepositoryView({ sub }: { sub?: string }) {
               <div className="repo-brief">
                 <div className="mono" title={repo.path}>{repo.path}</div>
                 <div>{repo.head ? <><span className="mono">{repo.head.commit.slice(0, 8)}</span> {repo.head.subject}</> : <span className="dim">no commit yet</span>}</div>
-                <div className="dim">{repo.remotes.length ? repo.remotes.join(" · ") : "no remotes"} · {cells.length} workcell{cells.length === 1 ? "" : "s"}</div>
+                <div className="dim">{repo.remotes.length ? repo.remotes.join(" · ") : "no remotes"} · {cells.length} agent{cells.length === 1 ? "" : "s"}</div>
               </div>
             )}
           </Panel>
@@ -203,23 +227,24 @@ export function RepositoryView({ sub }: { sub?: string }) {
             </div>
           </Panel>
         </div>
+        <TestCommand repoPath={repoPath} now={snapshot.test_commands_of_repositories?.[repoPath] ?? ""} />
 
         <div>
-          <div className="eyebrow section-title">Workcells on it · {cells.length}{cells.length > 1 && <span className="plain"> · select two to see their diffs side by side</span>}</div>
+          <div className="eyebrow section-title">Agents on it · {cells.length}{cells.length > 1 && <span className="plain"> · select two to see their diffs side by side</span>}</div>
           {cells.length === 0 && (
-            <div className="panel"><Empty title="No workcell works on this repository">Spawn one or more workcells. Each gets its own clone and branch. This page shows them together so that you can compare them.
-              <div><Button kind="primary" onClick={() => go("spawn")}>Spawn workcells</Button></div></Empty></div>
+            <div className="panel"><Empty title="No agent works on this repository">Spawn one or more agents. Each gets a workcell with its own clone and branch. This page shows them together so that you can compare them.
+              <div><Button kind="primary" onClick={() => go("spawn")}>Spawn agents</Button></div></Empty></div>
           )}
           <div className="attempts">
             {cells.map((cell) => (
-              <Attempt key={cell.id} cell={cell} diff={diffs[cell.id]} picked={picks.indexOf(cell.id) + 1} canPick={picks.length < 2} onPick={() => pick(cell.id)}
-                landed={landed.has(cell.id) || repo.branches.some((branch) => branch.from_workcell && branch.name === cell.workspace!.branch)}
+              <Attempt key={cell.id} cell={cell} repoPath={repoPath} diff={diffOfRepository({ diffs, diffsOfMore }, cell, workspaceFor(cell, repoPath)!)} picked={picks.indexOf(cell.id) + 1} canPick={picks.length < 2} onPick={() => pick(cell.id)}
+                landed={landed.has(cell.id) || repo.branches.some((branch) => branch.from_workcell && branch.name === workspaceFor(cell, repoPath)!.branch)}
                 draft={draftOf(cell, approvals, events)} />
             ))}
           </div>
         </div>
 
-        {chosen.length === 2 && <Compare left={chosen[0]} right={chosen[1]} />}
+        {chosen.length === 2 && <Compare left={chosen[0]} right={chosen[1]} repoPath={repoPath} />}
         {chosen.length === 1 && cells.length > 1 && <div className="note">Select one more workcell to compare with <span className="mono">{chosen[0].name}</span>.</div>}
       </div>
     </div>

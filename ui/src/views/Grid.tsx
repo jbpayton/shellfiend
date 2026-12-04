@@ -5,40 +5,43 @@
 // Above both: the workcells that need you, the most urgent first. The control plane works that list out.
 // One click on a card, a frame or a name in that list turns the dock to that workcell; a double click opens its own view.
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import type { Cell, DiffSummary, EventRecord, Machine, ReasonForAttention, Snapshot, Urgency } from "../api.ts";
-import { go, markSeen, selectCell, setGridMode, signal, signalSeveral, useStore, whatItWaitsOn } from "../store.ts";
-import { Button, Credentials, DiffStat, Empty, EventRow, Icon, Level, Profile, Seal, StateMark, Sure, ago, bytes, count, legsOfCell, useTick } from "../bits.tsx";
+import { repositoriesOf, type Cell, type CellState, type DiffSummary, type EventRecord, type Machine, type ReasonForAttention, type Snapshot, type TimeSignal, type Urgency } from "../api.ts";
+import { changedFilesOf, go, markSeen, selectCell, setGridMode, signal, signalSeveral, useStore, whatItWaitsOn } from "../store.ts";
+import { Button, Credentials, DiffStat, Empty, EventRow, Icon, Level, Profile, Seal, StateMark, Sure, ago, bytes, count, inTime, legsOfCell, rests, shortPath, useTick } from "../bits.tsx";
 
 const ORDER: Record<string, number> = { waiting: 0, running: 1, paused: 2, created: 3, failed: 4, finished: 5, killed: 6 };
 export const isEnded = (cell: Cell) => ["finished", "failed", "killed"].includes(cell.state);
 export const isLive = (cell: Cell) => ["running", "waiting", "paused"].includes(cell.state);
 
-export function TestsMark({ tests }: { tests: Cell["tests"] }) {
+export function TestsMark({ tests, short }: { tests: Cell["tests"]; /** Only the result, not whose command ran. */ short?: boolean }) {
   if (!tests) return <span className="tests-none">not run</span>;
-  if (tests.passed === true) return <span className="tests-passed">passed</span>;
-  if (tests.passed === false) return <span className="tests-failed">failed</span>;
-  return <span className="tests-failed">did not complete</span>;
+  // The agent can choose a narrow command, so the mark says whose command ran.
+  const whose = short ? "" : tests.runs?.length ? " · command of the repository" : tests.chosen_by === "the agent" ? " · command of the agent" : "";
+  const mark = tests.passed === true ? <span className="tests-passed">passed</span> : tests.passed === false ? <span className="tests-failed">failed</span> : <span className="tests-failed">did not complete</span>;
+  // A failure that was there before the agent started is not the failure of the agent.
+  const before = !short && tests.passed === false && tests.failed_at_the_start === true ? " · failed before the agent also" : "";
+  return <>{mark}{(whose || before) && <span className="dim">{whose}{before}</span>}</>;
 }
 
 /** The tokens that an agent used. */
 export const tokensUsed = (cell: Cell): number => cell.usage.prompt_tokens + cell.usage.completion_tokens;
 /** The tokens that an agent used, of its limit: "4.2k of 4M tokens". */
 export const tokensOfLimit = (cell: Cell): string => `${count(tokensUsed(cell))}${cell.limits.max_tokens > 0 ? ` of ${count(cell.limits.max_tokens)}` : ""} tokens`;
-/** "2 helpers · 1 workcell": the agents that an agent made, by what they are. */
+/** "2 helpers · 1 with its own workcell": the agents that an agent made, by where they work. */
 export function countOfMade(made: Cell[]): string {
   const helpers = made.filter((other) => other.in_workcell_of).length, workcells = made.length - helpers;
-  return [helpers ? `${helpers} helper${helpers === 1 ? "" : "s"}` : "", workcells ? `${workcells} workcell${workcells === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+  return [helpers ? `${helpers} helper${helpers === 1 ? "" : "s"}` : "", workcells ? `${workcells} with ${workcells === 1 ? "its own workcell" : "their own workcells"}` : ""].filter(Boolean).join(" · ");
 }
 
 type Ask = { kind: "tell" | "fork" | "checkpoint"; text: string } | null;
 const ASK: Record<string, { placeholder: string; go: string }> = {
   tell: { placeholder: "Message for the agent", go: "Tell" },
-  fork: { placeholder: "Goal of the new workcell", go: "Fork" },
+  fork: { placeholder: "Goal of the new agent", go: "Fork" },
   checkpoint: { placeholder: "What this state is (optional)", go: "Save" },
 };
 
 /** The signals of one workcell as buttons. Used on the card and at the top of the workcell's own view. */
-export function CellSignals({ cell, small = true, withoutTell }: { cell: Cell; small?: boolean; /** Where a box for telling the agent is already on screen. */ withoutTell?: boolean }) {
+export function CellSignals({ cell, small = true, withoutTell, landEach, withoutPlaces }: { cell: Cell; small?: boolean; /** Where a box for telling the agent is already on screen. */ withoutTell?: boolean; /** On the page of the agent, where the tabs for its files and its terminal are just below. */ withoutPlaces?: boolean; /** With more than one repository: also one button for each that lands only that one. */ landEach?: boolean }) {
   const [ask, setAsk] = useState<Ask>(null);
   const send = (type: string, more: Record<string, unknown> = {}) => signal({ type, cell: cell.id, ...more });
   const submit = async () => {
@@ -50,20 +53,28 @@ export function CellSignals({ cell, small = true, withoutTell }: { cell: Cell; s
     await sent;
   };
   const toggle = (kind: NonNullable<Ask>["kind"]) => setAsk(ask?.kind === kind ? null : { kind, text: "" });
-  const repo = !!cell.workspace;
+  const repositories = repositoriesOf(cell), repo = repositories.length > 0;
   return (
     <>
       <div className="card-signals" onClick={(e) => e.stopPropagation()}>
         {(cell.state === "created" || cell.state === "finished" || cell.state === "failed") && <Button small={small} icon="play" onClick={() => send("start")} title="Start or continue the agent">{cell.state === "created" ? "Start" : "Continue"}</Button>}
-        {(cell.state === "running" || cell.state === "waiting") && <Button small={small} icon="pause" onClick={() => send("pause")} title="Pause the processes of the workcell and its agent">Pause</Button>}
-        {cell.state === "paused" && <Button small={small} icon="play" onClick={() => send("resume")} title="Continue the paused workcell">Resume</Button>}
+        {(cell.state === "running" || cell.state === "waiting") && <Button small={small} icon="pause" onClick={() => send("pause")} title="Pause the agent and the processes of its workcell">Pause</Button>}
+        {cell.state === "paused" && <Button small={small} icon="play" onClick={() => send("resume")} title="Continue the paused agent">Resume</Button>}
         {isLive(cell) && <Sure small={small} icon="stop" sure="Kill it" onConfirm={() => send("kill")} title="Stop the agent. Kill all processes of the workcell.">Kill</Sure>}
         {cell.state !== "killed" && !withoutTell && <Button small={small} icon="tell" onClick={() => toggle("tell")} title="Give the agent a message">Tell</Button>}
         {repo && <Button small={small} icon="flag" onClick={() => toggle("checkpoint")} title="Save the workspace outside the machine">Checkpoint</Button>}
-        {repo && <Button small={small} icon="fork" onClick={() => toggle("fork")} title="Start another workcell from the state of this workcell">Fork</Button>}
-        {repo && <Sure small={small} kind="plain" icon="land" sure="Land the branch" onConfirm={() => send("land")} title="Put the branch of this workcell into your repository as a branch. The Demiurge does not merge it and does not check it out.">Land</Sure>}
+        {repo && <Button small={small} icon="fork" onClick={() => toggle("fork")} title="Start another agent. Its workcell starts from the state of this workcell.">Fork</Button>}
+        {repositories.length === 1 && <Sure small={small} kind="plain" icon="land" sure="Land the branch" onConfirm={() => send("land")} title="Put the branch of this workcell into your repository as a branch. The Demiurge does not merge it and does not check it out.">Land</Sure>}
+        {repositories.length > 1 && landEach && repositories.map((one) => (
+          <Sure key={one.repo_path} small={small} kind="plain" icon="land" sure={`Land the branch of ${one.repo_name}`} onConfirm={() => send("land", { repository: one.repo_path })}
+            title={`Put the branch ${one.branch} into your repository ${shortPath(one.repo_path)} as a branch. The Demiurge does not merge it and does not check it out.`}>Land {one.repo_name}</Sure>
+        ))}
+        {repositories.length > 1 && <Sure small={small} kind="plain" icon="land" sure={`Land all ${repositories.length} branches`} onConfirm={() => send("land")}
+          title={`Put the branch of each repository of this workcell (${repositories.map((one) => one.repo_name).join(", ")}) into that repository as a branch. If one branch does not land, the Demiurge stops there. The Demiurge does not merge a branch and does not check it out.`}>Land all</Sure>}
+        {!withoutPlaces && <Button small={small} icon="folder" onClick={() => go("workcell", cell.id, "files")} title="Look through the files of this workcell">Files</Button>}
+        {!withoutPlaces && <Button small={small} icon="terminal" onClick={() => go("workcell", cell.id, "terminal")} title="Open a shell in this workcell, as its Unix user">Terminal</Button>}
         <span className="spacer" />
-        {!isLive(cell) && <Sure small={small} icon="trash" sure="Remove it" onConfirm={() => send("remove")} title="Remove this workcell, which has stopped, from its machine" />}
+        {!isLive(cell) && <Sure small={small} icon="trash" sure="Remove it" onConfirm={() => send("remove")} title={cell.in_workcell_of ? "Remove this agent, which has stopped. The workcell stays." : "Remove this agent, which has stopped, and its workcell from the machine"} />}
       </div>
       {ask && (
         <form className="card-ask" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
@@ -78,7 +89,7 @@ export function CellSignals({ cell, small = true, withoutTell }: { cell: Cell; s
 /** What a workcell is doing or how it ended, as a label and one line. */
 export const activityOf = (cell: Cell, doing?: string): [string, string] =>
   cell.waiting_on ? ["waiting for", whatItWaitsOn(cell.waiting_on)] : isLive(cell) && cell.status_line ? ["status", cell.status_line] : isLive(cell) && doing ? [cell.state === "paused" ? "paused at" : "running", doing]
-    : cell.result ? ["result", cell.result] : cell.status_line ? ["status", cell.status_line] : ["", cell.state === "created" ? "The workcell is not started." : "There is no report from the workcell."];
+    : cell.result ? ["result", cell.result] : cell.status_line ? ["status", cell.status_line] : ["", cell.state === "created" ? "The agent is not started." : "There is no report from the agent."];
 
 const URGENCY_ORDER: Record<Urgency, number> = { now: 0, soon: 1, when_you_can: 2 };
 const URGENCY_TONE: Record<Urgency, string> = { now: "wait", soon: "bad", when_you_can: "good" };
@@ -105,9 +116,9 @@ function TeamMember({ cell, team, depth }: { cell: Cell; team: TeamOf; depth: nu
     <div className={`team-member state-${cell.state} ${depth > 2 ? "team-flat" : ""} ${first ? `attention-${first.urgency}` : ""} ${picked ? "picked" : ""}`}>
       <button ref={element} type="button" className="team-card" onClick={() => selectCell(cell.id)} onDoubleClick={() => go("workcell", cell.id)}
         title={`${cell.name}: ${cell.goal}${first ? `\n${cell.name} ${first.says}` : ""}\nClick one time to show it in the dock. Click two times to open it.`}>
-        <StateMark state={cell.state} />
+        <StateMark state={cell.state} stays={cell.stays} />
         <span className="team-name">{cell.name}</span>
-        <span className="team-kind" title={cell.in_workcell_of ? "It works on the same files as the agent that started it." : "It is a separate workcell with its own files."}>{cell.in_workcell_of ? "helper" : "workcell"}</span>
+        <span className="team-kind" title={cell.in_workcell_of ? "This agent is a helper. It works in the workcell of the agent that started it, on the same files." : "This agent has a workcell of its own, with its own files."}>{cell.in_workcell_of ? "helper" : "own workcell"}</span>
         <span className="team-tokens" title={tokensOfLimit(cell)}>{count(tokensUsed(cell))}</span>
         <span className="team-line">{cell.status_line || cell.goal}</span>
       </button>
@@ -116,10 +127,12 @@ function TeamMember({ cell, team, depth }: { cell: Cell; team: TeamOf; depth: nu
   );
 }
 
-function Card({ cell, machine, sharedWith, events, diff, pending, doing, stoodUpBy, itStoodUp, team, reasons = [], picked }: {
+function Card({ cell, machine, sharedWith, events, files, pending, doing, stoodUpBy, itStoodUp, team, reasons = [], picked }: {
   /** The dock is turned to this one. */
   picked: boolean;
-  cell: Cell; machine?: Machine; sharedWith: number; events: EventRecord[]; diff?: DiffSummary; pending: number; doing?: string;
+  /** The changed files of all the repositories of the workcell. */
+  files?: DiffSummary["files"];
+  cell: Cell; machine?: Machine; sharedWith: number; events: EventRecord[]; pending: number; doing?: string;
   /** The workcell that stood this one up, when one did, and the ones this one stood up. */
   stoodUpBy?: Cell; itStoodUp: Cell[];
   /** The agents that it started are small cards at the bottom of this card. */
@@ -134,25 +147,27 @@ function Card({ cell, machine, sharedWith, events, diff, pending, doing, stoodUp
   const told = reasons.filter((reason) => reason.kind !== "waiting_for_your_decision" && reason.kind !== "refused_at_the_boundary" && reason.kind !== "asks_for_you");
   const asks = reasons.find((reason) => reason.kind === "asks_for_you");
   const element = useBroughtIntoView<HTMLElement>(picked);
+  const repositories = repositoriesOf(cell);
   return (
     <article ref={element} className={`card state-${cell.state} ${pending ? "needs-you" : ""} ${reasons.length ? `attention-${reasons[0].urgency}` : ""} ${picked ? "picked" : ""}`}
       onClick={(event) => { if (onNothingOfItsOwn(event)) selectCell(cell.id); }} onDoubleClick={(event) => { if (onNothingOfItsOwn(event)) go("workcell", cell.id); }}>
-      <div className="card-head" title="Click one time to show this workcell in the dock. The dock shows its state and what it said, and has a field and a microphone for messages to it. Click two times to open it.">
+      <div className="card-head" title="Click one time to show this agent in the dock. The dock shows its state and what it said, and has a field and a microphone for messages to it. Click two times to open it.">
         <Seal legs={legsOfCell(cell)} level={cell.posture_level} size={30} />
-        <button type="button" className="card-name" title="Open this workcell" onClick={() => go("workcell", cell.id)}>{cell.name}</button>
-        <StateMark state={cell.state} />
+        <button type="button" className="card-name" title="Open the page of this agent" onClick={() => go("workcell", cell.id)}>{cell.name}</button>
+        <StateMark state={cell.state} stays={cell.stays} />
         <span className="card-goal" title={cell.goal}>{cell.goal}</span>
       </div>
       <div className={`card-doing ${activity[0] === "result" || activity[0] === "" ? "is-result" : ""}`} title={activity[1]}>{activity[0] && <b>{activity[0]}</b>}<span>{activity[1]}</span></div>
       <dl className="card-facts">
         <div className="span"><dt>Machine</dt><dd title={machine ? `${machine.name} (${machine.container})` : ""}><span className="mono">{machine?.name ?? "gone"}</span> <span className="dim">{sharedWith > 0 ? `shared with ${sharedWith} other${sharedWith > 1 ? "s" : ""}` : "not shared"}{machine?.cells_have_root ? " · root inside" : ""}</span></dd></div>
         <div className="span"><dt>Network</dt><dd>{machine ? <Profile profile={machine.network.profile} /> : <span className="dim">none</span>}</dd></div>
-        {cell.stood_up_by && <div className="span"><dt>Made by</dt><dd>{stoodUpBy ? <button type="button" className="linkish mono" onClick={() => go("workcell", stoodUpBy.id)}>{stoodUpBy.name}</button> : <span className="dim">a workcell that is gone</span>} <span className="dim">which wrote its goal</span></dd></div>}
+        {cell.stood_up_by && <div className="span"><dt>Made by</dt><dd>{stoodUpBy ? <button type="button" className="linkish mono" onClick={() => go("workcell", stoodUpBy.id)}>{stoodUpBy.name}</button> : <span className="dim">an agent that is gone</span>} <span className="dim">which wrote its goal</span></dd></div>}
         {itStoodUp.length > 0 && <div className="span"><dt>It made</dt><dd title={itStoodUp.map((other) => `${other.name}: ${other.state}`).join("\n")}>{countOfMade(itStoodUp)}</dd></div>}
         <div><dt>Secrets</dt><dd><Credentials names={cell.credentials} /></dd></div>
         <div><dt>Posture</dt><dd><Level level={cell.posture_level} /></dd></div>
         <div><dt>Tests</dt><dd title={cell.tests?.command}><TestsMark tests={cell.tests} /></dd></div>
-        <div><dt>Diff</dt><dd>{!cell.workspace ? <span className="dim">no repository</span> : diff ? <DiffStat files={diff.files} /> : <span className="dim">…</span>}</dd></div>
+        <div><dt>Diff</dt><dd title={repositories.length > 1 ? `In all ${repositories.length} repositories` : undefined}>{!repositories.length ? <span className="dim">no repository</span> : files ? <DiffStat files={files} /> : <span className="dim">…</span>}</dd></div>
+        {repositories.length > 1 && <div className="span"><dt>Repository</dt><dd title={repositories.map((one) => `${one.repo_name}: ${shortPath(one.repo_path)}, branch ${one.branch}`).join("\n")}><span className="mono">{repositories[0].repo_name}</span> <span className="dim">+{repositories.length - 1}</span></dd></div>}
         <div className="span"><dt>Usage</dt><dd className="mono">{tokensOfLimit(cell)} · {cell.usage.turns} turns · {bytes(cell.usage.upload_bytes)} sent</dd></div>
       </dl>
       {(pending > 0 || denials > 0 || told.length > 0 || asks) && (
@@ -169,8 +184,32 @@ function Card({ cell, machine, sharedWith, events, diff, pending, doing, stoodUp
         {last.map((event) => <EventRow key={event.seq} event={event} dense />)}
       </div>
       <CellSignals cell={cell} />
-      {itStoodUp.length > 0 && <div className="team">{itStoodUp.map((other) => <TeamMember key={other.id} cell={other} team={team} depth={1} />)}</div>}
+      {itStoodUp.length > 0 && <div className="team" title={`The agents that ${cell.name} started`}>{itStoodUp.map((other) => <TeamMember key={other.id} cell={other} team={team} depth={1} />)}</div>}
     </article>
+  );
+}
+
+/** The state of a persistent agent in words. One that is finished rests. */
+const PERSISTENT_SAYS: Record<CellState, string> = { created: "not started", running: "at work", waiting: "waits for you", paused: "paused", finished: "rests", failed: "failed", killed: "killed" };
+/** The time signal of an agent that is due first, or none. */
+export const nextTimeSignal = (signals: TimeSignal[] | undefined, cellId: string): TimeSignal | undefined =>
+  (signals ?? []).filter((one) => one.cell === cellId && one.on && one.next_at).sort((a, b) => new Date(a.next_at!).getTime() - new Date(b.next_at!).getTime())[0];
+
+/** One persistent agent in its group above the task agents: its name, its state in words, what it did last, and its next time signal. */
+function PersistentAgent({ cell, next, made, reasons, picked }: { cell: Cell; next?: TimeSignal; made: Cell[]; reasons?: ReasonForAttention[]; picked: boolean }) {
+  const first = reasons?.[0];
+  const element = useBroughtIntoView<HTMLButtonElement>(picked);
+  return (
+    <button ref={element} type="button" className={`persistent state-${cell.state} ${first ? `attention-${first.urgency}` : ""} ${picked ? "picked" : ""}`} onClick={() => selectCell(cell.id)} onDoubleClick={() => go("workcell", cell.id)}
+      title={`${cell.name}: ${cell.goal}${first ? `\n${cell.name} ${reasons!.map((reason) => reason.says).join(", ")}` : ""}\nClick one time to show it in the dock. Click two times to open it.`}>
+      <span className="persistent-top">
+        <b className="persistent-name">{cell.name}</b>
+        {made.length > 0 && <span className="persistent-made">{countOfMade(made)}</span>}
+        <span className="persistent-state"><i />{PERSISTENT_SAYS[cell.state]}</span>
+      </span>
+      <span className={`persistent-did ${cell.result ? "" : "none"}`}>{first ? first.says : cell.result ? cell.result : cell.state === "created" ? "The agent is not started." : "The agent has no result at this time."}</span>
+      <span className="persistent-next"><Icon name="clock" size={12} />{next ? <><span className="persistent-next-name">next time signal: {next.name}</span><span>, {inTime(next.next_at)}</span></> : "no time signal"}</span>
+    </button>
   );
 }
 
@@ -198,7 +237,7 @@ function NeedsYou({ cells, attention }: { cells: Cell[]; attention: Snapshot["at
         {listed.map(({ cell, reason }) => (
           <li key={`${cell.id}:${reason.key}`} className={`urgency-${reason.urgency}`}>
             <i className="urgency-dot" title={attention.urgency_in_words[reason.urgency]} />
-            <button type="button" className="linkish mono" title="Show this workcell in the dock. Click two times to open it." onClick={() => selectCell(cell.id)} onDoubleClick={() => go("workcell", cell.id)}>{cell.name}</button>
+            <button type="button" className="linkish mono" title="Show this agent in the dock. Click two times to open it." onClick={() => selectCell(cell.id)} onDoubleClick={() => go("workcell", cell.id)}>{cell.name}</button>
             <span className="says">{reason.says}</span>
             <span className="detail" title={reason.detail}>{reason.detail}</span>
             <time title={reason.since}>{ago(reason.since)}</time>
@@ -248,6 +287,7 @@ export function GridView() {
   const snapshot = useStore((s) => s.snapshot);
   const events = useStore((s) => s.events);
   const diffs = useStore((s) => s.diffs);
+  const diffsOfMore = useStore((s) => s.diffsOfMore);
   const doing = useStore((s) => s.doing);
   const repoPath = useStore((s) => s.repoPath);
   const gridMode = useStore((s) => s.gridMode);
@@ -260,7 +300,7 @@ export function GridView() {
   }, [events]);
   if (!snapshot) return <div className="view"><span className="working">Loading the records</span></div>;
   const all = snapshot.cells.filter((cell) => !cell.extension_id);
-  const here = all.filter((cell) => cell.workspace?.repo_path === repoPath);
+  const here = all.filter((cell) => repositoriesOf(cell).some((one) => one.repo_path === repoPath));
   const reasonsOf = (cell: Cell) => snapshot.attention.by_workcell[cell.id];
   const cells = [...(only && repoPath ? here : all)].sort((a, b) => (ORDER[a.state] ?? 9) - (ORDER[b.state] ?? 9) || b.created_at.localeCompare(a.created_at));
   // An agent that a different agent started is not a card of its own when its captain is in the list. It is in the card of its captain.
@@ -270,19 +310,22 @@ export function GridView() {
     for (let above = byId.get(cell.stood_up_by ?? ""), steps = 0; above && steps < 100; above = byId.get(above.stood_up_by ?? ""), steps++) if (listed.has(above.id)) return true;
     return false;
   };
-  const tops = cells.filter((cell) => !hasCaptainInList(cell));
+  // The persistent agents have a group of their own above the task agents. The agents that one started are a number on it.
+  const persistent = cells.filter((cell) => cell.stays);
+  const tops = cells.filter((cell) => !cell.stays && !hasCaptainInList(cell));
   const under = (id: string): Cell[] => all.filter((other) => other.stood_up_by === id).sort((a, b) => a.created_at.localeCompare(b.created_at));
   /** All agents below one, a captain before its own agents. */
   const teamOf = (id: string, depth = 0): Cell[] => (depth > 8 ? [] : under(id).flatMap((other) => [other, ...teamOf(other.id, depth + 1)]));
   const team: TeamOf = { under, reasonsOf, pickedId };
-  const tally = (state: string) => all.filter((cell) => cell.state === state).length;
+  // A persistent agent that rests is not a finished agent.
+  const tally = (state: string) => all.filter((cell) => cell.state === state && !rests(cell)).length;
   const live = all.filter(isLive);
   // Full cards stop being readable at a glance somewhere past eight.
   const mode = gridMode || (tops.length > 8 ? "raid" : "party");
   const card = (cell: Cell) => (
     <Card key={cell.id} cell={cell} machine={snapshot.machines.find((m) => m.id === cell.machine_id)}
       sharedWith={all.filter((other) => other.machine_id === cell.machine_id && other.id !== cell.id).length}
-      events={byCell.get(cell.id) ?? []} diff={diffs[cell.id]} doing={doing[cell.id]} reasons={reasonsOf(cell)} picked={cell.id === pickedId}
+      events={byCell.get(cell.id) ?? []} files={changedFilesOf({ diffs, diffsOfMore }, cell)} doing={doing[cell.id]} reasons={reasonsOf(cell)} picked={cell.id === pickedId}
       pending={snapshot.approvals.pending.filter((a) => a.cell_id === cell.id).length}
       stoodUpBy={cell.stood_up_by ? all.find((other) => other.id === cell.stood_up_by) : undefined} itStoodUp={under(cell.id)} team={team} />
   );
@@ -291,30 +334,31 @@ export function GridView() {
   const teams = tops.map((top) => { const members = [top, ...teamOf(top.id)]; return { top, members, rank: Math.min(...members.map((cell) => urgencyRank(reasonsOf(cell)))) }; });
   type Team = (typeof teams)[number];
   const groups = new Map<string, Team[]>();
-  for (const one of teams) { const name = one.top.workspace?.repo_name ?? "no repository"; groups.set(name, [...(groups.get(name) ?? []), one]); }
+  for (const one of teams) { const name = repositoriesOf(one.top)[0]?.repo_name ?? "no repository"; groups.set(name, [...(groups.get(name) ?? []), one]); }
   const ordered = [...groups].map(([name, inGroup]) => [name, [...inGroup].sort((a, b) => a.rank - b.rank || (ORDER[a.top.state] ?? 9) - (ORDER[b.top.state] ?? 9) || b.top.created_at.localeCompare(a.top.created_at))] as const)
     .sort((a, b) => a[1][0].rank - b[1][0].rank || a[0].localeCompare(b[0]));
-  const shown = teams.flatMap((one) => one.members);
+  const shown = [...persistent.flatMap((cell) => [cell, ...teamOf(cell.id).filter((other) => !other.stays)]), ...teams.flatMap((one) => one.members)];
   const picked = shown.find((cell) => cell.id === pickedId) ?? ordered[0]?.[1][0]?.top;
   const frame = (cell: Cell) => <Frame key={cell.id} cell={cell} doing={doing[cell.id]} reasons={reasonsOf(cell)} picked={cell.id === pickedId}
     stoodUpBy={cell.stood_up_by ? all.find((other) => other.id === cell.stood_up_by) : undefined} onPick={() => selectCell(cell.id)} />;
   const several = (type: "pause" | "kill", members: Cell[], group: string) =>
-    signalSeveral(members.slice(0, 20).map((cell) => ({ type, cell: cell.id })), `The Demiurge ${type === "pause" ? "paused" : "killed"} ${Math.min(members.length, 20)} workcells in ${group}`);
+    signalSeveral(members.slice(0, 20).map((cell) => ({ type, cell: cell.id })), `The Demiurge ${type === "pause" ? "paused" : "killed"} ${Math.min(members.length, 20)} agents in ${group}`);
 
   return (
     <div className="view">
       <div className="view-head">
-        <h1>Workcells</h1>
+        <h1>Agents</h1>
         <div className="summary-strip sub">
           <span><b>{tally("running")}</b>running</span>
           {tally("waiting") > 0 && <span className="wait-text"><b>{tally("waiting")}</b>waiting for you</span>}
           {tally("paused") > 0 && <span><b>{tally("paused")}</b>paused</span>}
           {tally("finished") > 0 && <span><b>{tally("finished")}</b>finished</span>}
           {tally("failed") + tally("killed") > 0 && <span><b>{tally("failed") + tally("killed")}</b>failed or killed</span>}
+          {all.some((cell) => cell.stays) && <span><b>{all.filter((cell) => cell.stays).length}</b>persistent</span>}
         </div>
         <span className="grow" />
         {cells.length > 0 && (
-          <div className="segmented" title="Party shows a full card for each workcell. Raid shows a small frame for each workcell. Use Raid when there are many workcells.">
+          <div className="segmented" title="Party shows a full card for each agent. Raid shows a small frame for each agent. Use Raid when there are many agents.">
             <button type="button" className={mode === "party" ? "on" : ""} onClick={() => setGridMode("party")}>Party</button>
             <button type="button" className={mode === "raid" ? "on" : ""} onClick={() => setGridMode("raid")}>Raid</button>
           </div>
@@ -322,14 +366,22 @@ export function GridView() {
         {repoPath && here.length !== all.length && (
           <div className="segmented"><button type="button" className={only ? "" : "on"} onClick={() => setOnly(false)}>All</button><button type="button" className={only ? "on" : ""} onClick={() => setOnly(true)}>This repository</button></div>
         )}
-        {live.length > 1 && <Button icon="pause" onClick={() => signal({ type: "pause", cell: "all" })}>Pause all</Button>}
-        {live.length > 1 && <Sure icon="stop" sure={`Kill all ${live.length}`} onConfirm={() => signal({ type: "kill", cell: "all" })}>Kill all</Sure>}
+        {live.length > 1 && <Button icon="pause" onClick={() => signal({ type: "pause", cell: "all" })} title="Pause all agents that run or wait">Pause all</Button>}
+        {live.length > 1 && <Sure icon="stop" sure={`Kill all ${live.length} agents`} onConfirm={() => signal({ type: "kill", cell: "all" })} title="Kill all agents that are not stopped. The processes of their workcells stop.">Kill all</Sure>}
         <Button kind="primary" icon="plus" onClick={() => go("spawn")}>Spawn</Button>
       </div>
       <NeedsYou cells={shown} attention={snapshot.attention} />
       {cells.length === 0 && (
-        <div className="panel"><Empty title="No workcells yet">{repoPath ? "Spawn one or more workcells on the open repository. As an alternative, tell the signal console what you want." : "Open a repository. Then spawn workcells on it."}
-          <div><Button kind="primary" onClick={() => go(repoPath ? "spawn" : "repository")}>{repoPath ? "Spawn workcells" : "Open a repository"}</Button></div></Empty></div>
+        <div className="panel"><Empty title="No agents yet">{repoPath ? "Spawn one or more agents on the open repository. As an alternative, tell the signal console what you want." : "Open a repository. Then spawn agents on it."}
+          <div><Button kind="primary" onClick={() => go(repoPath ? "spawn" : "repository")}>{repoPath ? "Spawn agents" : "Open a repository"}</Button></div></Empty></div>
+      )}
+      {persistent.length > 0 && (
+        <section className="persistent-agents">
+          <header><h3>Persistent agents</h3><span className="dim">{persistent.filter(rests).length} of {persistent.length} rest{persistent.filter(rests).length === 1 ? "s" : ""}</span></header>
+          <div className="persistent-list">
+            {persistent.map((cell) => <PersistentAgent key={cell.id} cell={cell} next={nextTimeSignal(snapshot.time_signals, cell.id)} made={under(cell.id)} reasons={reasonsOf(cell)} picked={cell.id === pickedId} />)}
+          </div>
+        </section>
       )}
       {mode === "party" && <div className="cards">{tops.map(card)}</div>}
       {mode === "raid" && cells.length > 0 && (
@@ -342,14 +394,14 @@ export function GridView() {
                 <section key={name} className="raid-group">
                   <header>
                     <h3 className="mono">{name}</h3>
-                    <span className="dim">{workcells} workcell{workcells === 1 ? "" : "s"}{helpers ? ` · ${helpers} helper${helpers === 1 ? "" : "s"}` : ""}{liveHere.length ? ` · ${liveHere.length} at work` : ""}</span>
+                    <span className="dim" title={`${members.length} agent${members.length === 1 ? "" : "s"}: ${workcells} with a workcell of ${workcells === 1 ? "its" : "their"} own${helpers ? `, and ${helpers} helper${helpers === 1 ? "" : "s"} in the workcell of a different agent` : ""}`}>{members.length} agent{members.length === 1 ? "" : "s"} in {workcells} workcell{workcells === 1 ? "" : "s"}{liveHere.length ? ` · ${liveHere.length} at work` : ""}</span>
                     {needing > 0 && <span className="chip wait">{needing} need{needing === 1 ? "s" : ""} you</span>}
                     <span className="grow" />
-                    {liveHere.length > 1 && <Button small icon="pause" onClick={() => void several("pause", liveHere, name)}>Pause these</Button>}
-                    {liveHere.length > 1 && <Sure small icon="stop" sure={`Kill these ${liveHere.length}`} onConfirm={() => void several("kill", liveHere, name)}>Kill these</Sure>}
+                    {liveHere.length > 1 && <Button small icon="pause" onClick={() => void several("pause", liveHere, name)} title={`Pause the ${liveHere.length} agents of ${name} that are not stopped`}>Pause these</Button>}
+                    {liveHere.length > 1 && <Sure small icon="stop" sure={`Kill these ${liveHere.length} agents`} onConfirm={() => void several("kill", liveHere, name)} title={`Kill the ${liveHere.length} agents of ${name} that are not stopped`}>Kill these</Sure>}
                   </header>
                   <div className="frames">
-                    {inGroup.map((one) => (one.members.length > 1 ? <div key={one.top.id} className="team-frames">{one.members.map(frame)}</div> : frame(one.top)))}
+                    {inGroup.map((one) => (one.members.length > 1 ? <div key={one.top.id} className="team-frames" title={one.members.slice(1).every((cell) => cell.in_workcell_of) ? `The workcell of ${one.top.name}: ${one.top.name} and its helpers` : `${one.top.name} and the agents that it started`}>{one.members.map(frame)}</div> : frame(one.top)))}
                   </div>
                 </section>
               );

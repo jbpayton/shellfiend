@@ -11,6 +11,8 @@
 //   - The call waits for the answer as long as the bash command it was made from allows. An answer that comes later
 //     reaches the agent as a message from the user, and starts a workcell that has ended again.
 //   - The question is the agent's own text. It is shown in the cockpit and is in no alert that leaves this computer.
+//     One exception, which the user sets up: a channel where the Demiurge listens gets the question, and with it
+//     the Telegram chat of that channel (see the_demiurge_on_a_channel.ts).
 import type { Cell, QuestionForTheUser } from "./types.ts";
 import { emit, get, list, newId, now, onEvent, put, remove } from "./store.ts";
 import { announceChange, cells, setCellState } from "./registry.ts";
@@ -48,7 +50,7 @@ export function answerQuestion(id: string, text: unknown): QuestionForTheUser {
   if (!answer) throw new Error("an answer needs some text");
   if (answer.length > 8000) throw new Error("an answer can be at most 8000 characters");
   const cell = cells.get(question.cell_id);
-  if (!cell) { end(question, "closed"); throw new Error("the workcell that asked is gone"); }
+  if (!cell) { end(question, "closed"); throw new Error("the agent that asked is gone"); }
   if (aCallIsWaitingFor(id)) wentThroughTheCall.add(id);
   else tell(cell.id, `[your answer to its question "${question.question.slice(0, 300)}"] ${answer}`);
   const answered = end(question, "answered", answer);
@@ -57,7 +59,7 @@ export function answerQuestion(id: string, text: unknown): QuestionForTheUser {
 }
 
 /** The question is closed without an answer: by the user, by the workcell taking it back, or because the workcell is gone. */
-export function closeQuestion(id: string, by: "the user" | "the workcell" | "the workcell is gone" = "the user"): QuestionForTheUser {
+export function closeQuestion(id: string, by: "the user" | "the agent" | "the agent is gone" = "the user"): QuestionForTheUser {
   const question = questions.get(id);
   if (!question) throw new Error("there is no such question");
   if (question.status !== "open") return question;
@@ -67,7 +69,7 @@ export function closeQuestion(id: string, by: "the user" | "the workcell" | "the
     else deliver(cell.id, `[from the control plane, not typed by the user] The user closed your question without answering it: "${question.question.slice(0, 300)}". Go on without an answer, and say in your summary what you assumed.`);
   }
   const closed = end(question, "closed");
-  emit("question.closed", by === "the user" ? `You closed the question of ${cell?.name ?? "a workcell that is gone"} without an answer` : by === "the workcell" ? `${cell?.name ?? "a workcell that is gone"} took its question back, without an answer` : `The Demiurge closed the question of ${cell?.name ?? "a workcell that is gone"} without an answer (${by})`,
+  emit("question.closed", by === "the user" ? `You closed the question of ${cell?.name ?? "an agent that is gone"} without an answer` : by === "the agent" ? `${cell?.name ?? "an agent that is gone"} took its question back, without an answer` : `The Demiurge closed the question of ${cell?.name ?? "an agent that is gone"} without an answer (${by})`,
     { machine_id: question.machine_id, cell_id: cell ? question.cell_id : null }, { question_id: id, by });
   return closed;
 }
@@ -76,7 +78,7 @@ async function ask(caller: Cell, args: Record<string, unknown>) {
   const open = questions.openOf(caller.id);
   if (truthy(args.withdraw)) {
     if (!open) return { note: "You have no question open." };
-    closeQuestion(open.id, "the workcell");
+    closeQuestion(open.id, "the agent");
     return { withdrawn: open.question };
   }
   const text = requireString(args, "question", 2000).trim();
@@ -95,7 +97,7 @@ async function ask(caller: Cell, args: Record<string, unknown>) {
   if (wait > 0) {
     callsWaiting.set(question.id, (callsWaiting.get(question.id) ?? 0) + 1);
     const before = cells.get(caller.id);
-    if (before?.state === "running") setCellState(before, "waiting", `Workcell ${before.name} asks for you and waits for the answer`, { waiting_on: question.id });
+    if (before?.state === "running") setCellState(before, "waiting", `${before.name} asks for you and waits for the answer`, { waiting_on: question.id });
     try {
       while (questions.get(question.id)?.status === "open" && Date.now() - began < wait * 1000 && cells.get(caller.id)?.state !== "killed") await sleep(300);
     } finally {
@@ -103,7 +105,7 @@ async function ask(caller: Cell, args: Record<string, unknown>) {
       if (others > 0) callsWaiting.set(question.id, others); else callsWaiting.delete(question.id);
       const current = cells.get(caller.id);
       if (current && current.waiting_on === question.id) {
-        setCellState(current, current.state === "waiting" ? "running" : current.state, `Workcell ${current.name} continues`, { waiting_on: null });
+        setCellState(current, current.state === "waiting" ? "running" : current.state, `${current.name} continues`, { waiting_on: null });
       }
     }
   }
@@ -141,7 +143,7 @@ export function registerCapabilityForAskingTheUser(): void {
     if (!event.cell_id || (event.type !== "cell.killed" && event.type !== "cell.removed")) return;
     for (const question of questions.all()) {
       if (question.cell_id !== event.cell_id) continue;
-      if (question.status === "open") closeQuestion(question.id, "the workcell is gone");
+      if (question.status === "open") closeQuestion(question.id, "the agent is gone");
       if (event.type === "cell.removed") { remove("question", question.id); announceChange("question", question.id); }
     }
   });

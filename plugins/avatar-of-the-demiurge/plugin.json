@@ -1,0 +1,10 @@
+{
+  "id": "avatar-of-the-demiurge",
+  "name": "Avatar of the Demiurge",
+  "description": "The Demiurge as a 3D figure (a VRM model) at the top of the dock. It types while the Demiurge works, and it looks up and says the answer aloud. Its page shows it on the full screen, for a phone: hold the microphone and talk.",
+  "version": "0.1.0",
+  "server": "server.js",
+  "cockpit": "cockpit.js",
+  "dock": true,
+  "rail": { "label": "Avatar", "icon": "tell" }
+}

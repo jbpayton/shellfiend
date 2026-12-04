@@ -121,11 +121,11 @@ test("one that was given it stands up a workcell beside itself, waits for its re
     { bash: "sf call workcell.fetch_work workcell=pear-writer && git show from/pear-writer:fruit.txt && git branch --show-current" },
     { finish: "The pear is written." },
   ], "beside_it", { with_repo: true });
-  assert.equal(describeSignal({ type: "set_standing_up_workcells", cell: asking.id, where: "both", gate: "approval" }).startsWith("Let pear-parent make workcells of its own beside itself on its machine and on machines of their own (now: beside it only). Each one waits for a decision"), true);
+  assert.equal(describeSignal({ type: "set_standing_up_workcells", cell: asking.id, where: "both", gate: "approval" }).startsWith("Let pear-parent start agents of its own with workcells of their own, on its machine or on machines of their own (now: with workcells of their own on its machine only). Each one waits for a decision"), true);
   assert.equal(loosens({ type: "set_standing_up_workcells", cell: asking.id, where: "both" }), true, "more than it has now");
   assert.equal(loosens({ type: "set_standing_up_workcells", cell: asking.id, where: "beside_it" }), false, "what it already has");
   assert.equal(loosens({ type: "set_standing_up_workcells", cell: asking.id, where: "no" }), false);
-  assert.match(describeSignal({ type: "set_standing_up_workcells", where: "beside_it" }), /^Workcells made from now on can make workcells of their own beside themselves on their machine/);
+  assert.match(describeSignal({ type: "set_standing_up_workcells", where: "beside_it" }), /^Agents made from now on can start agents of their own with workcells of their own on their machine/);
   // It is in a group, may ask the user, and has a rule for its line: what of that the new workcell gets is checked below.
   await applySignal({ type: "set_group", cell: asking.id, name: "orchard" });
   await applySignal({ type: "set_capability_gate", cell: asking.id, capability: "user.ask", gate: "free" });
@@ -135,14 +135,14 @@ test("one that was given it stands up a workcell beside itself, waits for its re
   const [stoodUp, results, fetched] = toolResults(asking);
   assert.match(transcriptFor(asking.id)[0].content as string, /Workcells of your own: the user has allowed you to start other agents/);
   assert.match(stoodUp, /"workcell": "pear-writer"/);
-  assert.match(stoodUp, /"stood_up_so_far": "1 of at most 4"/);
+  assert.match(stoodUp, /"at_work_now": "1 of at most 4 at one time"/);
   const made = stoodUpBy(asking);
   assert.equal(made.length, 1);
   const pear = made[0];
   assert.equal(pear.group, "orchard", "it is in the group of the workcell that stood it up");
   assert.ok("user.ask" in cells.get(asking.id)!.capabilities && !("user.ask" in pear.capabilities), "it does not get to ask the user: it asks the workcell that wrote its goal");
   const sends = whoDecides(pear, "web.send:example.com", "approval");
-  assert.deepEqual([sends.who, whereItWasSet(sends, pear)], ["me", "set for pear-parent and the workcells that it makes"]);
+  assert.deepEqual([sends.who, whereItWasSet(sends, pear)], ["me", "set for pear-parent and the agents that it starts"]);
   assert.equal(pear.machine_id, asking.machine_id, "beside it: the same machine");
   assert.notEqual(pear.unix_user, asking.unix_user, "as a Unix user of its own");
   assert.equal(pear.model, asking.model);
@@ -156,14 +156,15 @@ test("one that was given it stands up a workcell beside itself, waits for its re
   assert.match(pearSaw, /pricing\.py/, "it began from its parent's workspace");
   assert.match(pearSaw, /draft\.txt/, "as it was at that moment, uncommitted files included");
   assert.match(results, /"state": "finished"/);
-  assert.match(results, /Wrote pear into fruit\.txt and committed it\./, "the result came back in the call that waited for it");
+  assert.match(results, /"result": "It stopped while you waited\. Its summary comes to you as a message after this command\."/, "the call that waited says where the summary is");
   assert.match(results, /"still_going": \[\]/);
   assert.match(fetched, /"branch": "from\/pear-writer"/);
   assert.match(fetched, /\npear\nshellfiend\/pear-parent-/, "the work is there as a branch, and the parent's own branch is still checked out");
   assert.equal(ended.state, "finished");
-  assert.ok(!userMessages(asking).some((text) => text.startsWith("[from workcell")), "a result read by waiting for it is not also sent as a message");
+  // The summary comes as a message also to one that waited in the call: an agent that reads only the states in the answer of the call does not lose it.
+  assert.equal(userMessages(asking).filter((text) => text.startsWith("[from workcell pear-writer, which you stood up; this is not from the user] It finished.") && /Its summary:\nWrote pear into fruit\.txt and committed it\./.test(text)).length, 1);
   const events = eventsFor({ cell_id: asking.id, limit: 200 }).map((e) => `${e.type}: ${e.summary}`);
-  assert.ok(events.some((e) => e.startsWith("workcell.stood_up: pear-parent made pear-writer beside itself on standing-up-test")), events.join("\n"));
+  assert.ok(events.some((e) => e.startsWith("workcell.stood_up: pear-parent made pear-writer with a workcell of its own on standing-up-test")), events.join("\n"));
   assert.ok(events.some((e) => e.startsWith("workcell.work_fetched: pear-parent took the work of pear-writer")));
 
   // What a deciding agent would be told if pear-writer asked for something: whose words its goal is.
@@ -174,7 +175,7 @@ test("one that was given it stands up a workcell beside itself, waits for its re
   assert.match(read.written_by_a_workcell, /written by the workcell pear-parent, not by the user:\nCHILD-PEAR/);
   assert.equal(goalAsADecidingAgentReadsIt(asking).from_the_user, `Workcell goal (from the user): ${asking.goal}`);
   const summary = standingUpSummary(cells.get(asking.id)!);
-  assert.deepEqual([summary.may, summary.beside, summary.on_its_own_machine, summary.stood_up, summary.at_most, summary.workcells.map((w) => w.name)], [true, "logged", null, 1, 4, ["pear-writer"]]);
+  assert.deepEqual([summary.may, summary.beside, summary.on_its_own_machine, summary.stood_up, summary.at_most, summary.workcells.map((w) => w.name)], [true, "logged", null, 0, 4, ["pear-writer"]]);
 });
 
 test("a result reaches a parent that is busy with something else as a message that says it is not from the user; told to, the new one may stand up workcells too", { timeout: 180_000 }, async () => {
@@ -215,7 +216,7 @@ test("the count holds, other workcells are out of reach, signals work, a wait en
   await until(() => toolResults(asking).length >= 7, 120, "the parent to reach its long sleep");
   const [first, second, stranger, waited, paused, resumed, finishAnswer] = toolResults(asking);
   assert.match(first, /"workcell": "sleeper"/);
-  assert.match(second, /The limit of workcells that you can make is reached: 1 of 1/);
+  assert.match(second, /The limit of workcells that work for you at one time is reached: 1 of 1/);
   assert.match(second, /Only the user can increase the limit/);
   assert.equal(stranger.match(/there is no workcell \\"pear-writer\\" among the workcells that you made \(sleeper\)/g)?.length, 3, stranger);
   assert.match(waited, /"still_going": \[\s*"sleeper"\s*\]/);
@@ -244,7 +245,8 @@ test("on a machine of its own: a new machine with the same network profile, ther
   await untilEnded(asking);
   const [stoodUp, results] = toolResults(asking);
   assert.match(stoodUp, /does not have \\"workcell\.stand_up_beside_me\\"/, "only the kind that was given");
-  assert.match(results, /Ran on my own machine\./);
+  assert.match(results, /It stopped while you waited\. Its summary comes to you as a message after this command\./);
+  assert.ok(userMessages(asking).some((text) => /Its summary:\nRan on my own machine\./.test(text)));
   const apart = stoodUpBy(asking)[0];
   const itsMachine = machines.get(apart.machine_id)!;
   assert.notEqual(apart.machine_id, asking.machine_id);
@@ -261,7 +263,7 @@ test("set for workcells from now on, asked for in a spawn, and kept (or left out
   try {
     assert.ok(!(STAND_UP_BESIDE_ME in defaultCapabilities()), "a new workcell may not, until the user says so");
     const plain = await planSpawn({ goal: "anything", network: "none" });
-    assert.ok(labels(plain.capability_map.denied).includes("Make workcells of its own"), "and the plan says so in one row");
+    assert.ok(labels(plain.capability_map.denied).includes("Start agents with workcells of their own"), "and the plan says so in one row");
     assert.ok(!labels(plain.capability_map.denied).some((label) => label.startsWith("workcell.")));
     const asked = await planSpawn({ goal: "anything", network: "none", may_stand_up_workcells: "both", limits: { max_workcells_stood_up: 2 } });
     assert.ok([STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE, "workcell.tell", "workcell.results"].every((name) => labels(asked.capability_map.allowed).includes(name)), labels(asked.capability_map.allowed).join(", "));
@@ -276,7 +278,7 @@ test("set for workcells from now on, asked for in a spawn, and kept (or left out
     const byDefault = await planSpawn({ goal: "anything", network: "none" });
     assert.ok(labels(byDefault.capability_map.gated).includes(STAND_UP_BESIDE_ME));
     const refused = await planSpawn({ goal: "anything", network: "none", may_stand_up_workcells: "no" });
-    assert.ok(labels(refused.capability_map.denied).includes("Make workcells of its own"), "one spawn can still say no");
+    assert.ok(labels(refused.capability_map.denied).includes("Start agents with workcells of their own"), "one spawn can still say no");
     await applySignal({ type: "set_standing_up_workcells", where: "no" });
     assert.ok(!(STAND_UP_BESIDE_ME in defaultCapabilities()) && !("workcell.signal" in defaultCapabilities()));
   } finally {

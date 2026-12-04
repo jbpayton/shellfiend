@@ -19,8 +19,8 @@ export function RepoFacts() {
         ? <span>{repo.uncommitted} changed file{repo.uncommitted === 1 ? "" : "s"} <span className="dim">· the clones have only what is committed, not these changes</span></span>
         : <span className="dim">nothing: the working tree is clean</span>],
       ["Remotes", repo.remotes.length ? <span className="mono">{repo.remotes.join(" · ")}</span> : <span className="dim">none</span>],
-      ["Branches", <span>{repo.branches.length}{fromWorkcells > 0 && <span className="dim"> · {fromWorkcells} made by workcells</span>}</span>],
-      ["Workcells", repo.cells.length ? `${repo.cells.length} on this repository` : <span className="dim">none</span>],
+      ["Branches", <span>{repo.branches.length}{fromWorkcells > 0 && <span className="dim"> · {fromWorkcells} made by agents</span>}</span>],
+      ["Agents", repo.cells.length ? `${repo.cells.length} on this repository` : <span className="dim">none</span>],
     ]} />
   );
 }
@@ -52,7 +52,7 @@ export function OpenRepositoryView() {
     <div className="view">
       <div className="view-head">
         <h1>Open a repository</h1>
-        <span className="sub">Each workcell gets its own clone of the repository and its own branch. This page does not change the repository.</span>
+        <span className="sub">Each agent gets a workcell with its own clone of the repository and its own branch. This page does not change the repository.</span>
       </div>
       <div className="stack">
         <Panel>
@@ -96,7 +96,7 @@ export function OpenRepositoryView() {
             )}
           </Panel>
           <Panel title="Recent">
-            {recent.length === 0 && <Empty title="None yet">The Demiurge lists a repository here after you spawn workcells on it.</Empty>}
+            {recent.length === 0 && <Empty title="None yet">The Demiurge lists a repository here after you spawn agents on it.</Empty>}
             <div className="dirlist">
               {recent.map((where) => (
                 <button key={where} type="button" className={`dir repo ${where === repoPath ? "on" : ""}`} onClick={() => open(where)}>

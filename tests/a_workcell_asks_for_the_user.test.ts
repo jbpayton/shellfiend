@@ -62,7 +62,7 @@ before(async () => {
 after(async () => {
   models.drop("scripted");
   server.close();
-  for (const question of questions.all()) if (question.status === "open") closeQuestion(question.id, "the workcell is gone");
+  for (const question of questions.all()) if (question.status === "open") closeQuestion(question.id, "the agent is gone");
   for (const m of machines.all()) if (m.state === "running") await destroyMachine(m);
   await docker(["rm", "-f", PROXY_CONTAINER]);
   setTimeout(() => process.exit(process.exitCode ?? 0), 200).unref();
@@ -182,7 +182,7 @@ test("a question is taken back by the workcell, closed by the user, or closed be
   await ended(cell);
   assert.equal(questions.get(third.id)!.status, "closed");
   assert.throws(() => answerQuestion(third.id, "too late"), /this question was closed/);
-  assert.ok(eventsFor({ type_prefix: "question.closed", limit: 5 }).some((event) => event.details.question_id === third.id && event.details.by === "the workcell is gone"));
+  assert.ok(eventsFor({ type_prefix: "question.closed", limit: 5 }).some((event) => event.details.question_id === third.id && event.details.by === "the agent is gone"));
   await applySignal({ type: "remove", cell: cell.id }, "test");
   assert.equal(questions.all().filter((q) => q.cell_id === cell.id).length, 0, "removing the workcell removes its questions");
 });

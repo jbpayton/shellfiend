@@ -3,10 +3,11 @@
 // nothing is applied until it is confirmed. With one selected (one click on its card or frame) the dock is turned to it,
 // and what is said goes to its agent as a message.
 import { useEffect, useRef, useState } from "react";
-import type { Cell, PostureLevel, Proposal, Signal, Snapshot } from "../api.ts";
+import type { Cell, PostureLevel, Proposal, RequestInLine, Signal, Snapshot } from "../api.ts";
 import { choose, compile, confirm, dismiss, go, goToTheNextThatNeedsYou, selectCell, set, setDock, setSpeakApprovals, heardForAWorkcell, useStore, workcellsThatNeedYou, type ConsoleEntry } from "../store.ts";
 import { DockForOneWorkcell } from "./DockForOneWorkcell.tsx";
 import { Talk } from "./Talk.tsx";
+import { PluginsInTheDock } from "./Plugins.tsx";
 import { PlanBrief } from "./Plan.tsx";
 import { Button, Icon, Seal, clock, legsOfCell, useStickToBottom } from "../bits.tsx";
 import { ApprovalCard, QuestionCard } from "./Approvals.tsx";
@@ -54,6 +55,67 @@ function ProposalRow({ entry, proposal, index, snapshot }: { entry: ConsoleEntry
   );
 }
 
+/** The time now, new each second while something is in the line of requests. */
+function useSeconds(running: boolean): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+  return now;
+}
+const secondsSince = (time: string, now: number): string => { const s = Math.max(0, Math.round((now - Date.parse(time)) / 1000)); return s < 90 ? `${s} s` : `${Math.round(s / 60)} min`; };
+/** The requests in the sequence in which the endpoint gets them: the ones served now, then the ones the user waits for, then the others. */
+const inSequence = (line: RequestInLine[]): RequestInLine[] => [...line.filter((one) => one.served_since), ...line.filter((one) => !one.served_since && one.first), ...line.filter((one) => !one.served_since && !one.first)];
+
+/** One line that is always there: which request the model serves now, and how many wait. Push it to see each request. */
+function LineOfRequests() {
+  const line = useStore((s) => s.requestsInLine);
+  const [open, setOpen] = useState(false);
+  const now = useSeconds(line.length > 0);
+  const served = line.filter((one) => one.served_since), waits = line.length - served.length;
+  return (
+    <div className={`model-line ${line.length ? "busy" : ""}`}>
+      <button type="button" className="model-line-brief" aria-expanded={open} title="The requests to the model endpoints. Push to see each request." onClick={() => setOpen(!open)}>
+        <span className="model-line-dot" />
+        <span className="eyebrow">Model</span>
+        {line.length === 0 ? <span className="dim">No request now.</span> : (
+          <span className="model-line-says">
+            {served.length === 1 ? <>serves <b>{served[0].who}</b> <span className="mono">{secondsSince(served[0].served_since!, now)}</span></> : served.length > 1 ? <>serves <b>{served.length}</b> requests</> : <>starts the next request</>}
+            {waits > 0 && <span className="model-line-waits">{waits} wait{waits === 1 ? "s" : ""}</span>}
+          </span>
+        )}
+      </button>
+      {open && line.length > 0 && (
+        <ol className="model-line-list">
+          {inSequence(line).map((one) => (
+            <li key={one.id} className={one.served_since ? "served" : ""}>
+              <span className="grow">{one.who}</span>
+              <span className="dim">{one.model}</span>
+              <span className="mono">{one.served_since ? `served for ${secondsSince(one.served_since, now)}` : `waits ${secondsSince(one.since, now)}`}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {open && line.length === 0 && <div className="model-line-list dim">Each request of an agent, of a deciding agent and of the Demiurge shows here while it runs or waits. What you say to the Demiurge goes before the requests of agents.</div>}
+    </div>
+  );
+}
+
+/** What the console says while the Demiurge has not answered: where the sentence is in the line. */
+function WhereMySentenceIs() {
+  const line = useStore((s) => s.requestsInLine);
+  const now = useSeconds(true);
+  const mine = line.find((one) => one.who === "the Demiurge");
+  if (!mine) return <span className="working">The sentence goes to the Demiurge.</span>;
+  if (mine.served_since) return <span className="working">The Demiurge reads it. <span className="mono">{secondsSince(mine.served_since, now)}</span></span>;
+  const ahead = inSequence(line.filter((one) => one.model === mine.model)).findIndex((one) => one.id === mine.id);
+  const busyWith = line.find((one) => one.model === mine.model && one.served_since)?.who;
+  return <span className="working">It is next in the line{ahead > 1 ? `, behind ${ahead} requests` : ""}. The model completes the request of {busyWith ?? "an agent"} first. <span className="mono">{secondsSince(mine.since, now)}</span></span>;
+}
+
 function Entry({ entry, snapshot }: { entry: ConsoleEntry; snapshot: Snapshot }) {
   const chosen = entry.proposals.filter((p, i) => entry.chosen[i] && !p.error).length;
   const widening = entry.proposals.some((p, i) => entry.chosen[i] && p.loosens);
@@ -64,19 +126,24 @@ function Entry({ entry, snapshot }: { entry: ConsoleEntry; snapshot: Snapshot })
         <p>{entry.heard}</p>
         <time>{clock(entry.at)}</time>
       </div>
-      {entry.status === "compiling" && <div className="entry-body"><span className="working">The model reads it. The model answers one request at a time.</span></div>}
-      {entry.status === "failed" && <div className="entry-body"><div className="result-bad">{entry.error}</div></div>}
-      {entry.status !== "compiling" && (entry.proposals.length > 0 || entry.unclear) && (
+      {entry.status === "compiling" && <div className="entry-body"><WhereMySentenceIs /></div>}
+      {entry.status === "earlier" && (
         <div className="entry-body">
+          {entry.reply && <div className="demiurge-says"><span className="eyebrow">The Demiurge</span><div>{entry.reply}</div></div>}
+          {entry.said_then?.proposed.map((says, index) => <div key={index} className="dim">Proposed: {says}</div>)}
+          {entry.said_then?.applied.map((did, index) => <div key={index} className="result-ok"><Icon name="check" size={13} />{did}</div>)}
+        </div>
+      )}
+      {entry.status === "failed" && <div className="entry-body"><div className="result-bad">{entry.error}</div></div>}
+      {entry.status !== "compiling" && entry.status !== "earlier" && (entry.proposals.length > 0 || entry.reply || entry.unclear) && (
+        <div className="entry-body">
+          {(entry.reply || entry.unclear) && <div className="demiurge-says"><span className="eyebrow">The Demiurge</span><div>{entry.reply || entry.unclear}</div></div>}
           {entry.proposals.map((proposal, index) => <ProposalRow key={index} entry={entry} proposal={proposal} index={index} snapshot={snapshot} />)}
-          {entry.unclear && <div className="unclear"><span className="eyebrow">Unclear</span><div>{entry.unclear}</div></div>}
-          {entry.status === "proposed" && (
+          {entry.status === "proposed" && entry.proposals.length > 0 && (
             <div className="row">
-              {entry.proposals.length > 0 && (
-                <Button kind="primary" small icon="check" disabled={!chosen} onClick={() => confirm(entry.id)}>
-                  {chosen === 1 ? "Apply it" : `Apply ${chosen}`}{widening ? " and widen access" : ""}
-                </Button>
-              )}
+              <Button kind="primary" small icon="check" disabled={!chosen} onClick={() => confirm(entry.id)}>
+                {chosen === 1 ? "Apply it" : `Apply ${chosen}`}{widening ? " and widen access" : ""}
+              </Button>
               <Button kind="ghost" small onClick={() => dismiss(entry.id)}>Dismiss</Button>
               <span className="console-hint">The Demiurge applies nothing until you confirm.</span>
             </div>
@@ -87,7 +154,7 @@ function Entry({ entry, snapshot }: { entry: ConsoleEntry; snapshot: Snapshot })
           ))}
         </div>
       )}
-      {entry.status === "proposed" && entry.proposals.length === 0 && !entry.unclear && <div className="entry-body dim">The Demiurge made no signal from it.</div>}
+      {entry.status === "proposed" && entry.proposals.length === 0 && !entry.unclear && !entry.reply && <div className="entry-body dim">The Demiurge gave no answer.</div>}
     </div>
   );
 }
@@ -116,22 +183,23 @@ export function Dock() {
   if (!open) {
     return (
       <aside className="dock-strip">
-        <Button kind="ghost" icon="sidebar" title="Open the dock: approvals and the signal console" onClick={() => setDock(true)} />
+        <Button kind="ghost" icon="sidebar" title="Open the dock: approvals and the Demiurge" onClick={() => setDock(true)} />
         {waiting > 0 && <button type="button" className="strip-count" title={`${waiting} waiting for you`} onClick={() => setDock(true)} style={{ border: 0, cursor: "pointer" }}>{waiting}</button>}
-        <Button kind="ghost" icon="tell" title={cell ? `Tell ${cell.name}` : "Signal console"} onClick={() => { setDock(true); window.setTimeout(() => input.current?.focus(), 50); }} />
-        <Talk bare title={cell ? `Say it to ${cell.name}` : "Say a signal to the Demiurge"}
+        <Button kind="ghost" icon="tell" title={cell ? `Tell ${cell.name}` : "Talk to the Demiurge"} onClick={() => { setDock(true); window.setTimeout(() => input.current?.focus(), 50); }} />
+        <Talk bare title={cell ? `Say it to ${cell.name}` : "Say it to the Demiurge"}
           onHeard={(heard) => { setDock(true); if (cell) heardForAWorkcell(cell.id, heard); else void compile(heard, "voice"); }} />
       </aside>
     );
   }
   return (
     <aside className="dock">
+      <LineOfRequests />
       <div className="dock-head">
         <h3>Waiting for you</h3>
         {waiting > 0 && <span className="count">{waiting}</span>}
         <span className="grow" />
         {waiting > 0 && <Button kind="ghost" small onClick={() => go("approvals")}>All of them</Button>}
-        {"speechSynthesis" in window && (
+        {("speechSynthesis" in window || snapshot?.settings.speech?.speaks) && (
           <button type="button" className={`button button-ghost small icon-only ${speak ? "lit" : ""}`} aria-pressed={speak}
             title={speak ? "The Demiurge reads new approvals aloud. Push to stop that." : "Read new approvals aloud (off)"} onClick={() => setSpeakApprovals(!speak)}>
             <Icon name="speaker" size={12} />
@@ -147,30 +215,33 @@ export function Dock() {
       {cell && snapshot ? <DockForOneWorkcell cell={cell} snapshot={snapshot} /> : (
       <div className="console">
         <div className="dock-head">
-          <h3>Signal console</h3>
+          <h3>The Demiurge</h3>
           <span className="grow" />
           {needing.length > 0 && (
-            <Button kind="ghost" small title="Turn the dock to the workcell that needs you most. The dock shows its condition and what it said, and has a box and a microphone to tell it something."
+            <Button kind="ghost" small title="Turn the dock to the agent that needs you most. The dock shows its condition and what it said, and has a box and a microphone to tell it something."
               onClick={() => goToTheNextThatNeedsYou()}>{needing.length} need{needing.length === 1 ? "s" : ""} you<Icon name="right" size={12} /></Button>
           )}
         </div>
+        <PluginsInTheDock />
         <div className="console-log" ref={log}>
           {entries.length === 0 && (
             <div className="dock-quiet">
-              Say what you want, in your own words. The Demiurge makes signals from it, shows them here, and applies nothing until you confirm.
-              To talk to one agent, click its card or frame, and the dock turns to it.
-              <div className="mono" style={{ marginTop: 8 }}>pause browser-check<br />kill everything but attempt-2<br />spawn three workcells to fix the failing test, public web through the proxy, no secrets<br />stop asking me about anything<br />let attempt-1 do what it wants with this repository</div>
+              Talk to the Demiurge as you talk to a person. Ask what an agent does or why one stopped, or say what you want changed or started.
+              It answers in words. When you ask for a change, it shows what it will do, and does nothing until you confirm.
+              It keeps the conversation in mind, so "do the same for the other one" works.
+              <div style={{ marginTop: 8 }}>For example: "What is everyone doing?", or "Stop the tester, it goes in circles", or "Get two agents to write a changelog, no network".</div>
+              <div style={{ marginTop: 8 }}>To talk to one agent, click its card or frame, and the dock turns to it.</div>
             </div>
           )}
           {snapshot && entries.map((entry) => <Entry key={entry.id} entry={entry} snapshot={snapshot} />)}
         </div>
         <div className="console-input">
-          <textarea ref={input} value={text} placeholder="Type a signal, in plain words" onChange={(e) => setText(e.target.value)}
+          <textarea ref={input} value={text} placeholder="Talk to the Demiurge" onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
           <div className="row">
-            <Button kind="primary" small disabled={!text.trim()} onClick={send}>Compile</Button>
+            <Button kind="primary" small disabled={!text.trim()} onClick={send}>Send</Button>
             <Talk onHeard={(heard) => void compile(heard, "voice")} />
-            <span className="console-hint grow">Enter compiles.</span>
+            <span className="console-hint grow">Enter sends.</span>
           </div>
         </div>
       </div>

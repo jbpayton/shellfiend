@@ -18,6 +18,16 @@ export interface Capability {
   handle(cell: Cell, args: Record<string, unknown>): Promise<unknown>;
   /** Extension capabilities carry the id of the extension that provides them. */
   extension_id?: string;
+  /** A capability of a plugin carries the id of the plugin. */
+  plugin_id?: string;
+  /** Each agent has it while it is registered, at its default gate, with no entry in the capabilities of the agent. */
+  for_each_agent?: boolean;
+  /** The handler returns text for the agent to read. `sf call` prints that text and not a JSON object. */
+  answers_in_text?: boolean;
+  /** It takes arguments with names that are not in `arguments` (a tool of an MCP server that does not say what it takes). */
+  takes_arguments_that_it_does_not_name?: boolean;
+  /** `sf caps` does not list it: the capability with this name lists it when the agent asks. */
+  shown_by?: string;
 }
 
 const registry = new Map<string, Capability>();
@@ -40,10 +50,16 @@ export async function callCapability(cell: Cell, name: string, args: Record<stri
   const where = { machine_id: cell.machine_id, cell_id: cell.id };
   const definition = registry.get(name);
   if (!definition) return { status: "denied", capability: name, reason: `There is no capability named "${name}". Run: sf caps` };
-  const configured = cell.capabilities[name];
+  const configured = cell.capabilities[name] ?? (definition.for_each_agent ? definition.default_gate : undefined);
   if (!configured) {
-    emit("capability.denied", `${cell.name} asked for ${name}, but this workcell does not have it`, where, { capability: name });
+    emit("capability.denied", `${cell.name} asked for ${name}, but this agent does not have it`, where, { capability: name });
     return { status: "denied", capability: name, reason: `This workcell does not have "${name}". The user can grant it from the capability map.` };
+  }
+  // A name that the capability does not have is not ignored: an agent that gave one believes that it had an effect.
+  const notKnown = definition.takes_arguments_that_it_does_not_name ? [] : Object.keys(args).filter((key) => !(key in definition.arguments));
+  if (notKnown.length) {
+    const takes = Object.entries(definition.arguments);
+    return { status: "error", capability: name, reason: `${name} has no "${notKnown[0]}", so nothing was done. ${takes.length ? `It takes: ${takes.map(([key, what]) => `${key} (${what})`).join("; ")}.` : "It takes nothing."}` };
   }
   let described;
   try {

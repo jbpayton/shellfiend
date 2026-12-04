@@ -1,15 +1,17 @@
-// Extensions: code a workcell wrote to add a capability. Nothing here runs with a workcell's reach until a person installs it;
-// this view is where that person reads what it is, what the checks and the reviewing model said, and decides.
+// Extensions: the family of skills, tools and plugins. The Tools tab shows each tool: code that an agent wrote to add a capability.
+// A tool does not run until a person installs it. This view is where that person reads what it is, what the checks and the reviewer said, and decides.
 import { useEffect, useState } from "react";
+import { PluginsTab } from "./Plugins.tsx";
 import type { Extension, GateLevel, Snapshot } from "../api.ts";
 import { get, post, remove } from "../api.ts";
 import { attempt, go, onEvent, say, useStore } from "../store.ts";
 import { Button, Empty, Facts, GateChip, Icon, Panel, Sure, ago, bytes, useTick } from "../bits.tsx";
 import { GateSelect } from "./Workcell.tsx";
+import { SkillsTab } from "./Skills.tsx";
 
 const GROUPS: [string, Extension["state"][], string][] = [
-  ["Waiting for a decision", ["draft", "reviewed"], "A workcell submitted these. They are not installed."],
-  ["Installed", ["installed"], "Workcells can call their capabilities through their gates."],
+  ["Waiting for a decision", ["draft", "reviewed"], "An agent submitted these. They are not installed."],
+  ["Installed", ["installed"], "Agents can call their capabilities through the gates of their workcells."],
   ["Rejected", ["rejected"], "The Demiurge keeps these to show you what was rejected."],
   ["Removed", ["removed"], "These are uninstalled. The record stays."],
 ];
@@ -86,7 +88,7 @@ function Decide({ extension, snapshot }: { extension: Extension; snapshot: Snaps
           <label className="check"><input type="checkbox" checked={grant} onChange={(e) => setGrant(e.target.checked)} /><span>Also give its capabilities to the workcells that exist now</span></label>
           <div className="row">
             <input className="input small grow" placeholder="Note for the record (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-            <Button kind="primary" icon="check" disabled={!!why || !!busy} title={why || "Start its machine. Workcells can then call its capabilities."}
+            <Button kind="primary" icon="check" disabled={!!why || !!busy} title={why || "Start its machine. Agents can then call its capabilities."}
               onClick={() => act("installing", () => post(`/api/extensions/${extension.id}/install`, { gates, grant_to_existing_cells: grant, despite_rejection: despite, note }), `${extension.name} is installed`)}>
               {busy === "installing" ? "Installing…" : state === "rejected" ? "Install anyway" : "Install"}</Button>
             {state !== "rejected" && <Button kind="danger" icon="x" disabled={!!busy} onClick={() => act("rejecting", () => post(`/api/extensions/${extension.id}/reject`, { note }), `${extension.name} is rejected`)}>Reject</Button>}
@@ -103,7 +105,7 @@ function Decide({ extension, snapshot }: { extension: Extension; snapshot: Snaps
       )}
       {state === "removed" && (
         <div className="pad row">
-          <span className="dim grow">It is uninstalled{extension.note ? `: ${extension.note}` : ""}. To use it again, a workcell must submit it again.</span>
+          <span className="dim grow">It is uninstalled{extension.note ? `: ${extension.note}` : ""}. To use it again, an agent must submit it again.</span>
           <Sure icon="trash" sure="Remove the record and its files" disabled={!!busy} onConfirm={() => act("deleting", async () => { await remove(`/api/extensions/${extension.id}`); go("extensions"); }, `The record of ${extension.name} is removed`)}>Remove the record</Sure>
         </div>
       )}
@@ -196,21 +198,32 @@ function Detail({ extension, snapshot }: { extension: Extension; snapshot: Snaps
   );
 }
 
-export function ExtensionsView({ id }: { id?: string }) {
+/** The kinds of extension are the tabs: skills (see Skills.tsx) and tools. The route with no kind shows the tools, so that older links work.
+ *  `extensions/skills/offer/<id>` shows one skill that an agent offers: `id` is then "offer" and `sub` is the id of the offer. */
+export function ExtensionsView({ id, kind, sub }: { id?: string; kind?: "skills" | "tools" | "plugins"; sub?: string }) {
   useTick(20000);
   const snapshot = useStore((s) => s.snapshot);
   if (!snapshot) return <div className="view"><span className="working">Loading the records</span></div>;
   const all = snapshot.extensions;
   const waiting = all.filter((e) => e.state === "draft" || e.state === "reviewed");
   const picked = all.find((e) => e.id === id) ?? waiting[0] ?? all.find((e) => e.state === "installed") ?? all[0];
+  const skills = snapshot.library?.skills ?? [];
+  const offered = snapshot.library?.offered_skills?.length ?? 0;
+  const here = kind ?? (id || all.length ? "tools" : "skills");
   return (
     <div className="view">
       <div className="view-head">
         <h1>Extensions</h1>
-        <span className="sub">The workcells wrote these capabilities for themselves. This page shows the decision about each one.</span>
+        <span className="sub">A skill is instructions and files that an agent reads in its boundary. A tool is code that runs outside the workcell, can use a credential, and gets a review. A plugin is code that adds to the Demiurge or to the cockpit, and only you turn it on.</span>
       </div>
-      {all.length === 0
-        ? <div className="panel"><Empty title="No extension is submitted">A workcell writes an extension with <span className="mono">sf extension new &lt;name&gt;</span> and sends it with <span className="mono">sf extension submit</span>. The extension then shows here, tested and reviewed, and you install it or reject it.</Empty></div>
+      <div className="tabs" style={{ marginBottom: 12 }}>
+        <button type="button" className={here === "skills" ? "on" : ""} onClick={() => go("extensions", "skills")}>Skills <span className={`count ${offered ? "wait" : ""}`}>{offered ? `${skills.length} · ${offered} offered` : skills.length}</span></button>
+        <button type="button" className={here === "tools" ? "on" : ""} onClick={() => go("extensions", "tools")}>Tools <span className={`count ${waiting.length ? "wait" : ""}`}>{waiting.length ? `${waiting.length} wait${waiting.length === 1 ? "s" : ""}` : all.length}</span></button>
+        <button type="button" className={here === "plugins" ? "on" : ""} onClick={() => go("extensions", "plugins")}>Plugins <span className="count">{(snapshot.plugins ?? []).filter((plugin) => plugin.on).length ? `${(snapshot.plugins ?? []).filter((plugin) => plugin.on).length} on` : (snapshot.plugins ?? []).length}</span></button>
+      </div>
+      {here === "plugins" ? <PluginsTab snapshot={snapshot} /> : here === "skills" ? <SkillsTab id={id} offer={id === "offer" ? sub : undefined} snapshot={snapshot} />
+        : all.length === 0
+        ? <div className="panel"><Empty title="No tool is submitted">An agent writes a tool with <span className="mono">sf extension new &lt;name&gt;</span> and sends it with <span className="mono">sf extension submit</span>. The tool then shows here, tested and reviewed, and you install it or reject it.</Empty></div>
         : <div className="columns narrow-left extensions">
             <div className="stack">
               {GROUPS.map(([title, states, says]) => {

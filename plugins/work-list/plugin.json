@@ -1,0 +1,9 @@
+{
+  "id": "work-list",
+  "name": "Work list",
+  "version": "0.1.0",
+  "description": "A list of the work of one workcell, kept outside the conversation of its agents. An agent and its helpers add items, take them and move them through states that you set. A state can have the rule that a different agent moves an item on from it. Agents ask for small parts of the list; nothing of it is put in their conversation.",
+  "server": "server.js",
+  "cockpit": "cockpit.js",
+  "rail": { "label": "Work list", "icon": "check" }
+}

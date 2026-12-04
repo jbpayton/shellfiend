@@ -142,8 +142,8 @@ test("installed by a person, the extension is a capability other workcells can c
   const listed = await cellShell(caller, "sf caps 2>&1");
   assert.match(listed.output, /word_count\.count/, "the workcell can find the new capability");
 
-  const failing = await cellShell(caller, `sf call word_count.count text=7 extra="$(printf 'a\\nb')" 2>&1; echo "exit $?"`);
-  assert.match(failing.output, /"words":\s*1/, "arguments arrive as data on stdin, not on a command line");
+  const failing = await cellShell(caller, `sf call word_count.count text="$(printf 'a\\nb; echo c')" 2>&1; echo "exit $?"`);
+  assert.match(failing.output, /"words":\s*4/, "arguments arrive as data on stdin, not on a command line");
 });
 
 test("uninstalling takes the capability away and destroys the extension's machine", { timeout: 120_000 }, async () => {

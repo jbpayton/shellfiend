@@ -1,7 +1,7 @@
 // The cockpit's themes and its mark. A theme is a set of colour variables in styles.css, chosen per browser.
 // The names are the user's: the default is red on black; then the ranks of loot, common to legendary; then a light one.
 
-export interface Theme { key: string; name: string; says: string; accent: string; ground: string }
+export interface Theme { key: string; name: string; says: string; accent: string; ground: string; light?: boolean }
 export const THEMES: Theme[] = [
   { key: "doomroom", name: "Doomroom", says: "This theme is red on black. It is the default theme.", accent: "#ff2e2e", ground: "#070506" },
   { key: "common", name: "Common", says: "This theme is dark, with white accents.", accent: "#f4f4f2", ground: "#08090a" },
@@ -9,7 +9,7 @@ export const THEMES: Theme[] = [
   { key: "rare", name: "Rare", says: "This theme is dark, with blue accents.", accent: "#4d8dff", ground: "#05070b" },
   { key: "epic", name: "Epic", says: "This theme is dark, with purple accents.", accent: "#a866ff", ground: "#07050b" },
   { key: "legendary", name: "Legendary", says: "This theme is dark, with gold accents.", accent: "#f3c24a", ground: "#080705" },
-  { key: "high-heavens", name: "High Heavens", says: "This theme is light, with silver.", accent: "#4b5667", ground: "#f6f7f9" },
+  { key: "high-heavens", name: "High Heavens", says: "This theme is light, with silver.", accent: "#4b5667", ground: "#f6f7f9", light: true },
 ];
 export const DEFAULT_THEME = THEMES[0].key;
 export const THEME_KEY = "shellfiend-theme";
@@ -42,4 +42,23 @@ export function applyTheme(key: string): void {
   try { localStorage.setItem(THEME_KEY, theme.key); } catch { /* it lasts as long as the page */ }
   document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute("href", iconFor(theme));
   document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute("content", theme.ground);
+}
+
+export const isLight = (key: string): boolean => THEMES.find((theme) => theme.key === key)?.light === true;
+
+/**
+ * A joke of the user: the cockpit is dark, and a change to the light theme is a flash in the face. Two eyes in black
+ * outline show in the middle of the page with the words below them, and fade. They take no click and no focus.
+ */
+export function showThatTheLightHurts(): void {
+  document.querySelector(".ow-my-eyes")?.remove();
+  const eye = (x: number) => `<path d='M${x - 34} 40Q${x} 4 ${x + 34} 40Q${x} 76 ${x - 34} 40Z'/><circle cx='${x}' cy='40' r='13'/><circle cx='${x}' cy='40' r='4' fill='currentColor'/>`
+    + `<path d='M${x - 30} 16l-7 -9M${x} 6v-6M${x + 30} 16l7 -9' stroke-width='3'/>`;
+  const shown = document.createElement("div");
+  shown.className = "ow-my-eyes";
+  shown.setAttribute("aria-hidden", "true");
+  shown.innerHTML = `<svg viewBox='0 -4 200 84' fill='none' stroke='currentColor' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'>${eye(52)}${eye(148)}</svg><div>ow, my eyes</div>`;
+  document.body.append(shown);
+  shown.addEventListener("animationend", () => shown.remove());
+  setTimeout(() => shown.remove(), 4000);
 }

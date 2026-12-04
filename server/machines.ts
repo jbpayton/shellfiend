@@ -6,11 +6,12 @@ import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import { join, basename } from "node:path";
 import { rmSync, existsSync } from "node:fs";
+import { nameForAMachine } from "./names_for_machines.ts";
 import { docker, dockerOk, execIn, shellIn, shellQuote } from "./docker.ts";
-import { machines, cells, cellsOf, channels, credentials, setCellState, DEFAULT_MAX_WORKCELLS_STOOD_UP } from "./registry.ts";
-import { DATA_DIR, emit, newId, now } from "./store.ts";
+import { machines, cells, cellsOf, channels, credentials, setCellState, tokenLimitWhenNoneIsGiven, DEFAULT_MAX_WORKCELLS_STOOD_UP } from "./registry.ts";
+import { DATA_DIR, emit, eventsFor, get, newId, now } from "./store.ts";
 import { standing } from "./deciders.ts";
-import { defaultMemory } from "./memory.ts";
+import { defaultMemory, scopeOfRepository } from "./memory.ts";
 import { withToolsOfItsStores } from "./memory_stores.ts";
 import { ensureProxy, attachProxy, detachProxy, caCertificate, PROXY_URL_HOST } from "./proxy.ts";
 import type { Machine, Cell, NetworkShape, GateLevel, Workspace } from "./types.ts";
@@ -54,6 +55,8 @@ export interface MachineRequest {
   cells_have_root?: boolean;
   limits?: Partial<Machine["limits"]>;
   image?: string;
+  /** The Docker runtime of the machine. With none given, the one that the user chose for new machines, or the standard one of Docker. */
+  runtime?: string;
 }
 
 export async function createMachine(request: MachineRequest = {}): Promise<Machine> {
@@ -61,14 +64,22 @@ export async function createMachine(request: MachineRequest = {}): Promise<Machi
   const id = newId("m");
   const { subnet } = await freeSubnet();
   const base = defaultNetwork(request.network?.profile);
+  // No two machines have the same name, so that the user and the Demiurge can say which one they mean. A machine
+  // gets a random name unless the one that makes it gives a name.
+  const taken = new Set(machines.all().map((other) => other.name));
+  const wanted = request.name ? slug(request.name) : "";
+  let name = wanted || nameForAMachine(taken);
+  for (let n = 2; taken.has(name); n++) name = `${wanted}-${n}`;
   const machine: Machine = {
-    id, name: slug(request.name || `machine-${machines.all().length + 1}`), image: request.image || MACHINE_IMAGE,
+    id, name, image: request.image || MACHINE_IMAGE,
     container: `${NAME_PREFIX}-machine-${id.slice(2)}`, network_name: `${NAME_PREFIX}-net-${id.slice(2)}`, subnet, address: "",
     network: { ...base, ...request.network, gates: { ...base.gates, ...request.network?.gates } },
     cells_have_root: request.cells_have_root ?? true,
     limits: { cpus: 4, memory_gb: 8, pids: 1024, ...request.limits },
     state: "starting", created_at: now(), next_uid: 2001,
   };
+  const runtime = request.runtime ?? get<{ value: { runtime: string } | null }>("setting", "machine_runtime")?.value?.runtime ?? "";
+  if (runtime) machine.runtime = runtime;
   machines.save(machine);
   try {
     // "isolated" gives the bridge no address on the host, so nothing on the host or the LAN is reachable from inside.
@@ -76,7 +87,7 @@ export async function createMachine(request: MachineRequest = {}): Promise<Machi
       "--subnet", subnet, "--label", "shellfiend=machine-network", machine.network_name]);
     await attachProxy(machine.network_name);
     await dockerOk([
-      "run", "-d", "--name", machine.container, "--hostname", machine.name, "--network", machine.network_name, "--init",
+      "run", "-d", "--name", machine.container, "--hostname", machine.name, "--network", machine.network_name, "--init", ...(machine.runtime ? ["--runtime", machine.runtime] : []),
       "--cap-drop", "NET_RAW", ...(machine.cells_have_root ? [] : ["--security-opt", "no-new-privileges"]), "--pids-limit", String(machine.limits.pids), "--memory", `${machine.limits.memory_gb}g`,
       "--cpus", String(machine.limits.cpus), "--label", "shellfiend=machine", "--label", `shellfiend.machine=${id}`, machine.image,
     ]);
@@ -110,6 +121,8 @@ async function prepareMachine(machine: Machine): Promise<void> {
     `SSL_CERT_FILE=${CA_BUNDLE}`, `REQUESTS_CA_BUNDLE=${CA_BUNDLE}`, `CURL_CA_BUNDLE=${CA_BUNDLE}`, `PIP_CERT=${CA_BUNDLE}`,
     `GIT_SSL_CAINFO=${CA_BUNDLE}`, `CARGO_HTTP_CAINFO=${CA_BUNDLE}`, `AWS_CA_BUNDLE=${CA_BUNDLE}`, `DENO_CERT=${CA_PATH}`,
     `NODE_EXTRA_CA_CERTS=${CA_PATH}`, "NODE_USE_ENV_PROXY=1",
+    // Without this, each node command of an agent starts with two lines of warning about the proxy setting.
+    "NODE_OPTIONS=--disable-warning=UNDICI-EHPA",
     "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1",
     `SHELLFIEND_MACHINE=${machine.name}`,
   ].join("\n") + "\n" + proxyEnv("machine", "unattributed");
@@ -137,7 +150,7 @@ getent group cells >/dev/null || groupadd cells
 
 export async function destroyMachine(machine: Machine): Promise<void> {
   for (const cell of cellsOf(machine.id)) {
-    if (!["finished", "failed", "killed"].includes(cell.state)) setCellState(cell, "killed", `The workcell ${cell.name} was killed because its machine was destroyed`);
+    if (!["finished", "failed", "killed"].includes(cell.state)) setCellState(cell, "killed", `${cell.name} was killed because its machine was destroyed`);
   }
   await docker(["rm", "-f", machine.container]);
   await detachProxy(machine.network_name);
@@ -162,6 +175,11 @@ export interface CellRequest {
   who_decides?: Cell["who_decides"];
   /** The group the workcell is in from the start. */
   group?: string | null;
+  /** The persona of the agent and the skills attached to it: ids in the library. */
+  persona?: string | null;
+  skills?: string[];
+  /** A persistent agent: it rests when its work is done, and the next signal starts it again. */
+  stays?: boolean;
   open_repositories?: Cell["open_repositories"];
   /** Left out, the workcell reads and writes the notes of its repository and reads the user's. */
   memory?: Cell["memory"];
@@ -174,6 +192,10 @@ export interface CellRequest {
   in_workcell_of?: Cell;
   /** Start from a commit in a bare repository on the host instead of the user's checkout (used to fork a workcell). */
   from?: { bare_repo: string; ref: string; workspace: Workspace };
+  /** For a fork: the same for each other repository of the workcell that is forked. */
+  more_from?: { bare_repo: string; ref: string; workspace: Workspace }[];
+  /** More repositories for the workcell, each in a folder of its own beside the first. */
+  more_repo_paths?: string[];
 }
 
 export const DEFAULT_CAPABILITIES: Record<string, GateLevel> = {
@@ -182,8 +204,10 @@ export const DEFAULT_CAPABILITIES: Record<string, GateLevel> = {
   "memory.write": "logged",
   "memory.remove": "logged",
   "workspace.checkpoint": "free",
+  "repository.add": "approval",
   "github.pr.create_draft": "logged",
   "extension.submit": "logged",
+  "skill.submit": "logged",
   "browser.report": "free",
 };
 
@@ -201,11 +225,24 @@ export const STAND_UP_BESIDE_ME = "workcell.stand_up_beside_me";
 export const STAND_UP_ON_ITS_OWN_MACHINE = "workcell.stand_up_on_its_own_machine";
 export const FOR_WORKING_WITH_STOOD_UP_WORKCELLS: Record<string, GateLevel> = { "workcell.results": "free", "workcell.tell": "logged", "workcell.signal": "logged", "workcell.fetch_work": "logged" };
 
+/**
+ * The capability by which an agent brings back an agent of its own workcell from a save state. It is a narrow permit:
+ * an agent that has it and not the ones above can start no other agent. An agent that can start agents has it, and
+ * so have the helpers that it starts.
+ */
+export const LOAD_A_SAVE_STATE = "workcell.load_save_state";
+
 /** The capability by which a workcell's agent asks the user a question. */
 export const ASK_THE_USER = "user.ask";
 
 /** Capabilities that ship but that a new workcell does not get unless the user says so, for one workcell, for a group or as a standing setting. */
-export const CAPABILITIES_OFF_UNLESS_GIVEN = new Set<string>([START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE, ...Object.keys(FOR_WORKING_WITH_STOOD_UP_WORKCELLS), ASK_THE_USER]);
+/** Time signals that an agent sets for itself, and what a persistent agent gets when it is made one. */
+export const SET_A_TIME_SIGNAL = "time_signal.set", LIST_MY_TIME_SIGNALS = "time_signal.list", REMOVE_A_TIME_SIGNAL = "time_signal.remove";
+export const DEFAULT_TOKENS_FOR_ONE_DAY = 2_000_000;
+/** Tell the user something that needs no answer. The agent does not wait. */
+export const TELL_THE_USER = "user.tell";
+export const FOR_A_PERSISTENT_AGENT: Record<string, GateLevel> = { [SET_A_TIME_SIGNAL]: "logged", [LIST_MY_TIME_SIGNALS]: "free", [REMOVE_A_TIME_SIGNAL]: "logged", [ASK_THE_USER]: "free", [TELL_THE_USER]: "free" };
+export const CAPABILITIES_OFF_UNLESS_GIVEN = new Set<string>([SET_A_TIME_SIGNAL, LIST_MY_TIME_SIGNALS, REMOVE_A_TIME_SIGNAL, TELL_THE_USER, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE, LOAD_A_SAVE_STATE, ...Object.keys(FOR_WORKING_WITH_STOOD_UP_WORKCELLS), ASK_THE_USER]);
 
 export function mayStandUpWorkcells(capabilities: Record<string, GateLevel>): boolean {
   return START_A_HELPER in capabilities || STAND_UP_BESIDE_ME in capabilities || STAND_UP_ON_ITS_OWN_MACHINE in capabilities;
@@ -216,7 +253,7 @@ export function mayStandUpWorkcells(capabilities: Record<string, GateLevel>): bo
  * One that no longer may keeps those, so it can still collect what the ones it already stood up produce.
  */
 export function withWhatStandingUpNeeds(capabilities: Record<string, GateLevel>): Record<string, GateLevel> {
-  if (mayStandUpWorkcells(capabilities)) for (const [name, gate] of Object.entries(FOR_WORKING_WITH_STOOD_UP_WORKCELLS)) capabilities[name] ??= gate;
+  if (mayStandUpWorkcells(capabilities)) for (const [name, gate] of Object.entries({ ...FOR_WORKING_WITH_STOOD_UP_WORKCELLS, [LOAD_A_SAVE_STATE]: "logged" as GateLevel })) capabilities[name] ??= gate;
   return capabilities;
 }
 
@@ -243,13 +280,18 @@ export async function createCell(request: CellRequest): Promise<Cell> {
     proxy_token: randomBytes(12).toString("hex"), workspace: null, model: request.model || "local",
     capabilities: request.exactly_these_capabilities ? { ...request.capabilities } : withWhatStandingUpNeeds({ ...defaultCapabilities(), ...request.capabilities }),
     credentials: (request.credentials ?? []).filter((n) => credentials.get(n)),
-    task_grants: [], who_decides: { ...request.who_decides }, who_decides_for_its_line: {}, group: request.group ?? null, open_repositories: [...(request.open_repositories ?? [])], memory: defaultMemory(),
-    limits: { max_turns: 0, max_minutes: 60, max_tokens: 4_000_000, max_workcells_stood_up: DEFAULT_MAX_WORKCELLS_STOOD_UP, ...request.limits },
+    task_grants: [], who_decides: { ...request.who_decides }, who_decides_for_its_line: {}, group: request.group ?? null, persona: request.persona ?? null, skills: [...(request.skills ?? [])], ...(request.stays ? { stays: true } : {}), open_repositories: [...(request.open_repositories ?? [])], memory: defaultMemory(),
+    limits: { max_turns: 0, max_minutes: 0, max_tokens: tokenLimitWhenNoneIsGiven(request.model || "local"), max_workcells_stood_up: DEFAULT_MAX_WORKCELLS_STOOD_UP, ...request.limits },
     state: "created", status_line: "", waiting_on: null,
     usage: { turns: 0, prompt_tokens: 0, completion_tokens: 0, upload_bytes: 0, download_bytes: 0, requests: 0 },
     tests: null, result: null, created_at: now(), started_at: null, ended_at: null, parent_cell: request.parent_cell ?? null,
     stood_up_by: request.stood_up_by ?? null,
   };
+  // A persistent agent gets what it needs to stay useful, and a limit for one day so that it cannot use tokens without end.
+  if (request.stays) {
+    if (!request.exactly_these_capabilities) for (const [name, gate] of Object.entries(FOR_A_PERSISTENT_AGENT)) cell.capabilities[name] ??= gate;
+    cell.limits.max_tokens_per_day ??= DEFAULT_TOKENS_FOR_ONE_DAY;
+  }
   const script = `
 set -e
 useradd -m -s /bin/bash -u ${uid} -G cells ${unixUser}
@@ -257,25 +299,36 @@ chmod 700 /home/${unixUser}
 install -d -o ${unixUser} -g ${unixUser} -m 700 /home/${unixUser}/.shellfiend
 `;
   const ran = await execIn(machine.container, ["bash", "-c", script], { user: "root", timeout_ms: 60_000 });
-  if (ran.code !== 0) throw new Error(`the Demiurge could not make the Unix user of the workcell: ${ran.output.slice(-500)}`);
+  if (ran.code !== 0) throw new Error(`the Demiurge could not make the Unix user of the agent: ${ran.output.slice(-500)}`);
   if (request.extension_id) cell.extension_id = request.extension_id;
   if (request.in_workcell_of) {
     cell.in_workcell_of = request.in_workcell_of.id;
     await shareTheWorkspace(machine, request.in_workcell_of, cell);
   }
   await writeCellEnvironment(cell);
-  if (request.in_workcell_of) { /* its ~/work is the workspace of the other agent */ }
+  if (request.in_workcell_of) { /* it works in the workspace of the other agent */ }
   else if (request.from) cell.workspace = await importWorkspace(machine, cell, request.from.bare_repo, request.from);
   else if (request.repo_path) cell.workspace = await importWorkspace(machine, cell, request.repo_path);
   else await shellIn(machine.container, "mkdir -p ~/work && cd ~/work && git init -q && git commit -q --allow-empty -m 'empty workspace' && git update-ref refs/shellfiend/base HEAD", { user: unixUser });
+  for (const from of request.more_from ?? []) (cell.more_workspaces ??= []).push(await importWorkspace(machine, cell, from.bare_repo, from, folderOf(from.workspace)));
+  if (!request.in_workcell_of) for (const path of request.more_repo_paths ?? []) {
+    const top = await git(path, ["rev-parse", "--show-toplevel"]);
+    if (workspacesOf(cell).some((one) => one.repo_path === top)) continue;
+    (cell.more_workspaces ??= []).push(await importWorkspace(machine, cell, top, undefined, folderForOneMore(cell, top)));
+  }
   cell.memory = request.memory ? { reads: [...request.memory.reads], writes: [...request.memory.writes] } : defaultMemory(cell.workspace?.repo_path);
+  if (!request.memory) for (const more of cell.more_workspaces ?? []) {
+    const scope = scopeOfRepository(more.repo_path);
+    if (!cell.memory.reads.includes(scope)) cell.memory.reads.push(scope);
+    if (!cell.memory.writes.includes(scope)) cell.memory.writes.push(scope);
+  }
   if (request.memory?.stores?.length) {
     cell.memory.stores = request.memory.stores.map((attachment) => ({ ...attachment }));
     // A request that gives the capabilities one by one has decided on the tools of the stores also.
     if (!request.exactly_these_capabilities) withToolsOfItsStores(cell);
   }
   cells.save(cell);
-  emit("cell.created", `The Demiurge made the workcell ${name} on ${machine.name}: ${request.goal.slice(0, 140)}`, { machine_id: machine.id, cell_id: id },
+  emit("cell.created", `The Demiurge made the agent ${name} on ${machine.name}: ${request.goal.slice(0, 140)}`, { machine_id: machine.id, cell_id: id },
     { unix_user: unixUser, repo: cell.workspace?.repo_path ?? null, base_commit: cell.workspace?.base_commit ?? null, model: cell.model });
   return cell;
 }
@@ -283,6 +336,16 @@ install -d -o ${unixUser} -g ${unixUser} -m 700 /home/${unixUser}/.shellfiend
 /** The agent whose files a helper works on. For an agent that is not a helper, itself. */
 export function ownerOfTheWorkspace(cell: Cell): Cell {
   return (cell.in_workcell_of && cells.get(cell.in_workcell_of)) || cell;
+}
+
+/**
+ * The folder in which an agent works. A helper works in the folder of the agent that owns the files, by its real
+ * path. It has no link to it in its own home: a copy of a link is a second link to the same files, and an agent that
+ * made such a "copy" to try something on changed the real files.
+ */
+export function workFolderOf(cell: Cell): string {
+  const owner = ownerOfTheWorkspace(cell);
+  return owner.workspace?.path ?? `/home/${owner.unix_user}/work`;
 }
 
 /** The helpers that work on the files of this agent. */
@@ -307,12 +370,12 @@ usermod -aG ${group} ${owner.unix_user}
 usermod -aG ${group} ${helper.unix_user}
 chgrp ${group} ${home}
 chmod 710 ${home}
-chgrp -R ${group} ${home}/work
-chmod -R g+rwX ${home}/work
-find ${home}/work -type d -exec chmod g+s {} +
-su - ${owner.unix_user} -c 'cd ~/work && git config core.sharedRepository group'
-ln -sfn ${home}/work /home/${helper.unix_user}/work
-chown -h ${helper.unix_user}:${helper.unix_user} /home/${helper.unix_user}/work
+${["work", ...(owner.more_workspaces ?? []).map(folderOf)].map((folder) => `
+chgrp -R ${group} ${home}/${folder}
+chmod -R g+rwX ${home}/${folder}
+find ${home}/${folder} -type d -exec chmod g+s {} +
+su - ${owner.unix_user} -c 'cd ~/${folder} && git config core.sharedRepository group'
+`).join("\n")}
 `;
   const ran = await execIn(machine.container, ["bash", "-c", script], { user: "root", timeout_ms: 120_000 });
   if (ran.code !== 0) throw new Error(`the Demiurge could not give the helper the workspace of ${owner.name}: ${ran.output.slice(-500)}`);
@@ -326,8 +389,9 @@ export async function writeCellEnvironment(cell: Cell): Promise<void> {
   const user = cell.unix_user;
   const held = cell.credentials.map((n) => credentials.get(n)).filter((c) => !!c).map((c) => c!);
   const owner = ownerOfTheWorkspace(cell);
-  const shared = owner.id !== cell.id || helpersIn(cell).length > 0;
-  const cellEnv = proxyEnv(user, cell.proxy_token) + `SHELLFIEND_CELL=${cell.name}\n` + (shared ? "umask 002\n" : "")
+  // Each workcell makes files that its group can write, from its first command. Its group is its own until a helper
+  // comes. A program that started before the helper came (a development server) then makes files the helper can change.
+  const cellEnv = proxyEnv(user, cell.proxy_token) + `SHELLFIEND_CELL=${cell.name}\n` + "umask 002\n"
     + held.map((c) => `${envNameFor(c.name)}=${c.placeholder}\n`).join("")
     + (held.some((c) => c.name === "github") ? `GH_TOKEN=${credentials.get("github")!.placeholder}\n` : "");
   const gitLines = [
@@ -335,6 +399,8 @@ export async function writeCellEnvironment(cell: Cell): Promise<void> {
     `git config --global user.email ${user}@shellfiend.invalid`,
     "git config --global init.defaultBranch main",
     "git config --global advice.detachedHead false",
+    // Caches that tools make are not work: they stay out of the commits and the diff of the agent.
+    "mkdir -p ~/.shellfiend && printf '__pycache__/\\n*.pyc\\n.pytest_cache/\\n.mypy_cache/\\n.ruff_cache/\\n' > ~/.shellfiend/gitignore && git config --global core.excludesFile ~/.shellfiend/gitignore",
     // Git refuses a repository that a different user owns unless it is named here.
     ...(owner.id !== cell.id ? [`git config --global safe.directory /home/${owner.unix_user}/work`] : []),
     "git config --global --remove-section credential >/dev/null 2>&1 || true",
@@ -371,13 +437,13 @@ export function httpsRemote(url: string): string | null {
   return null;
 }
 
-async function importWorkspace(machine: Machine, cell: Cell, repoPath: string, from?: NonNullable<CellRequest["from"]>): Promise<Workspace> {
+async function importWorkspace(machine: Machine, cell: Cell, repoPath: string, from?: NonNullable<CellRequest["from"]>, folder = "work"): Promise<Workspace> {
   const top = from ? from.workspace.repo_path : await git(repoPath, ["rev-parse", "--show-toplevel"]);
   const baseCommit = from ? from.workspace.base_commit : await git(top, ["rev-parse", "HEAD"]);
   const baseBranch = from ? from.workspace.base_branch : (await git(top, ["rev-parse", "--abbrev-ref", "HEAD"])) || "HEAD";
   const dirty = !from && (await git(top, ["status", "--porcelain"])).length > 0;
   const remote = await git(top, ["remote", "get-url", "origin"]).catch(() => "");
-  const bundle = join(DATA_DIR, "exports", `${cell.id}.bundle`);
+  const bundle = join(DATA_DIR, "exports", `${cell.id}-${folder}.bundle`);
   // HEAD of the user's checkout, or, for a fork, the commit another workcell had reached.
   if (from) {
     await git(from.bare_repo, ["update-ref", "refs/heads/shellfiend-fork-source", from.ref]);
@@ -386,22 +452,22 @@ async function importWorkspace(machine: Machine, cell: Cell, repoPath: string, f
   const fetchRef = from ? "refs/heads/shellfiend-fork-source" : "HEAD";
   const branch = `shellfiend/${cell.name}-${cell.id.slice(3, 7)}`;
   try {
-    await dockerOk(["cp", bundle, `${machine.container}:/import/${cell.id}.bundle`]);
-    await dockerOk(["exec", "-u", "root", machine.container, "chmod", "644", `/import/${cell.id}.bundle`]);
+    await dockerOk(["cp", bundle, `${machine.container}:/import/${cell.id}-${folder}.bundle`]);
+    await dockerOk(["exec", "-u", "root", machine.container, "chmod", "644", `/import/${cell.id}-${folder}.bundle`]);
     const origin = httpsRemote(remote);
     const ran = await shellIn(machine.container, [
-      `git init -q -b ${shellQuote(branch)} ~/work`, "cd ~/work",
-      `git fetch -q /import/${cell.id}.bundle ${fetchRef}`, "git reset -q --hard FETCH_HEAD",
+      `git init -q -b ${shellQuote(branch)} ~/${folder}`, `cd ~/${folder}`,
+      `git fetch -q /import/${cell.id}-${folder}.bundle ${fetchRef}`, "git reset -q --hard FETCH_HEAD",
       `git update-ref refs/shellfiend/base ${baseCommit}`,
       origin ? `git remote add origin ${shellQuote(origin)}` : "true",
     ].join(" && "), { user: cell.unix_user, timeout_ms: 300_000 });
     if (ran.code !== 0) throw new Error(`the Demiurge could not make the clone of the repository in the workcell: ${ran.output.slice(-500)}`);
   } finally {
     rmSync(bundle, { force: true });
-    await docker(["exec", "-u", "root", machine.container, "rm", "-f", `/import/${cell.id}.bundle`]);
+    await docker(["exec", "-u", "root", machine.container, "rm", "-f", `/import/${cell.id}-${folder}.bundle`]);
   }
   if (dirty) emit("workspace.note", "The repository had changes that were not committed. The workcell starts from the last commit, without those changes", { machine_id: machine.id, cell_id: cell.id });
-  return { repo_path: top, repo_name: basename(top), base_commit: baseCommit, base_branch: baseBranch, branch, path: `/home/${cell.unix_user}/work` };
+  return { repo_path: top, repo_name: basename(top), base_commit: baseCommit, base_branch: baseBranch, branch, path: `/home/${cell.unix_user}/${folder}` };
 }
 
 export function machineOf(cell: Cell): Machine {
@@ -410,9 +476,72 @@ export function machineOf(cell: Cell): Machine {
   return machine;
 }
 
+/** The repositories of a workcell: the first, and each one more. A helper works in the workcell of its owner. */
+export function workspacesOf(cell: Cell): Workspace[] {
+  const owner = ownerOfTheWorkspace(cell);
+  return [...(owner.workspace ? [owner.workspace] : []), ...(owner.more_workspaces ?? [])];
+}
+/** What an agent is told when its workcell holds more than the one repository in "work". Empty when it does not. */
+export function aboutItsRepositories(cell: Cell): string {
+  const owner = ownerOfTheWorkspace(cell);
+  if (!owner.more_workspaces?.length) return "";
+  const all = workspacesOf(cell), mine = owner.id === cell.id;
+  return `Repositories: ${owner.id === cell.id ? "your workcell" : `the workcell of ${owner.name}, in which you are a helper,`} holds ${all.length === 1 ? "one repository" : `${all.length} repositories`}, each a clone in a folder of its own: ` +
+    all.map((one) => `"${one.repo_name}" in ${owner.id === cell.id ? `~/${folderOf(one)}` : one.path} on the branch ${one.branch}`).join("; ") +
+    `. ${owner.workspace ? "" : mine ? "The folder ~/work is an empty repository of your own. " : `The folder ${workFolderOf(cell)} is an empty repository of ${owner.name}. `}Commit your work in each repository that you change. The user takes the branch of each repository by itself. A draft pull request is for one repository: name it with repository=<name>. When you finish, give one test command that runs the tests of each repository that you changed, for example: cd ${mine ? "~/work" : workFolderOf(cell)} && <its tests> && cd ${mine ? "~/<other folder>" : `/home/${owner.unix_user}/<other folder>`} && <its tests>.`;
+}
+/** The folder of a repository in the home of the workcell: "work" for the first. */
+export const folderOf = (workspace: Workspace): string => basename(workspace.path);
+/** The repository of a workcell that a name, a folder or a path on this computer means. With no reference: the first. */
+export function findWorkspace(cell: Cell, reference?: unknown): Workspace {
+  const all = workspacesOf(cell), text = String(reference ?? "").trim().replace(/\/+$/, "");
+  if (!all.length) throw new Error(`${cell.name} has no repository`);
+  if (!text) return all[0];
+  const found = all.find((one) => one.repo_path === text || folderOf(one) === text) ?? all.find((one) => one.repo_name === text) ?? all.find((one) => one.repo_name.toLowerCase() === text.toLowerCase());
+  if (!found) throw new Error(`${cell.name} has no repository "${text}". Its repositories are: ${all.map((one) => one.repo_name).join(", ")}`);
+  return found;
+}
+function folderForOneMore(cell: Cell, top: string): string {
+  const taken = new Set(["work", "skills", ...workspacesOf(cell).map(folderOf)]);
+  const wanted = slug(basename(top), 40);
+  let folder = wanted;
+  for (let n = 2; taken.has(folder); n++) folder = `${wanted}-${n}`;
+  return folder;
+}
+
+/**
+ * Give a workcell one more repository: a clone in a folder of its own, with its own branch. The agent is told at its
+ * next step. The helpers in the workcell get the folder too.
+ */
+export async function addRepository(cell: Cell, repoPath: unknown, by = "The user"): Promise<Workspace> {
+  if (cell.in_workcell_of) throw new Error(`${cell.name} is a helper in the workcell of ${ownerOfTheWorkspace(cell).name}. Give the repository to ${ownerOfTheWorkspace(cell).name}`);
+  if (cell.extension_id) throw new Error("the Unix user of an extension has no repository");
+  const machine = machineOf(cell);
+  if (machine.state !== "running") throw new Error(`the machine ${machine.name} is not running`);
+  const path = String(repoPath ?? "").trim();
+  if (!path) throw new Error("give the path of the repository on this computer");
+  const top = await git(path, ["rev-parse", "--show-toplevel"]).catch(() => "");
+  if (!top) throw new Error(`"${path}" is not a Git repository on this computer`);
+  if (workspacesOf(cell).some((one) => one.repo_path === top)) throw new Error(`${cell.name} has the repository ${basename(top)} already`);
+  const folder = folderForOneMore(cell, top);
+  const there = await shellIn(machine.container, `test -e ~/${folder}`, { user: cell.unix_user });
+  if (there.code === 0) throw new Error(`the workcell of ${cell.name} has a file or folder "${folder}" already. The Demiurge does not write over it`);
+  const workspace = await importWorkspace(machine, cell, top, undefined, folder);
+  const current = cells.get(cell.id) ?? cell;
+  // Also for a workcell that began with no repository: its folder "work" stays as it is.
+  (current.more_workspaces ??= []).push(workspace);
+  const scope = scopeOfRepository(top);
+  if (!current.memory.reads.includes(scope)) current.memory.reads.push(scope);
+  if (!current.memory.writes.includes(scope)) current.memory.writes.push(scope);
+  cells.save(current);
+  for (const helper of helpersIn(current)) await shareTheWorkspace(machine, current, helper).catch(() => {});
+  emit("workspace.repository_added", `${by} gave ${current.name} one more repository: ${workspace.repo_name}, a clone in ${workspace.path} on the branch ${workspace.branch}`, { machine_id: machine.id, cell_id: current.id }, { repo: top, folder });
+  return workspace;
+}
+
 /** Run a script as the workcell's user in its workspace. */
 export function cellShell(cell: Cell, script: string, options: Parameters<typeof shellIn>[2] = {}) {
-  return shellIn(machineOf(cell).container, script, { user: cell.unix_user, cwd: `/home/${cell.unix_user}/work`, ...options });
+  return shellIn(machineOf(cell).container, script, { user: cell.unix_user, cwd: workFolderOf(cell), ...options });
 }
 
 /** Signal every process the workcell's user owns. */
@@ -422,14 +551,17 @@ export async function signalCellProcesses(cell: Cell, signal: "STOP" | "CONT" | 
 
 // The diff is taken against the commit the workcell started from, with a scratch index so that new files show up
 // and the workcell's own index is left alone.
-const DIFF_PREFIX = 'cd ~/work && export GIT_INDEX_FILE=$(mktemp -u) && git read-tree HEAD && git add -A . >/dev/null 2>&1; ';
+const diffPrefix = (folder: string): string => `cd ~/${folder} && export GIT_INDEX_FILE=$(mktemp -u) && git read-tree HEAD && git add -A . >/dev/null 2>&1; `;
 const DIFF_SUFFIX = '; status=$?; rm -f "$GIT_INDEX_FILE"; exit $status';
 
-export async function cellDiff(cell: Cell): Promise<{ diff: string; stat: string; files: { path: string; added: number; removed: number }[]; commits: string[]; truncated: boolean }> {
+export type DiffOfARepository = { diff: string; stat: string; files: { path: string; added: number; removed: number }[]; commits: string[]; truncated: boolean };
+/** The diff of one repository of a workcell against the commit that it started from. With no repository named: the first. */
+export async function cellDiff(cell: Cell, workspace?: Workspace): Promise<DiffOfARepository> {
   if (machineOf(cell).state !== "running") return { diff: "", stat: "", files: [], commits: [], truncated: false };
-  const diff = await cellShell(cell, `${DIFF_PREFIX}git diff --cached --no-color refs/shellfiend/base${DIFF_SUFFIX}`, { timeout_ms: 30_000, max_output_bytes: 1_500_000 });
-  const numstat = await cellShell(cell, `${DIFF_PREFIX}git diff --cached --numstat refs/shellfiend/base${DIFF_SUFFIX}`, { timeout_ms: 30_000 });
-  const log = await cellShell(cell, "git log --oneline refs/shellfiend/base..HEAD 2>/dev/null | head -50", { timeout_ms: 15_000 });
+  const folder = workspace ? folderOf(workspace) : "work", at = { cwd: `/home/${ownerOfTheWorkspace(cell).unix_user}/${folder}` }, prefix = diffPrefix(folder);
+  const diff = await cellShell(cell, `${prefix}git diff --cached --no-color refs/shellfiend/base${DIFF_SUFFIX}`, { ...at, timeout_ms: 30_000, max_output_bytes: 1_500_000 });
+  const numstat = await cellShell(cell, `${prefix}git diff --cached --numstat refs/shellfiend/base${DIFF_SUFFIX}`, { ...at, timeout_ms: 30_000 });
+  const log = await cellShell(cell, "git log --oneline refs/shellfiend/base..HEAD 2>/dev/null | head -50", { ...at, timeout_ms: 15_000 });
   const files = numstat.output.trim().split("\n").filter(Boolean).map((line) => {
     const [added, removed, ...path] = line.split("\t");
     return { path: path.join("\t"), added: Number(added) || 0, removed: Number(removed) || 0 };
@@ -439,34 +571,42 @@ export async function cellDiff(cell: Cell): Promise<{ diff: string; stat: string
 }
 
 /** Commit everything in the workspace to a ref outside the branch and copy it to the host, where the workcell cannot touch it. */
-export async function checkpoint(cell: Cell, label: string): Promise<{ commit: string; label: string }> {
-  const ran = await cellShell(cell, [
-    // A workspace that began empty has no commit yet; its first checkpoint has no parent.
-    "export GIT_INDEX_FILE=$(mktemp -u)", "(git rev-parse -q --verify HEAD >/dev/null && git read-tree HEAD; true)", "git add -A . >/dev/null 2>&1",
-    `commit=$(git commit-tree $(git write-tree) $(git rev-parse -q --verify HEAD >/dev/null && echo -p HEAD) -m ${shellQuote(`checkpoint: ${label}`)})`, 'rm -f "$GIT_INDEX_FILE"',
-    "git update-ref refs/shellfiend/checkpoints/$(date +%s) $commit", "echo $commit",
-  ].join(" && "), { timeout_ms: 60_000 });
-  const commit = ran.output.trim().split("\n").pop() || "";
-  if (ran.code !== 0 || !/^[0-9a-f]{40}$/.test(commit)) throw new Error(`the checkpoint failed: ${ran.output.slice(-300)}`);
-  await exportCommit(cell, commit, `refs/checkpoints/${Date.now()}`);
-  emit("snapshot.created", `Checkpoint of ${cell.name}: ${label}`, { machine_id: cell.machine_id, cell_id: cell.id }, { commit, label });
-  return { commit, label };
+export async function checkpoint(cell: Cell, label: string): Promise<{ commit: string; label: string; more: { repo: string; folder: string; commit: string }[] }> {
+  const one = async (workspace?: Workspace): Promise<string> => {
+    const ran = await cellShell(cell, [
+      // A workspace that began empty has no commit yet; its first checkpoint has no parent.
+      "export GIT_INDEX_FILE=$(mktemp -u)", "(git rev-parse -q --verify HEAD >/dev/null && git read-tree HEAD; true)", "git add -A . >/dev/null 2>&1",
+      `commit=$(git commit-tree $(git write-tree) $(git rev-parse -q --verify HEAD >/dev/null && echo -p HEAD) -m ${shellQuote(`checkpoint: ${label}`)})`, 'rm -f "$GIT_INDEX_FILE"',
+      "git update-ref refs/shellfiend/checkpoints/$(date +%s) $commit", "echo $commit",
+    ].join(" && "), { timeout_ms: 60_000, ...(workspace ? { cwd: workspace.path } : {}) });
+    const commit = ran.output.trim().split("\n").pop() || "";
+    if (ran.code !== 0 || !/^[0-9a-f]{40}$/.test(commit)) throw new Error(`the checkpoint${workspace ? ` of ${workspace.repo_name}` : ""} failed: ${ran.output.slice(-300)}`);
+    await exportCommit(cell, commit, `refs/checkpoints/${Date.now()}`, workspace);
+    return commit;
+  };
+  const commit = await one();
+  // A checkpoint is of the full workcell: each repository more gets a commit of its own, kept with the first.
+  const more: { repo: string; folder: string; commit: string }[] = [];
+  for (const workspace of cell.more_workspaces ?? []) more.push({ repo: workspace.repo_path, folder: folderOf(workspace), commit: await one(workspace) });
+  emit("snapshot.created", `Checkpoint of ${cell.name}: ${label}`, { machine_id: cell.machine_id, cell_id: cell.id }, { commit, label, ...(more.length ? { more } : {}) });
+  return { commit, label, more };
 }
 
 /** The bare repository on the host that receives a workcell's commits. Only fetched into, never run from. */
-export function landingRepo(cell: Cell): string {
-  return join(DATA_DIR, "landing", `${cell.id}.git`);
+export function landingRepo(cell: Cell, workspace?: Workspace): string {
+  const first = !workspace || folderOf(workspace) === "work";
+  return join(DATA_DIR, "landing", first ? `${cell.id}.git` : `${cell.id}--${folderOf(workspace)}.git`);
 }
 
-export async function exportCommit(cell: Cell, commit: string, ref: string): Promise<void> {
-  const machine = machineOf(cell);
-  const inside = `/export/${cell.id}-${Date.now()}.bundle`;
-  const outside = join(DATA_DIR, "exports", `${cell.id}-out.bundle`);
-  const made = await cellShell(cell, `git update-ref refs/shellfiend/export ${commit} && git bundle create ${inside} refs/shellfiend/export >/dev/null 2>&1`, { timeout_ms: 300_000 });
+export async function exportCommit(cell: Cell, commit: string, ref: string, workspace?: Workspace): Promise<void> {
+  const machine = machineOf(cell), folder = workspace ? folderOf(workspace) : "work";
+  const inside = `/export/${cell.id}-${folder}-${Date.now()}.bundle`;
+  const outside = join(DATA_DIR, "exports", `${cell.id}-${folder}-out.bundle`);
+  const made = await cellShell(cell, `git update-ref refs/shellfiend/export ${commit} && git bundle create ${inside} refs/shellfiend/export >/dev/null 2>&1`, { timeout_ms: 300_000, ...(workspace ? { cwd: workspace.path } : {}) });
   if (made.code !== 0) throw new Error(`the Demiurge could not put the commits of the workcell in a bundle: ${made.output.slice(-300)}`);
   try {
     await dockerOk(["cp", `${machine.container}:${inside}`, outside]);
-    const landing = landingRepo(cell);
+    const landing = landingRepo(cell, workspace);
     if (!existsSync(landing)) await run("git", ["init", "-q", "--bare", landing]);
     // A bundle carries objects and refs only: no hooks, no config. Fetching it runs nothing from the workcell.
     await run("git", ["-C", landing, "fetch", "-q", "--no-tags", outside, `+refs/shellfiend/export:${ref}`]);
@@ -476,14 +616,15 @@ export async function exportCommit(cell: Cell, commit: string, ref: string): Pro
   }
 }
 
-/** Commit whatever the workcell left uncommitted and bring its branch to the host's landing repository. */
-export async function exportBranch(cell: Cell): Promise<{ commit: string; landing: string; branch: string }> {
-  if (!cell.workspace) throw new Error("this workcell has no repository");
-  await cellShell(cell, "git add -A . && (git diff --cached --quiet || git commit -q -m 'Uncommitted work at export')", { timeout_ms: 60_000 });
-  const head = (await cellShell(cell, "git rev-parse HEAD", { timeout_ms: 15_000 })).output.trim();
+/** Commit whatever the workcell left uncommitted in one repository and bring its branch to the host's landing repository. */
+export async function exportBranch(cell: Cell, workspace: Workspace | null = cell.workspace): Promise<{ commit: string; landing: string; branch: string }> {
+  if (!workspace) throw new Error("this workcell has no repository");
+  const at = { cwd: workspace.path };
+  await cellShell(cell, "git add -A . && (git diff --cached --quiet || git commit -q -m 'Uncommitted work at export')", { ...at, timeout_ms: 60_000 });
+  const head = (await cellShell(cell, "git rev-parse HEAD", { ...at, timeout_ms: 15_000 })).output.trim();
   if (!/^[0-9a-f]{40}$/.test(head)) throw new Error("the Demiurge could not read the HEAD of the workcell");
-  await exportCommit(cell, head, `refs/heads/${cell.workspace.branch}`);
-  return { commit: head, landing: landingRepo(cell), branch: cell.workspace.branch };
+  await exportCommit(cell, head, `refs/heads/${workspace.branch}`, workspace);
+  return { commit: head, landing: landingRepo(cell, workspace), branch: workspace.branch };
 }
 
 /**
@@ -508,18 +649,37 @@ export async function bringCommitInto(cell: Cell, bareRepo: string, commit: stri
 }
 
 /** Bring the workcell's branch into the user's own repository as a new branch. Nothing is checked out or merged. */
-export async function landBranch(cell: Cell): Promise<{ branch: string; commit: string }> {
-  const { commit, landing, branch } = await exportBranch(cell);
-  await run("git", ["-C", cell.workspace!.repo_path, "fetch", "-q", "--no-tags", landing, `+refs/heads/${branch}:refs/heads/${branch}`]);
-  emit("workspace.landed", `The branch ${branch} from ${cell.name} is now in ${cell.workspace!.repo_path}`, { machine_id: cell.machine_id, cell_id: cell.id }, { commit, branch });
-  return { branch, commit };
+export async function landBranch(cell: Cell, workspace: Workspace | null = cell.workspace): Promise<{ branch: string; commit: string; repo: string }> {
+  if (!workspace) throw new Error("this workcell has no repository");
+  const { commit, landing, branch } = await exportBranch(cell, workspace);
+  await run("git", ["-C", workspace.repo_path, "fetch", "-q", "--no-tags", landing, `+refs/heads/${branch}:refs/heads/${branch}`]);
+  emit("workspace.landed", `The branch ${branch} from ${cell.name} is now in ${workspace.repo_path}`, { machine_id: cell.machine_id, cell_id: cell.id }, { commit, branch, repo: workspace.repo_path });
+  return { branch, commit, repo: workspace.repo_path };
 }
 
-export async function rollback(cell: Cell, commit: string): Promise<void> {
+/** Put a workcell back to a checkpoint: the first repository to `commit`, and each other one to the commit that the checkpoint kept for it. */
+/**
+ * Git ignores the compiled files of Python, so they stay when the files are set to a different state. Python then uses
+ * an old compiled file if the source has the same size and was written in the same second. They are a cache, not work.
+ */
+export const REMOVE_COMPILED_PYTHON = "(find . -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null; true)";
+
+export async function rollback(cell: Cell, commit: string): Promise<{ commit: string; label: string; made_at: string; not_back: string[] }> {
   if (!/^[0-9a-f]{7,40}$/.test(commit)) throw new Error("that is not the id of a commit");
-  const ran = await cellShell(cell, `git read-tree -u --reset ${commit} && git clean -fdq && git reset -q`, { timeout_ms: 60_000 });
+  const back = `git read-tree -u --reset COMMIT && git clean -fdq && git reset -q && ${REMOVE_COMPILED_PYTHON}`;
+  const ran = await cellShell(cell, back.replace("COMMIT", commit), { timeout_ms: 60_000 });
   if (ran.code !== 0) throw new Error(`the rollback failed: ${ran.output.slice(-300)}`);
-  emit("snapshot.rollback", `The workspace of ${cell.name} was rolled back to the checkpoint ${commit.slice(0, 10)}`, { machine_id: cell.machine_id, cell_id: cell.id }, { commit });
+  const kept = eventsFor({ cell_id: cell.id, type_prefix: "snapshot.created", limit: 2000 }).find((event) => String((event.details as { commit?: string })?.commit ?? "").startsWith(commit));
+  const more = ((kept?.details as { more?: { repo: string; folder: string; commit: string }[] })?.more ?? []);
+  const notBack: string[] = [];
+  for (const workspace of cell.more_workspaces ?? []) {
+    const then = more.find((one) => one.folder === folderOf(workspace));
+    if (!then) { notBack.push(workspace.repo_name); continue; }
+    const also = await cellShell(cell, back.replace("COMMIT", then.commit), { timeout_ms: 60_000, cwd: workspace.path });
+    if (also.code !== 0) throw new Error(`the rollback of ${workspace.repo_name} failed: ${also.output.slice(-300)}`);
+  }
+  emit("snapshot.rollback", `The workspace of ${cell.name} was rolled back to the checkpoint ${commit.slice(0, 10)}${notBack.length ? `. ${notBack.join(", ")} came after that checkpoint and did not change` : ""}`, { machine_id: cell.machine_id, cell_id: cell.id }, { commit });
+  return { commit, label: String((kept?.details as { label?: string })?.label ?? ""), made_at: kept?.time ?? "", not_back: notBack };
 }
 
 export async function machineStats(machine: Machine): Promise<{ cpu_percent: number; memory_mb: number; pids: number; by_user: Record<string, { cpu: number; memory_mb: number; processes: number }> }> {
@@ -541,19 +701,46 @@ export async function machineStats(machine: Machine): Promise<{ cpu_percent: num
 }
 
 /** A new workcell on the same machine that starts from where this one is now, with its own goal. */
-export async function forkCell(cell: Cell, goal: string, name?: string): Promise<Cell> {
+/**
+ * Copy the files of one workcell that its repositories do not hold into another: the files that git ignores (installed
+ * packages, build output) and the files outside the repositories. The repositories themselves came by git before this.
+ * The two can be on different machines, so the files go through this computer as a stream.
+ */
+export async function copyTheOtherFiles(from: Cell, to: Cell): Promise<void> {
+  const source = machineOf(from), target = machineOf(to);
+  // Not copied: what the Demiurge wrote for the one agent (its token, its git identity), and the history of each repository.
+  const leftOut = [".shellfiend", ".gitconfig", ...workspacesOf(to).map((workspace) => `${folderOf(workspace)}/.git`)].map((path) => `--exclude=./${path}`).join(" ");
+  const out = `docker exec -u root ${shellQuote(source.container)} tar -C /home/${from.unix_user} ${leftOut} -cf - .`;
+  const into = `docker exec -i -u root ${shellQuote(target.container)} tar -C /home/${to.unix_user} -xf -`;
+  await run("bash", ["-c", `set -o pipefail; ${out} | ${into}`], { timeout: 1800_000, maxBuffer: 16 * 1024 * 1024 });
+  const owned = await execIn(target.container, ["bash", "-c", `chown -R -h ${to.unix_user}:${to.unix_user} /home/${to.unix_user} && chmod 700 /home/${to.unix_user}`], { user: "root", timeout_ms: 600_000 });
+  if (owned.code !== 0) throw new Error(owned.output.slice(-300));
+}
+
+/**
+ * Make a copy of a workcell for a different goal. The copy has each repository as it is at this moment, the other
+ * files of the home folder, and the same boundary. `other_files` says if the files that git does not hold came also.
+ */
+export async function forkCell(cell: Cell, goal: string, name?: string): Promise<Cell & { other_files: boolean }> {
   if (!cell.workspace) throw new Error("only a workcell with a repository can be forked");
   const saved = await checkpoint(cell, `fork point for: ${goal.slice(0, 60)}`);
-  return createCell({
+  const fork = await createCell({
     machine_id: cell.machine_id, name: name || `${cell.name}-fork`, goal, model: cell.model, capabilities: { ...cell.capabilities }, exactly_these_capabilities: true, credentials: [...cell.credentials],
-    who_decides: { ...cell.who_decides }, group: cell.group, open_repositories: [...cell.open_repositories], memory: cell.memory,
+    who_decides: { ...cell.who_decides }, group: cell.group, persona: cell.persona ?? null, skills: [...(cell.skills ?? [])], open_repositories: [...cell.open_repositories], memory: cell.memory,
     limits: { ...cell.limits }, parent_cell: cell.id, from: { bare_repo: landingRepo(cell), ref: saved.commit, workspace: cell.workspace },
+    // Each other repository starts from its commit of the same checkpoint.
+    more_from: (cell.more_workspaces ?? []).flatMap((workspace) => { const at = saved.more.find((one) => one.repo === workspace.repo_path); return at ? [{ bare_repo: landingRepo(cell, workspace), ref: at.commit, workspace }] : []; }),
   });
+  const otherFiles = await copyTheOtherFiles(cell, fork).then(() => true, (error) => {
+    emit("workspace.note", `The fork ${fork.name} has the repositories of ${cell.name}, but the other files did not come: ${String(error?.message || error).slice(0, 200)}`, { machine_id: fork.machine_id, cell_id: fork.id });
+    return false;
+  });
+  return Object.assign(fork, { other_files: otherFiles });
 }
 
 /** Remove an ended workcell's Unix user and files from its machine, and its record. Its landed branches and events stay. */
 export async function removeCell(cell: Cell): Promise<void> {
-  if (["running", "waiting", "paused"].includes(cell.state)) throw new Error("kill the workcell before you remove it");
+  if (["running", "waiting", "paused"].includes(cell.state)) throw new Error("kill the agent before you remove it");
   // The helpers of a workcell work on its files, so they go with it.
   for (const helper of helpersIn(cell)) {
     if (["running", "waiting", "paused"].includes(helper.state)) throw new Error(`kill the helper ${helper.name} before you remove ${cell.name}`);
@@ -569,13 +756,13 @@ export async function removeCell(cell: Cell): Promise<void> {
     else if (channel.cells.includes(cell.id)) channels.save({ ...channel, cells: channel.cells.filter((id) => id !== cell.id) });
   }
   cells.drop(cell.id);
-  emit("cell.removed", `The workcell ${cell.name} was removed`, { machine_id: cell.machine_id, cell_id: cell.id });
+  emit("cell.removed", cell.in_workcell_of ? `${cell.name} was removed` : `${cell.name} and its workcell were removed`, { machine_id: cell.machine_id, cell_id: cell.id });
   // A machine that a workcell stood up for this one has no other use once it is empty.
   if (machine?.stood_up_by_cell && machine.state === "running" && cellsOf(machine.id).length === 0) await destroyMachine(machine);
 }
 
-/** At start, mark machines whose containers are gone, and end workcells that were mid-run when the control plane stopped. */
-export async function reconcile(): Promise<void> {
+/** At start, mark machines whose containers are gone, and give back the agents that were at work when the Demiurge stopped. */
+export async function reconcile(): Promise<Cell[]> {
   for (const machine of machines.all()) {
     if (machine.state === "stopped" || machine.state === "failed") continue;
     const seen = await docker(["inspect", machine.container, "--format", "{{.State.Running}}"]);
@@ -587,9 +774,14 @@ export async function reconcile(): Promise<void> {
       await attachProxy(machine.network_name).catch(() => {});
     }
   }
+  // An agent that was at work or waited for the user continues: its conversation and its files are kept. An agent on
+  // a machine that is gone cannot continue, and a paused agent stays stopped until the user tells it to continue.
+  const toContinue: Cell[] = [];
   for (const cell of cells.all()) {
-    if (["running", "waiting", "paused"].includes(cell.state)) {
-      setCellState(cell, "failed", `The workcell ${cell.name} stopped its work because the Demiurge started again`, { waiting_on: null });
-    }
+    if (!["running", "waiting", "paused"].includes(cell.state)) continue;
+    const machineRuns = machines.get(cell.machine_id)?.state === "running";
+    if (machineRuns && cell.state !== "paused" && !cell.extension_id) { cell.waiting_on = null; cells.save(cell); toContinue.push(cell); }
+    else setCellState(cell, "failed", machineRuns ? `${cell.name} was paused when the Demiurge started again. Tell it to continue` : `${cell.name} stopped its work because its machine does not run`, { waiting_on: null });
   }
+  return toContinue;
 }

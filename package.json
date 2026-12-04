@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Shellfiend: Doomroom Overdrive. A visual control plane for agentic work.",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/main.ts",
     "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 \"tests/*.test.ts\"",
@@ -13,6 +15,7 @@
   },
   "dependencies": {
     "dockerode": "^4.0.2",
+    "undici": "^7.30.2",
     "ws": "^8.18.0"
   },
   "devDependencies": {

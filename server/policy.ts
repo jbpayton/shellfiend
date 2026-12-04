@@ -194,7 +194,7 @@ export function capabilityMap(machine: Machine, cell: Cell, capabilityInfo: (nam
       ...(where && (gate === "cleared" || gate === "approval" || (gate !== configured && !cell.task_grants.includes(key))) ? { rule_set: where } : {}) };
   };
   entries.push({ label: "Shell inside the machine", gate: "free", detail: `It runs as ${cell.unix_user}, a Unix user ${machine.cells_have_root ? "with sudo" : "without root"}.`, source: "machine" });
-  entries.push({ label: "Change files in its own clone", gate: "free", detail: cell.workspace ? `${cell.workspace.path} (clone of ${cell.workspace.repo_name}, branch ${cell.workspace.branch})` : `/home/${cell.unix_user}/work`, source: "workspace" });
+  entries.push({ label: "Change files in its own clone", gate: "free", detail: [cell.workspace ? `${cell.workspace.path} (clone of ${cell.workspace.repo_name}, branch ${cell.workspace.branch})` : `/home/${cell.unix_user}/work`, ...(cell.more_workspaces ?? []).map((more) => `${more.path} (clone of ${more.repo_name}, branch ${more.branch})`)].join("; "), source: "workspace" });
   entries.push({ label: "Start local services and processes", gate: "free", detail: "Only this machine can reach them.", source: "machine" });
   entries.push({ label: "Change the user's own copy of the repository", gate: "never", detail: "The workcell has a clone. Its commits reach the host only when the user lands the branch.", source: "workspace" });
   const webOpen = !["none", "localhost_only"].includes(net.profile);
@@ -239,7 +239,7 @@ export function capabilityMap(machine: Machine, cell: Cell, capabilityInfo: (nam
   // neither held, the six are one row here instead of six.
   const standsUpNone = !everyCapability.some((name) => name.startsWith("workcell.stand_up_") && name in cell.capabilities);
   if (standsUpNone && everyCapability.some((name) => name.startsWith("workcell.stand_up_"))) {
-    entries.push({ label: "Make workcells of its own", gate: "never", detail: "This workcell cannot do this. You can let it make workcells beside it on its machine, on machines of their own, or both.", source: "workcells of its own" });
+    entries.push({ label: "Start agents with workcells of their own", gate: "never", detail: "The agent cannot do this. You can let it start agents with workcells of their own on its machine, on machines of their own, or both.", source: "workcells of its own" });
   }
   for (const name of everyCapability) {
     if (standsUpNone && name.startsWith("workcell.")) continue;
@@ -287,11 +287,12 @@ export function posture(machine: Machine, cell: Cell): Posture {
   const webOpen = !["none", "localhost_only"].includes(net.profile);
   const privateData: string[] = [];
   if (cell.workspace) privateData.push(`the source of ${cell.workspace.repo_name}`);
+  for (const more of cell.more_workspaces ?? []) privateData.push(`the source of ${more.repo_name}`);
   const others = machine.cells_have_root ? "the files of other workcells on this machine (workcells have root here)" : "";
   if (others) privateData.push(others);
   const untrusted: string[] = [];
   if (webOpen) untrusted.push(net.profile === "approved_domains" ? "pages from approved domains" : net.profile === "package_registries_via_proxy" ? "package contents" : "any public web page");
-  if (cell.workspace) untrusted.push("the repository's own contents");
+  if (cell.workspace || cell.more_workspaces?.length) untrusted.push((cell.workspace ? 1 : 0) + (cell.more_workspaces?.length ?? 0) > 1 ? "the contents of its repositories" : "the repository's own contents");
   const out: string[] = [];
   if (webOpen) {
     if (net.gates.web_read !== "never") out.push("request URLs and query strings (reads)");

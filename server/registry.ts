@@ -84,7 +84,7 @@ export function ensureDefaults(): void {
   if (models.all().length === 0) {
     models.save({
       id: "local", provider: "openai_compatible", base_url: process.env.SHELLFIEND_MODEL_URL || "http://127.0.0.1:8090/v1",
-      model: process.env.SHELLFIEND_MODEL || "qwen/qwen3.8-27b", key_credential: "", context_tokens: 65536,
+      model: process.env.SHELLFIEND_MODEL || "qwen/qwen3.8-27b", key_credential: "", context_tokens: 0,
       extra_body: { chat_template_kwargs: { enable_thinking: false } },
     });
   }
@@ -106,8 +106,29 @@ export function ensureDefaults(): void {
   }
 }
 
-/** How many workcells a workcell and the ones it stands up may stand up in all, unless the user says another number. */
+/**
+ * The tokens that an agent and all the agents that it started used, together. The token limit of an agent is for this
+ * sum: to start an agent is a different way to do the same work, so its tokens are tokens of that work.
+ */
+export function tokensOfItsTeam(cell: Cell): number {
+  const of = (one: Cell) => one.usage.prompt_tokens + one.usage.completion_tokens;
+  return of(cell) + stoodUpBy(cell).reduce((sum, other) => sum + of(other), 0);
+}
+
+/** How many workcells that a workcell and the ones under it stood up can work at one time, unless the user says another number. */
 export const DEFAULT_MAX_WORKCELLS_STOOD_UP = 4;
+
+/** The limit of tokens that a paid model gets when nobody gives one, for an agent and the agents that it starts, together. */
+export const DEFAULT_TOKENS_FOR_A_MODEL_THAT_COSTS_MONEY = 4_000_000;
+
+/** Whether the endpoint of a model is the user's own: on this computer or at an address of a private network. Tokens there cost no money. */
+export function theEndpointIsTheUsersOwn(model: ModelConfig | undefined): boolean {
+  let host = ""; try { host = new URL(model?.base_url ?? "").hostname; } catch { return false; }
+  return host === "localhost" || host === "::1" || host === "[::1]" || host.endsWith(".local") || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
+}
+
+/** The limit of tokens when nobody gives one. Zero is no limit: a limit is for the control of cost, and the user's own endpoint has none. */
+export const tokenLimitWhenNoneIsGiven = (modelId: string): number => (theEndpointIsTheUsersOwn(models.get(modelId || "local")) ? 0 : DEFAULT_TOKENS_FOR_A_MODEL_THAT_COSTS_MONEY);
 
 /** The deciding agent that looks at a "cleared" request nobody else was given. It can be edited, not removed. */
 export const DEFAULT_DECIDING_AGENT = "reviewer";

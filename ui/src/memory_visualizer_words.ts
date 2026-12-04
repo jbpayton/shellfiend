@@ -28,9 +28,9 @@ export const WORDS_CHANGED: [string, string][] = [
   ['"The night yielded"', '"The pass stopped to let other work run"'],
   ['"Recall, capture, the night and the dashboard\'s graph"', '"Recall, capture, the consolidation pass and the graph"'],
   ['"This Hermes version has no settings API for plugins."', '"The Demiurge could not read the settings of this store."'],
-  ['"Saved. New conversations and tonight\'s run use it; this dashboard already does."', '"Saved. This page and the next consolidation pass use the new settings. A workcell uses them from its next message."'],
-  ['"The same settings as Plugins → Sophia in Hermes, and `hermes memory setup`. New conversations and the next night pick up a change; this dashboard does at once."', '"These are the settings of this store only. This page uses a change immediately. A workcell uses it from its next message, and a consolidation pass from its next start."'],
-  ['"This tab reads Sophia\'s store for the active profile. Set memory.provider to sophia and talk for a while."', '"The store is empty. Attach it to a workcell, or put a note into it on the Search tab."'],
+  ['"Saved. New conversations and tonight\'s run use it; this dashboard already does."', '"Saved. This page and the next consolidation pass use the new settings. An agent uses them from its next message."'],
+  ['"The same settings as Plugins → Sophia in Hermes, and `hermes memory setup`. New conversations and the next night pick up a change; this dashboard does at once."', '"These are the settings of this store only. This page uses a change immediately. An agent uses it from its next message, and a consolidation pass from its next start."'],
+  ['"This tab reads Sophia\'s store for the active profile. Set memory.provider to sophia and talk for a while."', '"The store is empty. Attach it to an agent, or put a note into it on the Search tab."'],
 ];
 
 /** The views of the engine that are about the Hermes agent and not about the store. They are taken out of the list. */

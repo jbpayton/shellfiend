@@ -54,8 +54,8 @@ export function EventBrowser({ cellId, withScope }: { cellId?: string; withScope
         <div className="row">
           {withScope && (
             <>
-              <select className="input small" value={cell} onChange={(e) => setCell(e.target.value)} aria-label="workcell">
-                <option value="">Every workcell</option>
+              <select className="input small" value={cell} onChange={(e) => setCell(e.target.value)} aria-label="agent">
+                <option value="">Every agent</option>
                 {cells.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
               <select className="input small" value={machine} onChange={(e) => { setMachine(e.target.value); setCell(""); }} aria-label="machine">

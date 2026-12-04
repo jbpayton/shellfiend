@@ -35,9 +35,9 @@ const run = promisify(execFile);
 
 export type KindOfStore = "notes" | MemoryStore["kind"];
 export const KINDS_OF_STORE: { kind: KindOfStore; name: string; in_words: string }[] = [
-  { kind: "notes", name: "Notes", in_words: "Short notes that you and the workcells write. One note holds one fact. A workcell reads all the notes of the store at one time." },
-  { kind: "associative", name: "Associative memory", in_words: "Keeps what was said and done, word for word, and finds the lines that relate to a question. It can keep the work of a workcell without a tool call, and it can give related lines to a workcell with each message." },
-  { kind: "folder_of_markdown_files", name: "Folder of markdown files", in_words: "A folder on this computer, for example an Obsidian vault. Workcells list, search, read and write the markdown files in it." },
+  { kind: "notes", name: "Notes", in_words: "Short notes that you and the agents write. One note holds one fact. An agent reads all the notes of the store at one time." },
+  { kind: "associative", name: "Associative memory", in_words: "Keeps what was said and done, word for word, and finds the lines that relate to a question. It can keep the work of an agent without a tool call, and it can give related lines to an agent with each message." },
+  { kind: "folder_of_markdown_files", name: "Folder of markdown files", in_words: "A folder on this computer, for example an Obsidian vault. Agents list, search, read and write the markdown files in it." },
 ];
 const KIND_NAME = Object.fromEntries(KINDS_OF_STORE.map((entry) => [entry.kind, entry.name])) as Record<KindOfStore, string>;
 
@@ -87,7 +87,7 @@ function viewOfNotes(entry: { scope: string; in_words: string; notes: number }):
   const attached = cells.all().filter((cell) => cell.memory.reads.includes(entry.scope) || cell.memory.writes.includes(entry.scope))
     .map((cell) => ({ cell_id: cell.id, cell_name: cell.name, state: cell.state, tools: cell.memory.writes.includes(entry.scope) ? "read_and_write" as const : "read" as const, captures: false, injects: false }));
   const name = entry.scope === USER_SCOPE ? "Your notes" : entry.scope.startsWith("repo:") ? `Notes of the repository ${entry.scope.slice(5).split("/").pop()}` : entry.scope;
-  return { id: NOTES + entry.scope, kind: "notes", kind_name: KIND_NAME.notes, name, in_words: entry.scope === USER_SCOPE ? "Only you write these notes. Workcells read them." : entry.scope.startsWith("repo:") ? `Notes about the repository at ${entry.scope.slice(5)}.` : "Notes with a name.",
+  return { id: NOTES + entry.scope, kind: "notes", kind_name: KIND_NAME.notes, name, in_words: entry.scope === USER_SCOPE ? "Only you write these notes. Agents read them." : entry.scope.startsWith("repo:") ? `Notes about the repository at ${entry.scope.slice(5)}.` : "Notes with a name.",
     created_at: null, created_by: null, scope: entry.scope, holds: `${entry.notes} ${entry.notes === 1 ? "note" : "notes"}`, can_capture: false, can_inject: false,
     can_be_removed: entry.scope !== USER_SCOPE && !entry.scope.startsWith("repo:"), attached };
 }
@@ -126,7 +126,7 @@ interface Place { dir: string; history?: string }
 const placeOf = (store: MemoryStore): Place => store.kind === "associative" ? { dir: join(MEMORY_STORES_DIR, store.id) } : { dir: store.folder!, history: join(MEMORY_STORES_DIR, store.id, "history.git") };
 
 async function git(place: Place, args: string[], author?: Writer): Promise<string> {
-  const name = !author ? "the Demiurge" : author === "user" ? "the user" : `workcell ${author.name}`;
+  const name = !author ? "the Demiurge" : author === "user" ? "the user" : `agent ${author.name}`;
   const email = !author ? "control-plane@shellfiend.invalid" : author === "user" ? "user@shellfiend.invalid" : `${author.id}@workcell.shellfiend.invalid`;
   const base = place.history ? ["--git-dir", place.history, "--work-tree", place.dir] : [];
   const { stdout } = await run("git", [...base, "-c", "commit.gpgsign=false", "-c", "core.quotepath=false", ...args], {
@@ -417,7 +417,7 @@ export function withToolsOfItsStores(cell: Pick<Cell, "capabilities" | "memory">
 /** Attach a store to a workcell, or change what the workcell gets from it. */
 export function attachStore(cellId: string, storeId: string, given: Record<string, unknown> = {}, by: Writer = "user"): Cell["memory"] {
   const cell = cells.get(cellId);
-  if (!cell) throw new Error("there is no such workcell");
+  if (!cell) throw new Error("there is no such agent");
   if (storeId.startsWith(NOTES)) {
     const scope = checkScope(storeId.slice(NOTES.length)), tools = given.tools === undefined ? "read_and_write" : String(given.tools);
     if (!TOOL_LEVELS.includes(tools as MemoryStoreAttachment["tools"])) throw new Error('"tools" must be none, read or read_and_write');
@@ -444,7 +444,7 @@ export function attachStore(cellId: string, storeId: string, given: Record<strin
 export function detachStore(cellId: string, storeId: string): Cell["memory"] {
   if (storeId.startsWith(NOTES)) return attachStore(cellId, storeId, { tools: "none" });
   const cell = cells.get(cellId);
-  if (!cell) throw new Error("there is no such workcell");
+  if (!cell) throw new Error("there is no such agent");
   const store = memoryStores.get(storeId);
   cell.memory = { ...cell.memory, stores: attachmentsOf(cell).filter((a) => a.store !== storeId) };
   withToolsOfItsStores(cell);
@@ -811,7 +811,7 @@ export async function linesFromItsStores(cell: Cell, message: string): Promise<s
       // The engine's own heading names the product it was written for. Here the store has a name of its own.
       if (text?.trim()) parts.push(text.trim().replace(/^Sophia memory — /, `From the memory store "${store.name}": `));
     } catch (error) {
-      emit("memory_store.injection_failed", `The memory store "${store.name}" gave no lines for a message to ${cell.name}: ${String((error as Error).message).slice(0, 200)}. The workcell continued without them.`, { machine_id: cell.machine_id, cell_id: cell.id }, { store: store.id });
+      emit("memory_store.injection_failed", `The memory store "${store.name}" gave no lines for a message to ${cell.name}: ${String((error as Error).message).slice(0, 200)}. The agent continued without them.`, { machine_id: cell.machine_id, cell_id: cell.id }, { store: store.id });
     }
   }
   return parts.join("\n\n");

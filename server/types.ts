@@ -39,6 +39,8 @@ export interface Machine {
   created_at: string;
   next_uid: number;
   error?: string;
+  /** The Docker runtime that the machine was made with, when it is not the standard one of Docker. */
+  runtime?: string;
   /** Set on a machine that exists only to run one installed extension. */
   extension_id?: string;
   /** Set on a machine that a workcell stood up for a workcell of its own: the id of the workcell that asked. */
@@ -88,6 +90,11 @@ export interface Cell {
   uid: number;
   proxy_token: string;
   workspace: Workspace | null;
+  /**
+   * A workcell can hold more than one repository. The first is in `workspace`, in the folder "work". Each other one
+   * is here, in a folder of its own beside "work", with its own branch, its own diff and its own landing.
+   */
+  more_workspaces?: Workspace[];
   model: string;
   /** Gate for each capability this workcell may request. A capability that is absent is denied. */
   capabilities: Record<string, GateLevel>;
@@ -107,19 +114,37 @@ export interface Cell {
   memory: { reads: string[]; writes: string[]; stores?: MemoryStoreAttachment[] };
   /** max_workcells_stood_up counts every workcell this one stands up and every one those stand up in turn. It only means something on a workcell that holds a capability to stand workcells up. */
   limits: {
-    /** 0 is no limit, and that is what a workcell starts with: a turn is not a measure that the user cares about. */
+    /**
+     * For turns and minutes, 0 is no limit, and that is what a workcell starts with. A turn is not a measure that the
+     * user cares about, and minutes go by while agents wait for the same model. The limit of an agent is its tokens.
+     */
     max_turns: number; max_minutes: number; max_tokens: number; max_workcells_stood_up: number;
     /** Tokens for this agent and all the agents under it together. Absent is no such limit. */
     max_tokens_with_helpers?: number;
+    /** For a persistent agent: the tokens that it can use on one day. Absent or 0 is no such limit. */
+    max_tokens_per_day?: number;
   };
   state: CellState;
   status_line: string;
   waiting_on: string | null;
-  usage: { turns: number; prompt_tokens: number; completion_tokens: number; upload_bytes: number; download_bytes: number; requests: number };
-  tests: { command: string; passed: boolean | null; summary: string; at: string } | null;
+  usage: { turns: number; prompt_tokens: number; /** The part of prompt_tokens that the endpoint took from its cache. */ cached_prompt_tokens?: number; completion_tokens: number; upload_bytes: number; download_bytes: number; requests: number };
+  /**
+   * The last test run. `chosen_by` says who chose the command: the agent can choose a narrow one, the user sets the
+   * test command of a repository. `runs` has one entry for each repository when the commands of repositories ran.
+   */
+  tests: { command: string; passed: boolean | null; summary: string; at: string; chosen_by?: "the agent" | "the user";
+    /** When the command failed, the Demiurge runs it on the files as they were at the start also: did it fail before the agent? */
+    failed_at_the_start?: boolean; summary_at_the_start?: string;
+    runs?: { repository: string; command: string; passed: boolean | null; summary: string; failed_at_the_start?: boolean; summary_at_the_start?: string }[] } | null;
   result: string | null;
   created_at: string;
   started_at: string | null;
+  /** A persistent agent: when the work in hand is done it rests, and the next signal starts it again. Its limits of tokens and minutes are for one piece of work. */
+  stays?: boolean;
+  /** The tokens that the agent used on one day, for the limit of a persistent agent for one day. */
+  tokens_of_the_day?: { day: string; tokens: number };
+  /** The minutes that the agent worked, in all its runs together. The limit of minutes is measured against this. */
+  minutes_worked?: number;
   ended_at: string | null;
   /** The workcell whose state this one started from (a fork, or a workcell stood up with its parent's work). */
   parent_cell: string | null;
@@ -131,6 +156,10 @@ export interface Cell {
    * are its own, and both users are in one group that owns the workspace.
    */
   in_workcell_of?: string | null;
+  /** The id of the persona of the agent in the library, if it has one. */
+  persona?: string | null;
+  /** The ids of the skills in the library that are attached to the agent. */
+  skills?: string[];
   /** Set on the Unix user that runs an extension's code. Such a cell has no agent. */
   extension_id?: string;
   /** The browser context this workcell has open, if any. */
@@ -151,6 +180,19 @@ export interface Gateway {
   state?: string;
 }
 
+/** A code that the user sends from Telegram to make one chat the chat of a channel. It is good one time and for a short time. */
+export interface TelegramSignUp {
+  credential: string;
+  /** The user name of the bot, from Telegram. */
+  bot: string;
+  code: string;
+  /** The link that opens the bot in Telegram and sends the code. The cockpit shows it as a code to scan. */
+  link: string;
+  expires_at: string;
+  /** How many times a chat sent a code that was not this code. */
+  wrong: number;
+}
+
 /** A named place where agents, the user and gateways post messages. Each member gets what the others post. */
 export interface Channel {
   id: string;
@@ -158,6 +200,10 @@ export interface Channel {
   /** The ids of the workcells whose agents are on the channel. */
   cells: string[];
   gateways: Gateway[];
+  /** The Demiurge listens on this channel: it answers what a person posts there. */
+  demiurge?: boolean;
+  /** Set while the user connects a Telegram chat with a code: the chat that sends the code becomes the chat of the channel. */
+  telegram_sign_up?: TelegramSignUp;
   /** Set on the channel that Shellfiend makes for an agent and its helpers: the id of that agent. */
   team_of?: string | null;
   made_by: string;
@@ -168,7 +214,7 @@ export interface ChannelPost {
   channel: string;
   n: number;
   at: string;
-  from: { kind: "user" | "cell" | "gateway"; id: string; name: string };
+  from: { kind: "user" | "cell" | "gateway" | "demiurge"; id: string; name: string };
   text: string;
 }
 
@@ -282,7 +328,12 @@ export interface ModelConfig {
   model: string;
   /** Name of a stored credential holding the API key, or empty for none. */
   key_credential: string;
+  /** The context of the model in tokens. 0: the Demiurge asks the endpoint, at each start of an agent and while it works, so that a change at the endpoint is used with no change here. */
   context_tokens: number;
+  /** The most tokens of one reply. Not set: the part of the context that stays free before the conversation is made shorter. For an endpoint that permits less. */
+  reply_tokens?: number;
+  /** How many requests the endpoint gets at the same time. 0 is no limit. Not set: what the endpoint says it has room for; if it does not say, one for an endpoint on this computer and no limit for others. */
+  requests_at_a_time?: number;
   extra_body: Record<string, unknown>;
   /** Headers added to each request. "{key}" in a value is replaced by the key, and then the key is sent there only. */
   extra_headers?: Record<string, string>;

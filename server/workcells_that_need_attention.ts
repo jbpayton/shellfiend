@@ -11,9 +11,10 @@
 // What leaves this computer in an alert is a sentence the control plane wrote from its own records, and a link to the
 // workcell in the cockpit. Text an agent wrote (a goal, a summary, a question, what it was sending) stays in the cockpit.
 import { spawn as startProcess } from "node:child_process";
+import { requestsInLine } from "./agent/providers.ts";
 import type { Cell, EventRecord, QuestionForTheUser } from "./types.ts";
 import { emit, eventsFor, get, list, now, onEvent, put } from "./store.ts";
-import { announceChange, approvals, cells } from "./registry.ts";
+import { announceChange, approvals, cells, tokensOfItsTeam } from "./registry.ts";
 import { keyInWords } from "./deciders.ts";
 import { onLive } from "./live.ts";
 import { whereTheCockpitIs } from "./the_cockpit_on_other_devices.ts";
@@ -26,7 +27,7 @@ export const URGENCY_IN_WORDS: Record<Urgency, string> = { now: "waits for you",
 export interface ReasonForAttention {
   /** The same for as long as this reason lasts, so it is raised once. */
   key: string;
-  kind: "waiting_for_your_decision" | "asks_for_you" | "failed" | "finished" | "quiet" | "repeating_itself" | "nearly_out" | "refused_at_the_boundary";
+  kind: "waiting_for_your_decision" | "asks_for_you" | "failed" | "finished" | "quiet" | "repeating_itself" | "only_reads" | "nearly_out" | "refused_at_the_boundary";
   urgency: Urgency;
   since: string;
   /** Written by the control plane; follows the workcell's name. */
@@ -39,7 +40,7 @@ export interface ReasonForAttention {
 
 /** From which urgency on a way tells the user. "now" is only what waits on them; "when_you_can" is everything. */
 export type Tell = "off" | Urgency;
-export const TELL_IN_WORDS: Record<Tell, string> = { off: "never", now: "only when a workcell waits for you", soon: "also when one has a problem", when_you_can: "also when one is finished" };
+export const TELL_IN_WORDS: Record<Tell, string> = { off: "never", now: "only when an agent waits for you", soon: "also when one has a problem", when_you_can: "also when one is finished" };
 export type FormatOfAPost = "json" | "ntfy" | "slack" | "discord";
 export const FORMATS_OF_A_POST: FormatOfAPost[] = ["json", "ntfy", "slack", "discord"];
 export interface WaysToBeTold {
@@ -187,13 +188,26 @@ interface Seen {
   onset: Map<string, string>;
 }
 const beginsARun = (event: EventRecord): boolean => event.type === "cell.running" && event.details.from !== "waiting" && event.details.from !== "paused";
+/** How many commands in a row (but for three) only read before the workcell is marked. */
+const READS_ONLY_OF_THE_LAST = 30;
+const READERS = new Set(["cat", "sed", "head", "tail", "grep", "rg", "ls", "wc", "find", "pwd", "echo", "awk", "sort", "uniq", "cut", "tr", "nl", "less", "file", "stat", "tree", "true"]);
+/** Whether a command only reads, by its form: each part is a command that reads, and nothing is written to a file. */
+export function onlyReads(command: string): boolean {
+  if (/(^|[^0-9&>])>{1,2}\s*(?!\/dev\/null|&)\S/.test(command) || /\b(tee|sed\s+(-[a-zA-Z]*i|--in-place)|rm|mv|cp|mkdir|touch|git\s+(add|commit|checkout|reset|stash|merge|rebase|apply|rm|mv))\b/.test(command)) return false;
+  const parts = command.split(/&&|\|\||[;|\n]/).map((part) => part.trim().replace(/^[({]\s*/, "")).filter(Boolean);
+  return parts.length > 0 && parts.every((part) => {
+    const [first, second] = part.split(/\s+/);
+    return first === "cd" || READERS.has(first) || (first === "git" && ["status", "log", "diff", "show", "branch", "ls-files", "rev-parse"].includes(second ?? ""));
+  });
+}
+
 const seen = new Map<string, Seen>();
 
 function seenOf(cell: Cell): Seen {
   let known = seen.get(cell.id);
   if (!known) {
     // First look at this workcell since the control plane started: read back what the log has.
-    const events = eventsFor({ cell_id: cell.id, limit: 60 }).filter((event) => !event.type.startsWith("attention."));
+    const events = eventsFor({ cell_id: cell.id, limit: 120 }).filter((event) => !event.type.startsWith("attention."));
     const last = events.at(-1);
     known = {
       last_sign: last ? Date.parse(last.time) : Date.parse(cell.started_at ?? cell.created_at),
@@ -258,13 +272,19 @@ export function reasonsFor(cell: Cell, at = Date.now()): ReasonForAttention[] {
   if (asked) reasons.push({ key: `asks_for_you:${asked.id}`, kind: "asks_for_you", urgency: "now", since: asked.asked_at,
     says: cell.state === "waiting" && cell.waiting_on === asked.id ? "asks for you, and waits for the answer" : "asks for you", detail: asked.question, can_be_marked_seen: false });
 
+  // Its agent told the user something that needs no answer. It stays until the user marks it as seen.
+  for (const note of list<{ id: string; cell_id: string; text: string; at: string }>("note_for_the_user")) {
+    if (note.cell_id === cell.id) reasons.push({ key: `tells_you:${note.id}`, kind: "finished", urgency: "soon", since: note.at, says: "tells you", detail: note.text, can_be_marked_seen: true });
+  }
+
   // A workcell that another workcell stood up reports to that workcell, which reads how it ended.
   if (!cell.stood_up_by && cell.ended_at && (cell.state === "failed" || cell.state === "finished")) {
     const testsFail = cell.tests?.passed === false;
     if (cell.state === "failed") {
       const why = eventsFor({ cell_id: cell.id, type_prefix: "cell.failed", limit: 1 }).at(-1)?.summary ?? "";
       reasons.push({ key: `failed:${cell.ended_at}`, kind: "failed", urgency: "soon", since: cell.ended_at, says: "failed", detail: why, can_be_marked_seen: true });
-    } else {
+    } else if (!cell.stays) {
+      // A persistent agent rests after each piece of work. That is not news; when it needs the user it asks or posts.
       reasons.push({ key: `finished:${cell.ended_at}`, kind: "finished", urgency: "when_you_can", since: cell.ended_at,
         says: testsFail ? "finished, and its tests fail" : "finished", detail: cell.result ?? "", can_be_marked_seen: true });
     }
@@ -272,8 +292,12 @@ export function reasonsFor(cell: Cell, at = Date.now()): ReasonForAttention[] {
 
   // Quiet: running, and nothing from it. A workcell that waits for the ones it stood up, or for the user's answer, is quiet on purpose.
   const waitsForItsOwn = !!known.command && /\b(workcell\.results|user\.ask)\b/.test(known.command.text);
+  // An agent whose request is with its model is not quiet: it waits for its turn in the line, or the model writes its
+  // reply, and a long reply on a slow model takes long. A model that does not answer at all ends the request after the
+  // time for one reply, and then the agent is shown as one that waits for its model.
+  const waitsInTheLine = requestsInLine().some((request) => request.cell_id === cell.id);
   const quietFor = at - known.last_sign;
-  const quietSince = lasting("quiet", cell.state === "running" && !waitsForItsOwn && quietFor >= ways.quiet_minutes * 60_000);
+  const quietSince = lasting("quiet", cell.state === "running" && !waitsForItsOwn && !waitsInTheLine && quietFor >= ways.quiet_minutes * 60_000);
   if (quietSince) reasons.push({ key: `quiet:${quietSince}`, kind: "quiet", urgency: "soon", since: quietSince,
     says: `showed nothing for ${minutesIn(quietFor)}${known.command ? ", during one command" : ", and waits for its model"}`,
     detail: known.command ? `$ ${known.command.text.slice(0, 300)}` : "", can_be_marked_seen: true });
@@ -283,13 +307,22 @@ export function reasonsFor(cell: Cell, at = Date.now()): ReasonForAttention[] {
   if (repeatingSince) reasons.push({ key: `repeating_itself:${repeatingSince}`, kind: "repeating_itself", urgency: "soon", since: repeatingSince,
     says: `ran the same command ${times} times in a row`, detail: `$ ${lastOnes[0].slice(0, 300)}`, can_be_marked_seen: true });
 
-  const minutesUsed = known.run_started && !cell.ended_at ? (at - known.run_started) / 60_000 : 0;
+  // Reading for a long time with no change: an agent that lost the thread of its work reads the same files again and
+  // again, each time with a command that is a little different, so "the same command" does not see it.
+  const lastCommands = known.commands.slice(-READS_ONLY_OF_THE_LAST);
+  const readingSince = lasting("only_reads", live && lastCommands.length === READS_ONLY_OF_THE_LAST && lastCommands.filter(onlyReads).length >= READS_ONLY_OF_THE_LAST - 3);
+  if (readingSince) reasons.push({ key: `only_reads:${readingSince}`, kind: "only_reads", urgency: "soon", since: readingSince,
+    says: `read files for its last ${READS_ONLY_OF_THE_LAST} commands and changed nothing`, detail: `$ ${lastCommands.at(-1)!.slice(0, 300)}`, can_be_marked_seen: true });
+
+  // The minutes that the agent worked, as its limit counts them: the time that it waited in the line for its model,
+  // was paused or waited for the user is not in them.
+  const minutesUsed = !cell.ended_at ? cell.minutes_worked ?? 0 : 0;
   const shares: [number, string][] = [
     // A limit in turns is there only when someone set one. Zero is no limit.
     [cell.limits.max_turns > 0 ? cell.usage.turns / cell.limits.max_turns : 0, `${cell.usage.turns} of its ${cell.limits.max_turns} turns`],
-    [(cell.usage.prompt_tokens + cell.usage.completion_tokens) / cell.limits.max_tokens, `${Math.round((cell.usage.prompt_tokens + cell.usage.completion_tokens) / 1000)}k of its ${Math.round(cell.limits.max_tokens / 1000)}k tokens`],
-    // Minutes of this run only. A workcell that was continued has used more, so for it this reason can come late; it never comes early.
-    [minutesUsed / cell.limits.max_minutes, `${Math.round(minutesUsed)} of its ${cell.limits.max_minutes} minutes`],
+    [cell.limits.max_tokens > 0 ? tokensOfItsTeam(cell) / cell.limits.max_tokens : 0, `${Math.round(tokensOfItsTeam(cell) / 1000)}k of its ${Math.round(cell.limits.max_tokens / 1000)}k tokens`],
+    // All the minutes that the agent worked. For an agent that stays on, the limit is for one piece of work, so for it this reason can come early.
+    [cell.limits.max_minutes > 0 ? minutesUsed / cell.limits.max_minutes : 0, `${Math.round(minutesUsed)} of its ${cell.limits.max_minutes} minutes`],
   ];
   const most = shares.sort((a, b) => b[0] - a[0])[0];
   const outSince = lasting("nearly_out", live && most[0] >= ways.nearly_out_percent / 100);
@@ -298,7 +331,7 @@ export function reasonsFor(cell: Cell, at = Date.now()): ReasonForAttention[] {
   const mark = markedSeenAt(cell.id);
   const refused = known.refusals.filter((time) => time > (mark ? Date.parse(mark) : 0));
   if (refused.length >= ways.refusals) reasons.push({ key: `refused_at_the_boundary:${mark}`, kind: "refused_at_the_boundary", urgency: "soon", since: new Date(refused[0]).toISOString(),
-    says: `was refused at the boundary ${refused.length} times`, detail: "It is possible that the workcell tries to do something that its boundary refuses. Its timeline shows what.", can_be_marked_seen: true });
+    says: `was refused at the boundary ${refused.length} times`, detail: "It is possible that the agent tries to do something that the boundary of its workcell refuses. Its timeline shows what.", can_be_marked_seen: true });
 
   return reasons
     .filter((reason) => !(reason.can_be_marked_seen && mark && reason.since <= mark))
@@ -380,7 +413,7 @@ async function tell(alert: Alert, more: Record<string, unknown>, where: { cell_i
 
 /** Try every way that is switched on, whatever urgency it is set to, so that the user hears what an alert is like. */
 export function tellATestAlert(urgency: Urgency = "now"): Promise<WhatAWayDid[]> {
-  return tell({ workcell: "a test", workcell_id: null, urgency, kind: "test", line: "This is a test alert from Shellfiend. No workcell needs you.", at: now(), link: linkToTheCockpit(null) }, { test: true, says: "is only a test", detail: "" }, {}, true);
+  return tell({ workcell: "a test", workcell_id: null, urgency, kind: "test", line: "This is a test alert from Shellfiend. No agent needs you.", at: now(), link: linkToTheCockpit(null) }, { test: true, says: "is only a test", detail: "" }, {}, true);
 }
 
 /** Reasons already raised: when each was last told, and how many times it was told again. */
@@ -431,7 +464,7 @@ export function lookForWhatNeedsAttention(at = Date.now()): void {
     const workcells = [...new Set(those.map((held) => held.cell_id))], one = workcells.length === 1 ? those[0] : null;
     const urgency = URGENCIES.find((level) => those.some((held) => held.urgency === level))!;
     const said = those.slice(0, 5).map((held) => `${held.workcell} ${held.says}`).join(" · ") + (those.length > 5 ? ` · and ${those.length - 5} more` : "");
-    void tell({ workcell: one ? one.workcell : `${workcells.length} workcells`, workcell_id: one?.cell_id ?? null, urgency, kind: "after_quiet_hours", line: `During the quiet hours: ${said}`, at: time, link: linkToTheCockpit(one?.cell_id ?? null) },
+    void tell({ workcell: one ? one.workcell : `${workcells.length} agents`, workcell_id: one?.cell_id ?? null, urgency, kind: "after_quiet_hours", line: `During the quiet hours: ${said}`, at: time, link: linkToTheCockpit(one?.cell_id ?? null) },
       { says: "kept this back during the quiet hours", detail: "", after_quiet_hours: true, workcells }, one ? { cell_id: one.cell_id, machine_id: one.machine_id } : {});
   }
   if (changed && looked) announceChange("attention", "reasons");

@@ -5,6 +5,7 @@
 // No workcell can reach either: a machine has no route to the host at all, and the proxy refuses the control plane's
 // port on this computer whatever a machine's private allow list says.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { PLUGIN_FOLDERS, answerOfAPlugin, cockpitPartOf, fileOfAPlugin, findPlugins, setPlugin } from "./plugins.ts";
 import { createServer as createSecureServer } from "node:https";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, readdirSync, statSync, createReadStream } from "node:fs";
@@ -14,25 +15,35 @@ import { join, resolve, dirname, extname, basename, sep } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
-import { findChannel, postsOn } from "./channels_for_agents_people_and_gateways.ts";
+import { findChannel, postsOn, startTelegramSignUpWithAToken } from "./channels_for_agents_people_and_gateways.ts";
 import { channels } from "./registry.ts";
 import { DATA_DIR, emit, eventsFor, get, newId, now, onEvent, put, transcriptFor } from "./store.ts";
-import { announceChange, approvals, cells, cellsOf, credentials, decidingAgents, extensions, machines, models, onChange, DEFAULT_DECIDING_AGENT } from "./registry.ts";
+import { agentOf, makeSaveState, saveStateNamed, saveStatesInTheWorkcellOf } from "./save_states_of_agents.ts";
+import { bringBackFromASaveState } from "./workcells_standing_up_workcells.ts";
+import { announceChange, approvals, cells, cellsOf, credentials, decidingAgents, extensions, machines, models, onChange, tokenLimitWhenNoneIsGiven, DEFAULT_DECIDING_AGENT } from "./registry.ts";
 import { groups, keyInWords, rulesFromAbove, standing } from "./deciders.ts";
 import { checkScope, listScopes, memoryChange, memoryHead, memoryHistory, readNotes, removeNote, restoreScope, undoMemoryChange, writeNote, USER_SCOPE } from "./memory.ts";
 import { onLive } from "./live.ts";
 import { allCapabilities, capability } from "./broker.ts";
 import { capabilityMap, posture, PROFILE_TEXT } from "./policy.ts";
-import { cellDiff, createMachine, defaultCapabilities, defaultNetwork, destroyMachine, machineStats, writeCellEnvironment } from "./machines.ts";
+import { cellDiff, findWorkspace, createMachine, defaultCapabilities, defaultNetwork, destroyMachine, machineStats, writeCellEnvironment } from "./machines.ts";
 import { planSpawn, publicCell, repoInfo, spawn } from "./spawn.ts";
 import { standingUpSummary } from "./workcells_standing_up_workcells.ts";
 import { answerQuestion, closeQuestion, questionsForTheCockpit } from "./a_workcell_asks_for_the_user.ts";
 import { attentionNow, inQuietHours, markSeen, setWaysToBeTold, tellATestAlert, waysToBeTold, FORMATS_OF_A_POST, TELL_IN_WORDS, URGENCIES, URGENCY_IN_WORDS, type Urgency } from "./workcells_that_need_attention.ts";
 import { isRunning, kill, startAgent } from "./agent/loop.ts";
-import { applySignal, compileSignal, describeSignal, loosens, SIGNALS, type Signal } from "./signals.ts";
+import { applySignal, appliedFromATurn, compileSignal, conversationWithTheDemiurge, describeSignal, forgetTheConversationWithTheDemiurge, loosens, removeMachineAndThoseThatUseIt, SIGNALS, type Signal } from "./signals.ts";
+import { onLineOfRequests, requestsInLine } from "./agent/providers.ts";
+import { testCommandsOfRepositories } from "./the_test_command_of_a_repository.ts";
+import { timeSignalsForTheCockpit } from "./persistent_agents_and_time_signals.ts";
+import { acceptOfferedSkill, filesOfOfferedSkill, findOfferedSkill, findSkill, libraryInBrief, rejectOfferedSkill, setPersonaOfTheDemiurge, removePersona, removeSkill, savePersona, saveSkill, setSkillsForNewAgents, textOfSkill } from "./the_library_of_personas_and_skills.ts";
 import { deleteExtensionRecord, installExtension, readFiles, removeExtension, reviewExtension } from "./extensions.ts";
 import { browserCommand, browserFrame } from "./browser.ts";
 import { attachTerminal } from "./terminal.ts";
+import { KINDS_OF_SEARCH_PROVIDER, searchProvider, setSearchProvider } from "./web_search_through_a_search_provider.ts";
+import { checkedRuntime, runtimesOfDocker, setRuntimeOfNewMachines } from "./the_runtime_of_a_machine.ts";
+import { mcpServersForTheCockpit, readTheToolsAgain, removeMcpServer, setMcpServer, setToolOfAnMcpServer } from "./tools_of_mcp_servers.ts";
+import { fileOfAWorkcell, folderOfAWorkcell, sendFileOfAView, sendFileOfAWorkcell, viewOfAPage } from "./the_files_of_a_workcell.ts";
 import {
   addressOnTheLocalNetwork, certificateFor, forgetOtherDevices, namesOfThisComputer, resolvesToADoorOfTheControlPlane, theCockpitIsAt, thisPortIsTheControlPlanes,
   tokenForOtherDevices, type Certificate,
@@ -48,6 +59,7 @@ const run = promisify(execFile);
 const UI_DIRECTORY = join(dirname(fileURLToPath(import.meta.url)), "..", "ui", "dist");
 const TOKEN_FILE = join(DATA_DIR, "run", "session-token");
 const DEFAULT_STT = "http://127.0.0.1:8091/v1/audio/transcriptions";
+const DEFAULT_TTS = "http://127.0.0.1:8092/v1/audio/speech";
 
 class Refusal extends Error {
   status: number;
@@ -98,9 +110,13 @@ function snapshot() {
     cells: cells.all().map(publicCell),
     approvals: { pending: approvals.all().filter((a) => a.status === "pending"), recent: decided },
     credentials: credentials.public(),
-    models: models.all(),
+    models: models.all().map((model) => ({ ...model, tokens_when_no_limit_is_given: tokenLimitWhenNoneIsGiven(model.id) })),
+    requests_in_line: requestsInLine(),
     memory: { scopes: listScopes(), head: memoryHead() },
     memory_stores: { kinds: kindsOfStore(), stores: listMemoryStores() },
+    library: libraryInBrief(),
+    time_signals: timeSignalsForTheCockpit(),
+    test_commands_of_repositories: testCommandsOfRepositories(),
     new_workcell_capabilities: defaultCapabilities(),
     who_decides_in_words: Object.fromEntries([...Object.keys(standing().who_decides), ...cells.all().flatMap((c) => [...Object.keys(c.who_decides), ...Object.keys(c.who_decides_for_its_line)]),
       ...groups().flatMap((group) => Object.keys(group.who_decides))].map((key) => [key, keyInWords(key)])),
@@ -111,12 +127,16 @@ function snapshot() {
     standing: standing(),
     attention: { by_workcell: attentionNow(), ways: waysToBeTold(), quiet_hours_now: inQuietHours(), urgencies: URGENCIES, urgency_in_words: URGENCY_IN_WORDS, tell_in_words: TELL_IN_WORDS, formats_of_a_post: FORMATS_OF_A_POST },
     extensions: extensions.all().map(({ dir: _dir, ...rest }) => rest),
+    plugins: findPlugins(),
+    mcp_servers: mcpServersForTheCockpit(),
     capabilities: allCapabilities().map((c) => ({ name: c.name, description: c.description, arguments: c.arguments, risk: c.risk, default_gate: c.default_gate, extension_id: c.extension_id ?? null })),
     settings: {
       clearance_model: decidingAgents.get(DEFAULT_DECIDING_AGENT)?.model || "local",
       signal_model: get<{ id: string }>("setting", "signal_model")?.id || "local",
-      stt_url: setting("stt_url", DEFAULT_STT), recent_repos: setting<string[]>("recent_repos", []),
+      stt_url: setting("stt_url", DEFAULT_STT), tts_url: setting("tts_url", DEFAULT_TTS), tts_voice: setting("tts_voice", ""), speech: speechServers(), recent_repos: setting<string[]>("recent_repos", []),
       other_devices: otherDevicesInBrief(),
+      web_search: searchProvider(), kinds_of_search_provider: KINDS_OF_SEARCH_PROVIDER,
+      machine_runtime: checkedRuntime(),
     },
     vocabulary: { gate_levels: GATE_LEVELS, network_profiles: PROFILE_TEXT, signals: SIGNALS },
   };
@@ -127,7 +147,7 @@ function cellDetail(cell: Cell) {
   return {
     cell: publicCell(cell), machine, posture: posture(machine, cell), capability_map: capabilityMap(machine, cell, capability, allCapabilities().filter((c) => c.name !== "browser.report").map((c) => c.name)),
     approvals: approvals.all().filter((a) => a.cell_id === cell.id).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 30),
-    checkpoints: eventsFor({ cell_id: cell.id, type_prefix: "snapshot.created", limit: 100 }).map((e) => ({ commit: e.details.commit, label: e.details.label, time: e.time })).reverse(),
+    checkpoints: eventsFor({ cell_id: cell.id, type_prefix: "snapshot.created", limit: 100 }).map((e) => ({ commit: e.details.commit, label: e.details.label, time: e.time, more: e.details.more ?? [] })).reverse(),
     standing_up: standingUpSummary(cell),
     // What is said above this workcell about who decides: by the workcells whose line it is in, nearest first, and by its group.
     who_decides_from_above: rulesFromAbove(cell),
@@ -152,9 +172,18 @@ function listDirectories(path: string) {
 type Context = { params: string[]; query: URLSearchParams; body: any; request: IncomingMessage; door: Door };
 type Route = [method: string, pattern: RegExp, handler: (context: Context) => unknown | Promise<unknown>];
 
-const cellOf = (id: string): Cell => { const cell = cells.get(id); if (!cell) throw new Refusal(404, `there is no workcell ${id}`); return cell; };
+const cellOf = (id: string): Cell => { const cell = cells.get(id); if (!cell) throw new Refusal(404, `there is no agent ${id}`); return cell; };
 
 const routes: Route[] = [
+  // Plugins. Only the user turns one on: its server part runs with the reach of the Demiurge.
+  ["GET", /^\/api\/plugins$/, () => ({ plugins: findPlugins(), folders: PLUGIN_FOLDERS() })],
+  ["POST", /^\/api\/plugins\/([a-z][a-z0-9-]*)$/, async ({ params, body }) => setPlugin(params[0], body.on === true)],
+  ["GET", /^\/api\/plugins\/([a-z][a-z0-9-]*)\/cockpit$/, ({ params }) => cockpitPartOf(params[0])],
+  ...(["GET", "POST"] as const).map((method): Route => [method, /^\/api\/plugins\/([a-z][a-z0-9-]*)\/x\/(.*)$/, async ({ params, query, body }) => {
+    const answered = await answerOfAPlugin(params[0], method, params[1], query, body);
+    if (!answered) throw new Refusal(404, `the plugin ${params[0]} is not on, or it has nothing at ${params[1]}`);
+    return answered.answer;
+  }]),
   ["GET", /^\/api\/state$/, () => snapshot()],
   ["GET", /^\/api\/events$/, ({ query }) => eventsFor({
     cell_id: query.get("cell") || undefined, machine_id: query.get("machine") || undefined, type_prefix: query.get("type") || undefined,
@@ -182,8 +211,7 @@ const routes: Route[] = [
   ["DELETE", /^\/api\/machines\/([\w-]+)$/, async ({ params }) => {
     const machine = machines.get(params[0]); need(machine, "there is no such machine", 404);
     need(!machine!.extension_id, "this machine runs an installed extension. To destroy the machine, uninstall the extension.");
-    for (const cell of cellsOf(machine!.id)) if (["running", "waiting", "paused"].includes(cell.state)) await kill(cell.id, "killed because its machine was destroyed");
-    await destroyMachine(machine!);
+    await removeMachineAndThoseThatUseIt(machine!);
     return { destroyed: machine!.id };
   }],
 
@@ -192,11 +220,32 @@ const routes: Route[] = [
   ["GET", /^\/api\/cells\/([\w-]+)\/diff$/, async ({ params, query }) => {
     const cell = cellOf(params[0]);
     if (!cell.workspace) return { diff: "", stat: "no repository", files: [], commits: [], truncated: false };
-    const { diff, ...summary } = await cellDiff(cell);
+    // With "repository": the diff of that one of the repositories of the workcell. With none: the first.
+    const { diff, ...summary } = await cellDiff(cell, query.get("repository") ? findWorkspace(cell, query.get("repository")) : undefined);
     return query.get("summary") ? summary : { diff, ...summary };
+  }],
+  // The files of a workcell, read inside its machine as its Unix user. "path" is absolute or from the work folder; with none, the work folder.
+  ["GET", /^\/api\/cells\/([\w-]+)\/files$/, async ({ params, query }) => { try { return await folderOfAWorkcell(cellOf(params[0]), query.get("path")); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); } }],
+  ["GET", /^\/api\/cells\/([\w-]+)\/files\/read$/, async ({ params, query }) => { try { return await fileOfAWorkcell(cellOf(params[0]), query.get("path")); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); } }],
+  // An address at which the cockpit shows one HTML file of a workcell as it looks, in a frame, with no script.
+  ["POST", /^\/api\/cells\/([\w-]+)\/files\/page-as-it-looks$/, ({ params, body }) => { try { return viewOfAPage(cellOf(params[0]), String(body.path ?? "")); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); } }],
+  // The token goes in the body of this request and not in a signal, so that it is in no record of a signal.
+  ["POST", /^\/api\/channels\/([\w-]+)\/telegram$/, async ({ params, body }) => {
+    try { return await startTelegramSignUpWithAToken(findChannel(params[0]).id, body.token); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); }
   }],
   ["GET", /^\/api\/channels\/([\w-]+)\/posts$/, ({ params, query }) => postsOn(findChannel(params[0]).id, Math.max(1, Math.min(500, Number(query.get("last")) || 200)))],
   ["GET", /^\/api\/cells\/([\w-]+)\/transcript$/, ({ params }) => transcriptFor(cellOf(params[0]).id)],
+  // Save states of agents: a name for one moment of one agent. To load one brings the agent back as a helper in its workcell.
+  ["GET", /^\/api\/cells\/([\w-]+)\/save-states$/, ({ params }) => saveStatesInTheWorkcellOf(cellOf(params[0])).map((save) => ({ ...save, agent_is_now: agentOf(save)?.state ?? "gone" }))],
+  ["POST", /^\/api\/cells\/([\w-]+)\/save-states$/, ({ params, body }) => {
+    try { return makeSaveState(cellOf(params[0]), String(body.label ?? "").trim() || "by the user", "user", body.at ? String(body.at) : undefined); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); }
+  }],
+  ["POST", /^\/api\/save-states\/([\w@.-]+)\/load$/, async ({ params, body }) => {
+    const save = saveStateNamed(decodeURIComponent(params[0]));
+    if (!save) throw new Refusal(404, "There is no save state with this name.");
+    if (!String(body.why ?? "").trim()) throw new Refusal(400, "Say why the agent comes back: this is its first message.");
+    try { const back = await bringBackFromASaveState(null, save, String(body.why).trim()); return { workcell: back.name, id: back.id }; } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); }
+  }],
   ["POST", /^\/api\/cells\/([\w-]+)\/signal$/, ({ params, body }) => applySignal({ ...body, cell: params[0] }, body.source || "button")],
   ["GET", /^\/api\/cells\/([\w-]+)\/browser$/, ({ params }) => browserFrame(cellOf(params[0]))],
   ["POST", /^\/api\/cells\/([\w-]+)\/browser$/, ({ params, body }) => browserCommand(cellOf(params[0]), String(body.command), Array.isArray(body.args) ? body.args : [])],
@@ -208,10 +257,23 @@ const routes: Route[] = [
       try { results.push({ ok: true, ...(await applySignal(signal, body.source || "console")) }); }
       catch (error) { results.push({ ok: false, signal, error: String((error as Error).message || error) }); }
     }
+    if (typeof body.turn === "string") appliedFromATurn(body.turn, results.filter((r) => r.ok).map((r) => String((r as { did?: string }).did ?? "")).filter(Boolean));
     return { results };
   }],
   ["POST", /^\/api\/signals\/describe$/, ({ body }) => ({ says: describeSignal(body.signal), loosens: loosens(body.signal) })],
   ["POST", /^\/api\/signals\/compile$/, ({ body }) => { need(typeof body.text === "string" && body.text.trim(), "there is no text to read"); return compileSignal(body.text.trim().slice(0, 2000), typeof body.repo_path === "string" && body.repo_path ? body.repo_path : undefined); }],
+  ["POST", /^\/api\/library\/personas$/, ({ body }) => { const saved = savePersona(body); announceChange("library", saved.id); return saved; }],
+  ["DELETE", /^\/api\/library\/personas\/([\w-]+)$/, ({ params }) => { const removed = removePersona(params[0]); announceChange("library", params[0]); return removed; }],
+  ["GET", /^\/api\/library\/skills\/([\w-]+)$/, ({ params }) => ({ ...findSkill(params[0]), text: textOfSkill(params[0]) })],
+  ["POST", /^\/api\/library\/skills$/, ({ body }) => { const saved = saveSkill(body); announceChange("library", saved.id); return saved; }],
+  ["DELETE", /^\/api\/library\/skills\/([\w-]+)$/, ({ params }) => { const removed = removeSkill(params[0]); announceChange("library", params[0]); return removed; }],
+  ["POST", /^\/api\/library\/persona-of-the-demiurge$/, ({ body }) => { const persona = setPersonaOfTheDemiurge(body.persona); announceChange("library", "persona_of_the_demiurge"); return { persona_of_the_demiurge: persona?.id ?? null }; }],
+  ["GET", /^\/api\/library\/offered-skills\/([\w-]+)$/, ({ params }) => ({ ...findOfferedSkill(params[0]), source: filesOfOfferedSkill(params[0]) })],
+  ["POST", /^\/api\/library\/offered-skills\/([\w-]+)\/accept$/, ({ params }) => { const skill = acceptOfferedSkill(params[0]); announceChange("library", skill.id); return skill; }],
+  ["POST", /^\/api\/library\/offered-skills\/([\w-]+)\/reject$/, ({ params }) => { const rejected = rejectOfferedSkill(params[0]); announceChange("library", params[0]); return rejected; }],
+  ["POST", /^\/api\/library\/skills-for-new-agents$/, ({ body }) => { need(Array.isArray(body.skills), "skills must be a list"); const now = setSkillsForNewAgents(body.skills); announceChange("library", "skills_for_new_agents"); return { skills_for_new_agents: now }; }],
+  ["GET", /^\/api\/demiurge\/conversation$/, () => conversationWithTheDemiurge()],
+  ["DELETE", /^\/api\/demiurge\/conversation$/, () => forgetTheConversationWithTheDemiurge()],
   ["POST", /^\/api\/approvals\/([\w-]+)$/, ({ params, body }) => applySignal({ type: "decide", approval: params[0], decision: body.decision, note: body.note }, body.source || "button")],
 
   ["POST", /^\/api\/credentials$/, ({ body }) => {
@@ -248,16 +310,29 @@ const routes: Route[] = [
     need(typeof body.base_url === "string" && /^https?:\/\//.test(body.base_url) && typeof body.model === "string" && body.model, "base_url and model are necessary");
     if (body.key_credential) need(credentials.get(body.key_credential), `there is no stored credential "${body.key_credential}"`);
     return models.save({ id: body.id, provider: body.provider, base_url: body.base_url.replace(/\/$/, ""), model: body.model, key_credential: body.key_credential || "",
-      context_tokens: Number(body.context_tokens) || 65536, extra_body: body.extra_body && typeof body.extra_body === "object" ? body.extra_body : {},
+      context_tokens: Math.max(0, Math.floor(Number(body.context_tokens) || 0)), ...(Number(body.reply_tokens) > 0 ? { reply_tokens: Math.floor(Number(body.reply_tokens)) } : {}), ...(body.requests_at_a_time !== undefined && body.requests_at_a_time !== "" && Number(body.requests_at_a_time) >= 0 ? { requests_at_a_time: Math.floor(Number(body.requests_at_a_time)) } : {}), extra_body: body.extra_body && typeof body.extra_body === "object" ? body.extra_body : {},
       ...(body.extra_headers && typeof body.extra_headers === "object" ? { extra_headers: Object.fromEntries(Object.entries(body.extra_headers).map(([name, value]) => [name, String(value)])) } : {}) });
   }],
+  // MCP servers. Only the user adds one: a server that is a command runs with all that the Demiurge can reach.
+  ["POST", /^\/api\/mcp-servers$/, async ({ body }) => { try { return await setMcpServer(body); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }],
+  ["POST", /^\/api\/mcp-servers\/([\w-]+)\/read-the-tools-again$/, async ({ params }) => { try { return await readTheToolsAgain(params[0]); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); } }],
+  ["POST", /^\/api\/mcp-servers\/([\w-]+)\/tools\/([^/]+)$/, ({ params, body }) => { try { return setToolOfAnMcpServer(params[0], decodeURIComponent(params[1]), body); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }],
+  ["DELETE", /^\/api\/mcp-servers\/([\w-]+)$/, ({ params }) => { removeMcpServer(params[0]); return { removed: params[0] }; }],
   ["DELETE", /^\/api\/models\/([\w.-]+)$/, ({ params }) => { need(models.all().length > 1, "this is the only model"); models.drop(params[0]); return { removed: params[0] }; }],
-  ["POST", /^\/api\/settings$/, ({ body }) => {
+  // The runtimes that Docker has. To choose one for new machines, Shellfiend makes a machine with it first and sees that a workcell in it works.
+  ["GET", /^\/api\/machine-runtimes$/, async () => ({ ...(await runtimesOfDocker()), chosen: checkedRuntime() })],
+  ["POST", /^\/api\/settings$/, async ({ body }) => {
+    if (body.machine_runtime !== undefined) { try { await setRuntimeOfNewMachines(String(body.machine_runtime ?? "")); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); } }
+    // The search provider that is behind web.search: { kind, url, on }, or null for none. One that is switched on must answer one search.
+    if (body.web_search !== undefined) { try { await setSearchProvider(body.web_search); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }
     for (const key of ["clearance_model", "signal_model"] as const) if (body[key] !== undefined) { need(models.get(body[key]), `there is no model "${body[key]}"`); put("setting", key, { id: body[key] }); }
     // The model that reviews extensions and looks at "cleared" requests is the default deciding agent's.
     const reviewer = decidingAgents.get(DEFAULT_DECIDING_AGENT);
     if (body.clearance_model !== undefined && reviewer) decidingAgents.save({ ...reviewer, model: body.clearance_model });
     if (body.stt_url !== undefined) { need(/^https?:\/\//.test(body.stt_url), "stt_url must be an http address"); put("setting", "stt_url", { value: body.stt_url }); }
+    if (body.tts_url !== undefined) { need(/^https?:\/\//.test(body.tts_url), "tts_url must be an http address"); put("setting", "tts_url", { value: body.tts_url }); }
+    if (body.tts_voice !== undefined) put("setting", "tts_voice", { value: String(body.tts_voice).trim().slice(0, 60) });
+    if (body.stt_url !== undefined || body.tts_url !== undefined) lookAtTheSpeechServers();
     emit("settings.changed", `The user changed the settings: ${Object.keys(body).join(", ")}`, {}, body);
     return snapshot().settings;
   }],
@@ -321,10 +396,10 @@ const routes: Route[] = [
   ["POST", /^\/api\/memory-stores\/([^/]+)\/remove$/, ({ params }) => removeMemoryStore(params[0])],
   ["POST", /^\/api\/memory-stores\/([^/]+)\/rename$/, ({ params, body }) => renameMemoryStore(params[0], body.name)],
   ["POST", /^\/api\/memory-stores\/([^/]+)\/attach$/, ({ params, body }) => {
-    need(cells.get(String(body.cell ?? "")), "there is no such workcell", 404);
+    need(cells.get(String(body.cell ?? "")), "there is no such agent", 404);
     return attachStore(String(body.cell), params[0], { ...(body.tools !== undefined ? { tools: body.tools } : {}), ...(body.captures !== undefined ? { captures: body.captures } : {}), ...(body.injects !== undefined ? { injects: body.injects } : {}) }, "user");
   }],
-  ["POST", /^\/api\/memory-stores\/([^/]+)\/detach$/, ({ params, body }) => { need(cells.get(String(body.cell ?? "")), "there is no such workcell", 404); return detachStore(String(body.cell), params[0]); }],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/detach$/, ({ params, body }) => { need(cells.get(String(body.cell ?? "")), "there is no such agent", 404); return detachStore(String(body.cell), params[0]); }],
   ["POST", /^\/api\/memory-stores\/([^/]+)\/tool$/, async ({ params, body }) => ({ result: await useToolOfStore(params[0], String(body.tool ?? ""), body.arguments && typeof body.arguments === "object" ? body.arguments : {}, "user") })],
   ["GET", /^\/api\/memory-stores\/([^/]+)\/changes\/([0-9a-f]{7,40})$/, ({ params }) => changeOfStore(params[0], params[1])],
   ["POST", /^\/api\/memory-stores\/([^/]+)\/put-back$/, ({ params, body }) => putStoreBack(params[0], String(body.commit ?? ""), body.after === true, "user")],
@@ -377,6 +452,34 @@ async function transcribe(request: IncomingMessage): Promise<{ text: string }> {
   need(response.ok, `the speech-to-text server answered ${response.status}: ${text.slice(0, 200)}`, 502);
   try { return { text: String(JSON.parse(text).text ?? "").trim() }; } catch { return { text: text.trim() }; }
 }
+
+// Text is spoken by a text-to-speech server, when one answers. The cockpit uses the voice of the browser when none does.
+async function speak(request: IncomingMessage): Promise<{ audio: Buffer; type: string }> {
+  let asked: { text?: unknown };
+  try { asked = JSON.parse((await readBody(request, 64 * 1024)).toString("utf8") || "{}"); } catch { throw new Refusal(400, "the request body is not JSON"); }
+  const text = String(asked.text ?? "").replace(/\s+/g, " ").trim().slice(0, 2000);
+  need(text, "there is no text to speak");
+  const url = setting("tts_url", DEFAULT_TTS), voice = setting("tts_voice", "");
+  const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "tts-1", input: text, response_format: "wav", ...(voice ? { voice } : {}) }), signal: AbortSignal.timeout(60_000) })
+    .catch((error) => { speechNow.speaks = false; throw new Refusal(502, `the text-to-speech server at ${url} did not answer (${error.message})`); });
+  if (!response.ok) throw new Refusal(502, `the text-to-speech server answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 200)}`);
+  return { audio: Buffer.from(await response.arrayBuffer()), type: response.headers.get("content-type") || "audio/wav" };
+}
+
+// The two speech servers are optional. The Demiurge looks from time to time whether each one answers, so that the
+// cockpit can show a control only when there is something behind it.
+const speechNow = { listens: false, speaks: false, voices: [] as string[] };
+const speechServers = () => ({ ...speechNow });
+const answers = (url: string): Promise<boolean> => fetch(new URL("/health", url), { signal: AbortSignal.timeout(2000) }).then((response) => response.ok, () => false);
+async function lookAtTheSpeechServers(): Promise<void> {
+  const before = JSON.stringify(speechNow);
+  const tts = setting("tts_url", DEFAULT_TTS);
+  [speechNow.listens, speechNow.speaks] = await Promise.all([answers(setting("stt_url", DEFAULT_STT)), answers(tts)]);
+  speechNow.voices = speechNow.speaks ? await fetch(new URL("/v1/audio/voices", tts), { signal: AbortSignal.timeout(2000) }).then((response) => response.json()).then((found: { voices?: unknown }) => (Array.isArray(found.voices) ? found.voices.map(String).slice(0, 200) : []), () => []) : [];
+  if (JSON.stringify(speechNow) !== before) announceChange("settings", "speech");
+}
+void lookAtTheSpeechServers();
+setInterval(() => void lookAtTheSpeechServers(), 30_000).unref();
 
 // ---- the server ------------------------------------------------------------------------------------------------------------
 
@@ -453,10 +556,42 @@ export function startApi(): Promise<{ url: string; token: string }> {
       response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
       response.end(text);
     };
+    // A file of a page that the cockpit shows in a frame. The frame cannot send the session token: the random name in the address is the key.
+    const ofAView = request.method === "GET" ? /^\/api\/page-as-it-looks\/([0-9a-f]{36})\/(.+)$/.exec(url.pathname) : null;
+    if (ofAView) {
+      const host = String(request.headers.host).toLowerCase();
+      if (!doors[door].hosts.has(host)) { response.writeHead(403).end("incorrect host"); return; }
+      let relative = "";
+      try { relative = decodeURIComponent(ofAView[2]); } catch { response.writeHead(400).end("incorrect address"); return; }
+      sendFileOfAView(ofAView[1], relative, `${door === "other devices" ? "https" : "http"}://${host}`, response);
+      return;
+    }
     try {
       const refused = admit(door, request, url);
       if (refused) throw new Refusal(refused.includes("token") ? 401 : 403, refused);
       if (request.method === "POST" && url.pathname === "/api/voice/transcribe") { send(200, await transcribe(request)); return; }
+      if (request.method === "POST" && url.pathname === "/api/voice/speak") {
+        const spoken = await speak(request);
+        response.writeHead(200, { "Content-Type": spoken.type, "Content-Length": String(spoken.audio.length), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        response.end(spoken.audio);
+        return;
+      }
+      // A file of a plugin for its cockpit part: a library, a picture, a model.
+      const ofAPlugin = request.method === "GET" ? /^\/api\/plugins\/([a-z][a-z0-9-]*)\/file\/(.+)$/.exec(url.pathname) : null;
+      if (ofAPlugin) {
+        let file;
+        try { file = fileOfAPlugin(ofAPlugin[1], decodeURIComponent(ofAPlugin[2])); } catch (error) { throw new Refusal(404, String((error as Error)?.message || error)); }
+        response.writeHead(200, { "Content-Type": file.type, "Content-Length": String(file.size), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        createReadStream(file.path).pipe(response);
+        return;
+      }
+      // The bytes of one file of a workcell, or a folder as an archive: not JSON, so it is answered here.
+      const bytes = request.method === "GET" ? /^\/api\/cells\/([\w-]+)\/files\/(download|archive)$/.exec(url.pathname) : null;
+      if (bytes) {
+        const cell = cellOf(decodeURIComponent(bytes[1]));
+        try { sendFileOfAWorkcell(cell, url.searchParams.get("path"), bytes[2] === "archive", response); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); }
+        return;
+      }
       for (const [method, pattern, handler] of routes) {
         const match = request.method === method ? pattern.exec(url.pathname) : null;
         if (!match) continue;
@@ -485,6 +620,7 @@ export function startApi(): Promise<{ url: string; token: string }> {
   const broadcast = (message: unknown) => { const text = JSON.stringify(message); for (const socket of watchers) if (socket.readyState === socket.OPEN) socket.send(text); };
   onEvent((event) => broadcast({ kind: "event", event }));
   onLive((message) => broadcast({ kind: "live", ...message }));
+  onLineOfRequests((line) => broadcast({ kind: "requests_in_line", line }));
   const pending = new Set<string>();
   onChange((what) => {
     // Many records change in a burst; tell the UI once that its picture is stale.
@@ -499,7 +635,7 @@ export function startApi(): Promise<{ url: string; token: string }> {
       if (door === "other devices") { fromOtherDevices.add(ws); ws.on("close", () => fromOtherDevices.delete(ws)); }
       if (terminal) {
         const cell = cells.get(terminal[1]);
-        if (!cell) { ws.close(1008, "there is no such workcell"); return; }
+        if (!cell) { ws.close(1008, "there is no such agent"); return; }
         void attachTerminal(ws, cell).catch((error) => ws.close(1011, String(error.message || error).slice(0, 100)));
         return;
       }

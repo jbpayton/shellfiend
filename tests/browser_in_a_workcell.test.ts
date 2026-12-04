@@ -58,6 +58,28 @@ test("the agent drives a page served inside its own machine", { timeout: 120_000
   assert.match(typed.output, /Lisbon/);
 });
 
+test("the agent is told that a page gave JavaScript errors, with a count and not the flood, and can read each different error one time", { timeout: 120_000 }, async () => {
+  // A page as a game with a fault: after a click, its display gives the same error on each frame.
+  await cellShell(preview, `cat > faulty.html <<'PAGE'
+<title>Faulty</title><button id="target">target</button><p id="state">in flight</p>
+<script>document.getElementById("target").onclick = () => setInterval(() => { const box = {}; box.name.textContent = "x"; }, 20);</script>
+PAGE`);
+  const quiet = await cellShell(preview, "browser open http://localhost:8000/faulty.html >/dev/null && browser text '#state'", { timeout_ms: 90_000 });
+  assert.doesNotMatch(quiet.output, /JavaScript error/, "a page with no error adds nothing");
+  const told = await cellShell(preview, "browser click '#target' >/dev/null 2>&1; sleep 1; browser text '#state'");
+  assert.match(told.output, /in flight\n/);
+  assert.match(told.output, /browser: the page gave \d+ JavaScript errors since the last command \(1 new, 1 different in all\)\. "browser errors" shows each one once\./);
+  assert.equal(told.output.match(/textContent/g), null, "the errors themselves are not put in the answer of a different command");
+  const read = JSON.parse((await cellShell(preview, "browser errors")).output);
+  assert.equal(read.different, 1);
+  assert.ok(read.errors_in_all > 10 && read.errors[0].times > 10, JSON.stringify(read));
+  assert.match(read.errors[0].message, /Cannot set properties of undefined \(setting 'textContent'\)/);
+  assert.match(read.errors[0].at, /faulty\.html/);
+  // A new page starts with no errors.
+  const after = JSON.parse((await cellShell(preview, "browser open http://localhost:8000/ >/dev/null 2>&1; browser errors")).output);
+  assert.equal(after.errors_in_all, 0);
+});
+
 test("the user sees the same page on the browser wall and can use it", { timeout: 120_000 }, async () => {
   const frame = await browserFrame(preview);
   assert.equal(frame.running, true);

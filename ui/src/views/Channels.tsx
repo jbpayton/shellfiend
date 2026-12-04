@@ -3,13 +3,15 @@
 // channel: its posts, the box to post, the agents on it, and its connection to one Telegram chat.
 import { useEffect, useState } from "react";
 import type { Channel, ChannelPost, Snapshot } from "../api.ts";
-import { get } from "../api.ts";
-import { go, onEvent, signal, useStore } from "../store.ts";
+import { get, post } from "../api.ts";
+import { attempt, go, onEvent, signal, useStore } from "../store.ts";
+import { QrCode } from "./Broker.tsx";
 import { Button, Empty, Facts, Field, Icon, Panel, StateMark, Sure, ago, count, dayAndClock, useNarrow, useStickToBottom, useTick } from "../bits.tsx";
 
 /** Who wrote a post, as the user reads it. The name of a gateway ends in "on Telegram" already. */
 function whoPosted(post: ChannelPost, snapshot: Snapshot): string {
   if (post.from.kind === "user") return "You";
+  if (post.from.kind === "demiurge") return "The Demiurge";
   if (post.from.kind === "cell") return snapshot.cells.find((cell) => cell.id === post.from.id)?.name ?? post.from.name;
   return post.from.name;
 }
@@ -55,6 +57,7 @@ function ListOfChannels({ snapshot, open }: { snapshot: Snapshot; open?: string 
                 <b>#{channel.name}</b>
                 {channel.gateways.length > 0 && <span className="chip">Telegram</span>}
                 {channel.team_of && <span className="chip">team</span>}
+                {channel.demiurge && <span className="chip" title="The Demiurge listens on this channel">Demiurge</span>}
                 <span className="grow" />
                 <span className="dim nowrap">{count(channel.posts)} {channel.posts === 1 ? "post" : "posts"}</span>
               </span>
@@ -149,7 +152,7 @@ function Members({ channel, snapshot }: { channel: Channel; snapshot: Snapshot }
     <Panel title="Agents on this channel" aside={<span className="dim">{on.length}</span>}>
       {on.map((cell) => (
         <div key={cell.id} className="chan-member">
-          <StateMark state={cell.state} />
+          <StateMark state={cell.state} stays={cell.stays} />
           <button type="button" className="linkish mono" onClick={() => go("workcell", cell.id)}>{cell.name}</button>
           <Button small onClick={() => void signal({ type: "leave_channel", cell: cell.id, channel: channel.name })}>Take off</Button>
         </div>
@@ -165,11 +168,28 @@ function Members({ channel, snapshot }: { channel: Channel; snapshot: Snapshot }
   );
 }
 
+// ---- the Demiurge on one channel --------------------------------------------------------------------------------------------
+
+function DemiurgeOnChannel({ channel }: { channel: Channel }) {
+  return (
+    <Panel title="The Demiurge">
+      <div className="pad stack">
+        <label className="check"><input type="checkbox" checked={!!channel.demiurge} onChange={(e) => void signal({ type: "set_demiurge_on_channel", channel: channel.name, on: e.target.checked })} />The Demiurge listens on this channel</label>
+        <div className="dim small-text">
+          The Demiurge answers what a person posts here. Answer “yes” to confirm what it proposes. A change that widens access is confirmed only in the cockpit.
+          {channel.gateways.length > 0 && <div style={{ marginTop: 4 }}>Each person in the Telegram chat of this channel can talk to the Demiurge.</div>}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
 // ---- Telegram ---------------------------------------------------------------------------------------------------------------
 
 function Telegram({ channel, snapshot }: { channel: Channel; snapshot: Snapshot }) {
   const [credential, setCredential] = useState("");
   const [chat, setChat] = useState("");
+  const [token, setToken] = useState("");
   const ready = !!credential && /^-?\d+$/.test(chat.trim());
   if (channel.gateways.length > 0) {
     return (
@@ -184,24 +204,72 @@ function Telegram({ channel, snapshot }: { channel: Channel; snapshot: Snapshot 
       </Panel>
     );
   }
+  const signUp = channel.telegram_sign_up;
+  if (signUp) {
+    const minutes = Math.max(0, Math.ceil((Date.parse(signUp.expires_at) - Date.now()) / 60_000));
+    return (
+      <Panel title="Telegram" aside={<Button small onClick={() => void signal({ type: "cancel_telegram_sign_up", channel: channel.name })}>Stop</Button>}>
+        <div className="pad stack">
+          <div>Scan this code with the camera of the phone that has Telegram. Telegram opens the bot <span className="mono">@{signUp.bot}</span>. Push <b>Start</b> there.</div>
+          <QrCode text={signUp.link} label="A code to scan with a phone. It opens the bot in Telegram and sends the code of this channel." />
+          <Facts rows={[
+            ["Link", <a className="mono" href={signUp.link} target="_blank" rel="noreferrer">{signUp.link}</a>],
+            ["Code", <span className="mono">{signUp.code}</span>],
+            ["Good for", minutes === 1 ? "1 minute" : `${minutes} minutes`],
+            ...(signUp.wrong ? [["Wrong codes", `${signUp.wrong} of 5`] as [string, React.ReactNode]] : []),
+          ]} />
+          <div className="dim small-text">
+            The chat that sends this code becomes the chat of this channel. The code is good one time.
+            If Telegram shows the bot and no code goes out, type the code in the chat.
+            For a group: add the bot to the group and send <span className="mono">/start@{signUp.bot} {signUp.code}</span> there.
+          </div>
+        </div>
+      </Panel>
+    );
+  }
+  const bots = snapshot.credentials.filter((one) => one.hosts.includes("api.telegram.org"));
+  const withToken = async () => {
+    if (await attempt(() => post(`/api/channels/${channel.id}/telegram`, { token: token.trim() })) !== undefined) setToken("");
+  };
   return (
     <Panel title="Telegram">
-      <form className="pad stack" onSubmit={(e) => { e.preventDefault(); if (ready) void signal({ type: "connect_telegram", channel: channel.name, credential, chat: chat.trim() }); }}>
-        <Field label="Credential with the token of the bot">
-          <select value={credential} onChange={(e) => setCredential(e.target.value)}>
-            <option value="">Select a credential</option>
-            {snapshot.credentials.map((one) => <option key={one.name} value={one.name}>{one.name}</option>)}
-          </select>
-        </Field>
-        <Field label="Id of the chat">
-          <input className="mono" value={chat} placeholder="-1001234567890" onChange={(e) => setChat(e.target.value)} />
-        </Field>
-        <div className="row"><span className="grow" /><button type="submit" className="button" disabled={!ready}>Connect</button></div>
-        <div className="dim small-text">
-          Store the token of the bot as a credential with the host <span className="mono">api.telegram.org</span> first.
-          The Demiurge refuses messages from other chats. The timeline shows the id of a chat that the Demiurge refused.
-        </div>
-      </form>
+      <div className="pad stack">
+        {bots.length > 0 && (
+          <>
+            <Field label="A bot that you stored">
+              <select value={credential} onChange={(e) => setCredential(e.target.value)}>
+                <option value="">Select a bot</option>
+                {bots.map((one) => <option key={one.name} value={one.name}>{one.name}</option>)}
+              </select>
+            </Field>
+            <div className="row"><span className="grow" /><button type="button" className="button" disabled={!credential} onClick={() => void signal({ type: "start_telegram_sign_up", channel: channel.name, credential })}>Connect with a code</button></div>
+          </>
+        )}
+        <details open={bots.length === 0}>
+          <summary className="dim small-text">Connect a new bot</summary>
+          <div className="stack" style={{ marginTop: 8 }}>
+            <div><b>1.</b> Scan this code with the phone that has Telegram. It opens BotFather. Send <span className="mono">/newbot</span> there and give the bot a name. BotFather gives you a token.</div>
+            <QrCode text="https://t.me/BotFather" size={132} label="A code to scan with a phone. It opens BotFather in Telegram." />
+            <div><b>2.</b> Put the token here. The Demiurge stores it as a credential, and no agent gets it.</div>
+            <form className="stack" onSubmit={(e) => { e.preventDefault(); if (token.trim()) void withToken(); }}>
+              <input className="mono" type="password" autoComplete="off" value={token} placeholder="123456789:AA…" aria-label="Token of the bot" onChange={(e) => setToken(e.target.value)} />
+              <div className="row"><span className="grow" /><button type="submit" className="button" disabled={!token.trim()}>Connect</button></div>
+            </form>
+            <div className="dim small-text"><b>3.</b> Then this panel shows a code to scan. The chat that sends that code becomes the chat of this channel, and the Demiurge refuses each other chat.</div>
+          </div>
+        </details>
+        {bots.length > 0 && (
+          <details>
+            <summary className="dim small-text">Connect with the id of a chat</summary>
+            <form className="stack" style={{ marginTop: 8 }} onSubmit={(e) => { e.preventDefault(); if (ready) void signal({ type: "connect_telegram", channel: channel.name, credential, chat: chat.trim() }); }}>
+              <Field label="Id of the chat">
+                <input className="mono" value={chat} placeholder="-1001234567890" onChange={(e) => setChat(e.target.value)} />
+              </Field>
+              <div className="row"><span className="grow" /><button type="submit" className="button" disabled={!ready}>Connect</button></div>
+            </form>
+          </details>
+        )}
+      </div>
     </Panel>
   );
 }
@@ -221,6 +289,7 @@ function OneChannel({ channel, snapshot, narrow }: { channel: Channel; snapshot:
         <Posts channel={channel} snapshot={snapshot} />
         <div className="chan-side">
           <Members channel={channel} snapshot={snapshot} />
+          <DemiurgeOnChannel channel={channel} />
           <Telegram channel={channel} snapshot={snapshot} />
         </div>
       </div>

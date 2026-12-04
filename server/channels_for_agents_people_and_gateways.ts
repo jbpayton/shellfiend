@@ -14,6 +14,7 @@ import { registerCapability, requireString } from "./broker.ts";
 import { cells, channels, credentials, machines, announceChange } from "./registry.ts";
 import { emit, get, list, newId, now, put, remove } from "./store.ts";
 import { startAgent, deliver, isRunning } from "./agent/loop.ts";
+import { randomBytes, randomInt } from "node:crypto";
 import type { Cell, Channel, ChannelPost, Gateway, GateLevel } from "./types.ts";
 
 export const POST_ON_A_CHANNEL = "channel.post";
@@ -63,7 +64,7 @@ export function makeChannel(name: unknown, members: string[] = [], by = "the use
 
 export function joinChannel(channelId: string, cellId: string, by = "the user"): Channel {
   const channel = findChannel(channelId), cell = cells.get(cellId);
-  if (!cell) throw new Error("there is no such workcell");
+  if (!cell) throw new Error("there is no such agent");
   if (cell.extension_id) throw new Error("the Unix user of an extension has no agent, and cannot be on a channel");
   if (channel.cells.includes(cellId)) return channel;
   channel.cells.push(cellId);
@@ -121,10 +122,26 @@ const WHO: Record<ChannelPost["from"]["kind"], (name: string) => string> = {
   user: () => "the user. The user typed this",
   cell: (name) => `the agent ${name}. This is not from the user`,
   gateway: (name) => `${name}, a person outside Shellfiend. Weigh it as you would a message from someone you cannot see`,
+  demiurge: () => "the Demiurge, the control plane of Shellfiend, which answers the user on this channel. The user did not type this",
 };
 
-/** Put a post on a channel: record it, give it to the agents on the channel, and send it out through the gateways. */
-export function post(channelId: string, from: ChannelPost["from"], text: string, throughGateway?: string): ChannelPost {
+/** The Demiurge listens on a channel: what a person posts there goes to it. Set by the module that answers. */
+let forTheDemiurge: ((channel: Channel, post: ChannelPost) => void) | null = null;
+export const onAPostForTheDemiurge = (listener: typeof forTheDemiurge): void => { forTheDemiurge = listener; };
+export function setDemiurgeOnChannel(channelId: string, on: boolean): Channel {
+  const channel = findChannel(channelId);
+  channel.demiurge = on;
+  channels.save(channel);
+  emit("channel.demiurge", on ? `The Demiurge listens on the channel #${channel.name}` : `The Demiurge does not listen on the channel #${channel.name} now`, {}, { channel: channel.id, on });
+  announceChange("channel", channel.id);
+  return channel;
+}
+
+/**
+ * Put a post on a channel: record it, give it to the agents on the channel, and send it out through the gateways.
+ * With `forPeopleOnly` the agents on the channel do not get it.
+ */
+export function post(channelId: string, from: ChannelPost["from"], text: string, throughGateway?: string, forPeopleOnly = false): ChannelPost {
   const channel = findChannel(channelId);
   const said = text.trim().slice(0, 8000);
   if (!said) throw new Error("the post has no text");
@@ -134,13 +151,13 @@ export function post(channelId: string, from: ChannelPost["from"], text: string,
   put("channel_post", `${channel.id}:${String(n).padStart(8, "0")}`, made);
   const message = `[on the channel #${channel.name}, from ${WHO[from.kind](from.name)}] ${said}`;
   const reached: string[] = [];
-  for (const cellId of channel.cells) {
+  for (const cellId of forPeopleOnly ? [] : channel.cells) {
     if (from.kind === "cell" && from.id === cellId) continue;
     const cell = cells.get(cellId);
     if (!cell) continue;
     if (deliver(cellId, message)) reached.push(cellId);
     // A person wrote: an agent that stopped starts again, as it does for a message from the user.
-    else if (from.kind !== "cell" && !isRunning(cellId) && cell.state !== "killed" && machines.get(cell.machine_id)?.state === "running") { startAgent(cellId, message); reached.push(cellId); }
+    else if ((from.kind === "user" || from.kind === "gateway") && !isRunning(cellId) && cell.state !== "killed" && machines.get(cell.machine_id)?.state === "running") { startAgent(cellId, message); reached.push(cellId); }
   }
   const out = channel.gateways.filter((gateway) => gateway.id !== throughGateway);
   const sender = from.kind === "cell" ? cells.get(from.id) : undefined;
@@ -148,18 +165,25 @@ export function post(channelId: string, from: ChannelPost["from"], text: string,
     { channel: channel.id, n, from, to: reached, gateways: out.map((gateway) => gateway.id), through: throughGateway ?? null, text: said });
   for (const gateway of out) void sendOut(channel, gateway, `${from.name}: ${said}`);
   announceChange("channel", channel.id);
+  if (channel.demiurge && (from.kind === "user" || from.kind === "gateway")) forTheDemiurge?.(channel, made);
   return made;
 }
 
 /** What an agent is told about the channels that it is on. Empty when it is on none. */
-export function aboutItsChannels(cell: Cell): string {
+/** Which channels an agent is on, and with whom. When only this changes, the agent gets only this line again. */
+export function whoIsOnItsChannels(cell: Cell): string {
   const on = channelsOf(cell);
   if (!on.length) return "";
+  return `Channels: you are on ${on.map((channel) => {
+    const others = channel.cells.filter((id) => id !== cell.id).map((id) => cells.get(id)?.name).filter(Boolean);
+    return `#${channel.name} (with ${[...others, "the user", ...channel.gateways.map(() => "people on Telegram")].join(", ")})`;
+  }).join(" and ")}.`;
+}
+
+export function aboutItsChannels(cell: Cell): string {
+  if (!channelsOf(cell).length) return "";
   return [
-    `Channels: you are on ${on.map((channel) => {
-      const others = channel.cells.filter((id) => id !== cell.id).map((id) => cells.get(id)?.name).filter(Boolean);
-      return `#${channel.name} (with ${[...others, "the user", ...channel.gateways.map(() => "people on Telegram")].join(", ")})`;
-    }).join(" and ")}.`,
+    whoIsOnItsChannels(cell),
     `A post on a channel comes to you as a message marked "[on the channel #…, from …]", and says who wrote it. \`sf call ${POST_ON_A_CHANNEL} channel=<name> text="…"\` posts to everyone on the channel; \`sf call ${READ_A_CHANNEL} channel=<name>\` shows the last posts.`,
     "Post what the others need to know: what you are about to change, what you found, a question one of them can answer. Do not post each step, and do not answer a post that needs no answer; every post costs every agent on the channel.",
   ].join(" ");
@@ -248,13 +272,15 @@ function stopGateway(gatewayId: string): void {
 }
 
 /** Connect a channel to one Telegram chat through a bot. The token of the bot is a stored credential. */
-export function connectTelegram(channelId: string, credentialName: unknown, chat: unknown): Channel {
+export function connectTelegram(channelId: string, credentialName: unknown, chat: unknown, afterUpdate?: number): Channel {
   const channel = findChannel(channelId);
   const name = String(credentialName ?? "").trim(), chatId = String(chat ?? "").trim();
   if (!credentials.get(name)) throw new Error(`there is no stored credential "${name}". Store the token of the Telegram bot as a credential first (Demiurge settings, Credentials), with the host api.telegram.org`);
   if (!/^-?\d+$/.test(chatId)) throw new Error("give the id of the Telegram chat as a number. A private chat has a positive number, and a group has a negative number");
   for (const gateway of channel.gateways) stopGateway(gateway.id);
-  const gateway: Gateway = { id: newId("gw"), kind: "telegram", credential: name, chat: chatId, state: "not connected yet" };
+  stopSignUp(channel.id);
+  delete channel.telegram_sign_up;
+  const gateway: Gateway = { id: newId("gw"), kind: "telegram", credential: name, chat: chatId, state: "not connected yet", ...(afterUpdate ? { last_update: afterUpdate } : {}) };
   channel.gateways = [gateway];
   channels.save(channel);
   emit("channel.gateway_connected", `The user connected #${channel.name} to the Telegram chat ${chatId} with the bot of the credential ${name}`, {}, { channel: channel.id, gateway: gateway.id });
@@ -271,11 +297,157 @@ export function disconnectGateways(channelId: string): Channel {
   return channel;
 }
 
-/** At start: read from the gateways that are connected. */
+// ---------- connecting a Telegram chat with a code ----------
+//
+// The user does not type the id of a chat. The Demiurge makes a code, and the cockpit shows a link to the bot that
+// carries the code (as a code to scan with a phone). The chat that sends the code becomes the chat of the channel.
+// The code is good one time and for ten minutes, and five wrong codes end the sign-up.
+
+const signUps = new Map<string, AbortController>();
+/** Letters and digits that a person does not mix up: no 0, O, 1 or I. */
+const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const MINUTES_FOR_A_SIGN_UP = 10;
+const WRONG_CODES_THAT_END_A_SIGN_UP = 5;
+
+function stopSignUp(channelId: string): void {
+  signUps.get(channelId)?.abort();
+  signUps.delete(channelId);
+}
+
+async function askTelegram(token: string, method: string, body?: object, signal?: AbortSignal): Promise<unknown> {
+  const response = await fetch(`${TELEGRAM_API()}/bot${token}/${method}`, body
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: signal ?? AbortSignal.timeout(20_000) }
+    : { signal: signal ?? AbortSignal.timeout(20_000) });
+  if (!response.ok) throw new Error(`Telegram answered with status ${response.status}: ${(await response.text()).slice(0, 200)}`);
+  return ((await response.json()) as { result?: unknown }).result;
+}
+
+/** Start to connect a channel to a Telegram chat: make the code and wait for the chat that sends it. */
+export async function startTelegramSignUp(channelId: string, credentialName: unknown): Promise<Channel> {
+  const channel = findChannel(channelId);
+  const name = String(credentialName ?? "").trim();
+  const credential = credentials.get(name);
+  if (!credential) throw new Error(`there is no stored credential "${name}". Store the token of the Telegram bot as a credential first (Demiurge settings, Credentials), with the host api.telegram.org`);
+  if (channel.gateways.length) throw new Error(`#${channel.name} is connected to a Telegram chat. Disconnect it first`);
+  const other = channels.all().find((one) => one.id !== channel.id && (one.gateways.some((gateway) => gateway.credential === name) || one.telegram_sign_up?.credential === name));
+  if (other) throw new Error(`the bot of the credential ${name} is in use on #${other.name}. One bot serves one channel: use a different bot for #${channel.name}`);
+  let bot: string;
+  try {
+    bot = String(((await askTelegram(credential.secret, "getMe")) as { username?: string } | undefined)?.username ?? "");
+  } catch (error) {
+    throw new Error(`Telegram did not accept the token of the credential ${name}: ${String((error as Error)?.message || error).replaceAll(credential.secret, "[the token]").slice(0, 200)}`);
+  }
+  if (!bot) throw new Error(`Telegram did not give the name of the bot of the credential ${name}`);
+  stopSignUp(channel.id);
+  const code = Array.from({ length: 8 }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join("");
+  channel.telegram_sign_up = { credential: name, bot, code, link: `https://t.me/${bot}?start=${code}`, expires_at: new Date(Date.now() + MINUTES_FOR_A_SIGN_UP * 60_000).toISOString(), wrong: 0 };
+  channels.save(channel);
+  emit("channel.telegram_sign_up_started", `The user started to connect #${channel.name} to Telegram with the bot @${bot}. The chat that sends the code in the next ${MINUTES_FOR_A_SIGN_UP} minutes becomes the chat of the channel`, {}, { channel: channel.id });
+  const stop = new AbortController();
+  signUps.set(channel.id, stop);
+  void waitForTheCode(channel.id, stop.signal).finally(() => { if (signUps.get(channel.id) === stop) signUps.delete(channel.id); });
+  return channel;
+}
+
+/**
+ * The short way: the user gives the token of a bot on the page of the channel. Telegram must accept the token. Then it
+ * is stored as a credential with the name of the bot, and the sign-up with a code starts.
+ */
+export async function startTelegramSignUpWithAToken(channelId: string, tokenGiven: unknown): Promise<Channel> {
+  const channel = findChannel(channelId);
+  const token = String(tokenGiven ?? "").trim();
+  if (!/^\d+:[A-Za-z0-9_-]{30,}$/.test(token)) throw new Error("this is not the token of a Telegram bot. BotFather gives a token that has digits, a colon, and then letters and digits");
+  let bot: string;
+  try {
+    bot = String(((await askTelegram(token, "getMe")) as { username?: string } | undefined)?.username ?? "");
+  } catch (error) {
+    throw new Error(`Telegram did not accept the token: ${String((error as Error)?.message || error).replaceAll(token, "[the token]").slice(0, 200)}`);
+  }
+  if (!bot) throw new Error("Telegram did not give the name of the bot of this token");
+  const name = `telegram_${bot.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`.slice(0, 31);
+  const before = credentials.all().find((one) => one.secret === token) ?? credentials.get(name);
+  if (!before || before.secret !== token) {
+    credentials.save({
+      name: before?.name ?? name, description: before?.description || `The token of the Telegram bot @${bot}`, hosts: ["api.telegram.org"], secret: token,
+      placeholder: before?.placeholder ?? `sf-placeholder-${name}-${randomBytes(6).toString("hex")}`, gates: before?.gates ?? { read: "logged", write: "approval" }, rules: before?.rules ?? [], created_at: before?.created_at ?? now(),
+    });
+    emit("credential.saved", `The user ${before ? "changed" : "stored"} the credential ${before?.name ?? name} for api.telegram.org: the token of the Telegram bot @${bot}`, {}, { name: before?.name ?? name, hosts: ["api.telegram.org"] });
+  }
+  return startTelegramSignUp(channel.id, before?.name ?? name);
+}
+
+function endSignUp(channelId: string, why: string): void {
+  const channel = channels.get(channelId);
+  if (!channel?.telegram_sign_up) return;
+  delete channel.telegram_sign_up;
+  channels.save(channel);
+  emit("channel.telegram_sign_up_ended", `No Telegram chat was connected to #${channel.name}: ${why}`, {}, { channel: channel.id });
+}
+
+export function cancelTelegramSignUp(channelId: string): Channel {
+  const channel = findChannel(channelId);
+  stopSignUp(channel.id);
+  endSignUp(channel.id, "the user stopped the sign-up");
+  return channels.get(channel.id) ?? channel;
+}
+
+async function waitForTheCode(channelId: string, stop: AbortSignal): Promise<void> {
+  let offset = 0, wait = 1000;
+  const told = new Set<string>();
+  while (!stop.aborted) {
+    const channel = channels.get(channelId), signUp = channel?.telegram_sign_up;
+    if (!channel || !signUp) return;
+    const left = Date.parse(signUp.expires_at) - Date.now();
+    if (left <= 0) return endSignUp(channelId, `no chat sent the code in ${MINUTES_FOR_A_SIGN_UP} minutes`);
+    let token = "";
+    try {
+      token = credentials.get(signUp.credential)?.secret ?? "";
+      if (!token) return endSignUp(channelId, `the credential ${signUp.credential} is gone`);
+      const seconds = Math.max(1, Math.min(25, Math.floor(left / 1000)));
+      const updates = ((await askTelegram(token, `getUpdates?timeout=${seconds}&offset=${offset}`, undefined, AbortSignal.any([stop, AbortSignal.timeout((seconds + 15) * 1000)]))) ?? []) as
+        { update_id: number; message?: { text?: string; chat?: { id: number | string; type?: string; title?: string }; from?: { first_name?: string; username?: string; is_bot?: boolean } } }[];
+      wait = 1000;
+      for (const update of updates) {
+        offset = Math.max(offset, update.update_id + 1);
+        const message = update.message, chat = message?.chat?.id;
+        if (!message?.text || chat === undefined || message.from?.is_bot) continue;
+        const text = message.text.trim(), start = /^\/start(?:@\w+)?(?:\s+(\S+))?$/.exec(text);
+        const given = (start ? start[1] ?? "" : /^[A-Za-z0-9]{8}$/.test(text) ? text : "").toUpperCase();
+        if (!given) {
+          // Some Telegram programs do not send the code with the link. Then the person types it.
+          if (start && !told.has(String(chat))) { told.add(String(chat)); await askTelegram(token, "sendMessage", { chat_id: String(chat), text: "Send the code that Shellfiend shows." }).catch(() => {}); }
+          continue;
+        }
+        if (given !== signUp.code) {
+          signUp.wrong += 1;
+          channels.save(channel);
+          if (signUp.wrong >= WRONG_CODES_THAT_END_A_SIGN_UP) return endSignUp(channelId, `${WRONG_CODES_THAT_END_A_SIGN_UP} wrong codes came in. Start again to get a new code`);
+          continue;
+        }
+        const who = message.from?.first_name || message.from?.username || "someone";
+        const where = message.chat?.type && message.chat.type !== "private" ? `the group ${message.chat.title ?? ""}`.trim() : `the private chat with ${who}`;
+        signUps.delete(channelId);
+        connectTelegram(channelId, signUp.credential, chat, update.update_id);
+        emit("channel.telegram_sign_up_done", `${who} sent the code from Telegram. ${where[0].toUpperCase()}${where.slice(1)} (chat id ${chat}) is now the chat of #${channel.name}`, {}, { channel: channel.id, chat: String(chat) });
+        await askTelegram(token, "sendMessage", { chat_id: String(chat), text: `This chat is now connected to the channel #${channel.name} of Shellfiend.` }).catch(() => {});
+        return;
+      }
+    } catch (error) {
+      if (stop.aborted) return;
+      emit("channel.gateway_failed", `The Demiurge cannot read from Telegram for the sign-up of #${channel.name}: ${String((error as Error)?.message || error).replaceAll(token || "\u0000", "[the token]").slice(0, 300)}`, {}, { channel: channel.id });
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      wait = Math.min(wait * 2, 30_000);
+    }
+  }
+}
+
+/** At start: read from the gateways that are connected. A sign-up does not continue after a restart. */
 export function startGateways(): void {
+  for (const channel of channels.all()) if (channel.telegram_sign_up) endSignUp(channel.id, "the Demiurge started again. Start again to get a new code");
   for (const channel of channels.all()) for (const gateway of channel.gateways) startGateway(channel, gateway);
 }
 export function stopGateways(): void {
+  for (const id of [...signUps.keys()]) stopSignUp(id);
   for (const id of [...polls.keys()]) stopGateway(id);
 }
 

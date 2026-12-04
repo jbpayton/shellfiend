@@ -90,10 +90,10 @@ name for the same thing.
 
 | Name | What it is |
 |---|---|
-| workcell | The place where an agent works: a Unix user, a workspace and a boundary, in a machine. Helpers work in the workcell of their captain. |
+| agent | The one that acts: a model at work. It is what the user sees, talks to, starts, pauses, resumes, kills and tells. An agent runs commands, uses tokens, has limits, asks, waits, finishes, fails, starts helpers and is on channels. Each card in the cockpit is an agent. |
+| workcell | The place where an agent works: its files (the clone, the diff, checkpoints) and its boundary (posture, seal, network), in a machine. The user changes the boundary of a workcell, looks at its diff and removes it. A captain and its helpers are several agents in one workcell. |
 | machine | The container that one or more workcells run in. |
 | the Demiurge | The Shellfiend process on the user's computer: the thing outside the workcells that makes them, keeps the secrets, decides what crosses a boundary and records it. It replaces "the control plane", "the broker" and "Shellfiend" as the name of what acts. Write it with "the" and a capital letter. "Shellfiend" is the name of the product only. |
-| agent | The model at work in a workcell. An agent posts, reads, asks and starts helpers. |
 | helper | An agent that works in the workcell of the agent that started it, on the same files. |
 | channel | A named place where agents, the user and a gateway post messages. |
 | gateway | The connection of a channel to a system outside (a Telegram chat). |
@@ -110,21 +110,31 @@ name for the same thing.
 | held request | A request that waits for a decision. The page is "Approvals". |
 | deciding agent | A model with instructions that decides held requests. The reviewer is the one that ships. |
 | timeline | The record of what crossed the boundary. |
-| extension | A tool that an agent wrote and that passed clearance. |
-| memory store | A named store that workcells can be attached to. Its kinds are Notes, Associative memory, Folder of markdown files. |
+| extension | The name for everything that adds to what an agent knows or can do. The kinds are skill, tool and plugin. |
+| skill | Instructions and files for one kind of work: a folder with a SKILL.md in the library. An agent reads a skill when it needs it. A skill runs in the workcell, inside its boundary. |
+| tool | Code that does one thing that an agent cannot do itself, for example a call with a credential. It runs outside the workcell, and it gets a review and a gate. An agent can write one. |
+| plugin | Code that adds to the Demiurge or to the cockpit, for example a gateway or avatars. Only the user installs one. (Not built.) |
+| offer (a skill) | An agent offers a skill that it wrote. The skill is in no agent until the user puts it in the library. Use "offer" for a skill and "submit" for a tool. |
+| task agent | An agent that does one piece of work and stops. |
+| persistent agent | An agent that stays: it rests when its work is done, and the next signal starts it again. Say "rests", not "finished", for a persistent agent that has no work in hand. |
+| signal (to an agent) | What starts an agent or reaches it at work: a message from the user, a post on a channel, a time signal. (A "signal" to the Demiurge is a change that the user asks for. The context says which.) |
+| time signal | A schedule, a text and the agent that gets it. Say "set" and "remove" for a time signal, and "given" when it reached the agent. Do not say "cron job" or "reminder". |
+| persona | Who an agent is: a text from the library that goes into its system prompt. An agent has one or none. A persona is not an extension. |
+| library | The folder on the user's computer that holds the personas and the skills as files. |
+| memory store | A named store that agents can be attached to. Its kinds are Notes, Associative memory, Folder of markdown files. |
 | model endpoint | An address that answers model requests, with its model name and its key. |
 | workspace | The directory that a workcell works in. A checkpoint is a commit of the workspace. |
 | clone | The copy of the repository that a workcell gets. When a workcell has a repository, its workspace is the clone. |
 | repository, branch, commit | As Git uses them. "Land the branch" puts the commits of a workcell into the user's repository. |
-| group, line | A group is a name for many workcells. A line is a workcell and the workcells that it made. |
+| group, line | A group is a name for many agents. A line is an agent and the agents that it started. |
 | map | The page that shows what there is and what talks to what. |
 | dock | The panel on the right for approvals, questions and the signal console. |
-| browser wall | The page that shows the browsers of the workcells. |
-| alert | A message that Shellfiend sends out when a workcell needs the user. |
+| browser wall | The page that shows the browsers of the agents. |
+| alert | A message that Shellfiend sends out when an agent needs the user. |
 
-The verbs for what the user and the workcells do also stay, one verb for one action: spawn (make and start
-workcells), pause, resume, kill (stop a workcell and not start it again), land, attach, detach, grant, revoke,
-allow, deny, store (a credential), remove, put back (a memory store). The states of a workcell stay: created,
+The verbs for what the user and the agents do also stay, one verb for one action: spawn (make and start
+agents, each in a workcell), pause, resume, kill (stop an agent and not start it again), land, attach, detach, grant, revoke,
+allow, deny, store (a credential), remove, put back (a memory store). The states of an agent stay: created,
 running, paused, waiting, finished, failed, killed.
 
 ## Examples

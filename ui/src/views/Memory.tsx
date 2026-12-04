@@ -47,7 +47,7 @@ function NewStore({ snapshot, onDone }: { snapshot: Snapshot; onDone: () => void
         </div>
         {chosen && !chosen.available && <div className="note warn">{chosen.why_not}</div>}
         <div className="form-grid">
-          <Field label="Name" hint={kind === "notes" ? "Small letters, digits and hyphens. Workcells use this name for the notes." : "You and the workcells see this name."}>
+          <Field label="Name" hint={kind === "notes" ? "Small letters, digits and hyphens. Agents use this name for the notes." : "You and the agents see this name."}>
             <input value={name} placeholder={kind === "notes" ? "harbor-facts" : "Tide research"} onChange={(e) => setName(e.target.value)} />
           </Field>
           {kind === "folder_of_markdown_files" && (
@@ -57,7 +57,7 @@ function NewStore({ snapshot, onDone }: { snapshot: Snapshot; onDone: () => void
           )}
         </div>
         <div className="row">
-          <span className="dim grow">A new store is attached to no workcell. Attach it on the page of the store, or when you spawn workcells.</span>
+          <span className="dim grow">A new store is attached to no agent. Attach it on the page of the store, or when you spawn agents.</span>
           <button type="submit" className="button button-primary" disabled={!ready || busy}>{busy ? "Making the store" : "Make the store"}</button>
         </div>
       </form>
@@ -72,7 +72,7 @@ function ListOfStores({ snapshot }: { snapshot: Snapshot }) {
     <div className="view">
       <div className="view-head">
         <h1>Memory</h1>
-        <span className="sub">A memory store holds what workcells learn. Attach one store to many workcells, or many stores to one workcell.</span>
+        <span className="sub">A memory store holds what agents learn. Attach one store to many agents, or many stores to one agent.</span>
         <span className="grow" />
         {!making && <Button kind="primary" icon="plus" onClick={() => setMaking(true)}>New memory store</Button>}
       </div>
@@ -89,8 +89,8 @@ function ListOfStores({ snapshot }: { snapshot: Snapshot }) {
                     <td><b>{store.name}</b>{store.folder && <div className="mono faint small-text">{shortPath(store.folder)}</div>}{store.scope?.startsWith("repo:") && <div className="mono faint small-text">{shortPath(store.scope.slice(5))}</div>}</td>
                     <td className="nowrap">{store.kind_name}</td>
                     <td className="nowrap">{store.holds || <span className="faint">not counted</span>}</td>
-                    <td>{store.attached.length === 0 ? <span className="faint">no workcell</span>
-                      : <span>{plural(store.attached.length, "workcell", "workcells")}{live.length > 0 && <span className="dim"> · {live.length} at work</span>}
+                    <td>{store.attached.length === 0 ? <span className="faint">no agent</span>
+                      : <span>{plural(store.attached.length, "agent", "agents")}{live.length > 0 && <span className="dim"> · {live.length} at work</span>}
                         {store.attached.length <= 4 && <div className="mono dim small-text">{store.attached.map((a) => a.cell_name).join(", ")}</div>}</span>}</td>
                     <td className="dim">{store.can_capture && <div>keeps the work of {store.attached.filter((a) => a.captures).length}</div>}{store.can_inject && <div>gives related lines to {store.attached.filter((a) => a.injects).length}</div>}</td>
                   </tr>
@@ -125,11 +125,11 @@ function WorkcellsOfStore({ store, snapshot }: { store: MemoryStore; snapshot: S
   const set = (cellId: string, part: Record<string, unknown>, done: string) => void change(() => post(path(store, "/attach"), { cell: cellId, ...part }), done);
   return (
     <div className="stack">
-      <Panel title="Workcells that have this store" aside={<span className="dim">{store.attached.length}</span>}>
-        {store.attached.length === 0 && <Empty title="No workcell has this store">Attach it below. You can also attach it when you spawn workcells.</Empty>}
+      <Panel title="Agents that have this store" aside={<span className="dim">{store.attached.length}</span>}>
+        {store.attached.length === 0 && <Empty title="No agent has this store">Attach it below. You can also attach it when you spawn agents.</Empty>}
         {store.attached.length > 0 && (
           <table className="table compact">
-            <thead><tr><th>Workcell</th><th>What it can call</th>{store.can_capture && <th>Its work is kept in the store</th>}{store.can_inject && <th>It gets related lines with each message</th>}<th /></tr></thead>
+            <thead><tr><th>Agent</th><th>What it can call</th>{store.can_capture && <th>Its work is kept in the store</th>}{store.can_inject && <th>It gets related lines with each message</th>}<th /></tr></thead>
             <tbody>
               {store.attached.map((a) => (
                 <tr key={a.cell_id}>
@@ -144,11 +144,11 @@ function WorkcellsOfStore({ store, snapshot }: { store: MemoryStore; snapshot: S
           </table>
         )}
       </Panel>
-      <Panel title="Attach to a workcell">
+      <Panel title="Attach to an agent">
         <div className="pad stack">
           <div className="row">
             <select className="input" style={{ minWidth: 240 }} value={cell} onChange={(e) => setCell(e.target.value)}>
-              <option value="">Select a workcell</option>
+              <option value="">Select an agent</option>
               {others.map((one) => <option key={one.id} value={one.id}>{one.name} ({one.state})</option>)}
             </select>
             <ToolsSelect value={fresh.tools} notes={notes} onChange={(tools) => setFresh({ ...fresh, tools })} />
@@ -159,8 +159,8 @@ function WorkcellsOfStore({ store, snapshot }: { store: MemoryStore; snapshot: S
           </div>
           <div className="dim small-text">
             {store.can_capture
-              ? "The store keeps the work of a workcell from the moment you attach it, not the work before. The workcell makes no tool call for that. A workcell that runs is told about the change with its next message."
-              : "A workcell that runs is told about the change with its next message."}
+              ? "The store keeps the work of an agent from the moment you attach it, not the work before. The agent makes no tool call for that. An agent that runs is told about the change with its next message."
+              : "An agent that runs is told about the change with its next message."}
           </div>
         </div>
       </Panel>
@@ -219,7 +219,7 @@ function Notes({ store, snapshot }: { store: MemoryStore; snapshot: Snapshot }) 
     <div className="stack">
       <Panel title="Notes" aside={view ? <span className="dim">{notes.length}</span> : undefined}>
         {view === null && <div className="pad"><span className="working">Reading the notes</span></div>}
-        {view && notes.length === 0 && <Empty title="No notes">A workcell that writes these notes keeps one with <span className="mono">sf call memory.write text="…"</span>. You can also write one below.</Empty>}
+        {view && notes.length === 0 && <Empty title="No notes">An agent that writes these notes keeps one with <span className="mono">sf call memory.write text="…"</span>. You can also write one below.</Empty>}
         {notes.map((note) => {
           const mine = editing && editing.name === note.name ? editing : null;
           return (
@@ -269,7 +269,7 @@ function ChangeOfStore({ store, change: entry, newest, onDone }: { store: Memory
   const [detail, setDetail] = useState<StoreChangeDetail | null>(null);
   const show = async () => { if (detail) return setDetail(null); const read = await attempt(() => get<StoreChangeDetail>(path(store, `/changes/${entry.commit}`))); if (read) setDetail(read); };
   const back = async (after: boolean) => { if (await change(() => post(path(store, "/put-back"), { commit: entry.commit, after }), after ? "The store is as it was immediately after that change" : "The store is as it was before that change")) onDone(); };
-  const who = entry.by === "the user" ? "you" : entry.by.replace(/^workcell /, "");
+  const who = entry.by === "the user" ? "you" : entry.by.replace(/^(workcell|agent) /, "");
   return (
     <div className="memory-change">
       <div className="row">
@@ -295,7 +295,7 @@ function HistoryOfStore({ store, detail, again }: { store: MemoryStore; detail: 
   return (
     <div className="stack">
       <div className="note">Git keeps each change to this store. To undo a change, put the store back to what it was before the change. To go back to a point in time, put the store back to what it was after a change.
-        {store.kind === "associative" && " The work of a workcell is kept as one change a short time after the workcell stops writing."}</div>
+        {store.kind === "associative" && " The work of an agent is kept as one change a short time after the agent stops writing."}</div>
       <Panel title="History" aside={detail ? <span className="dim">{plural(detail.history.length, "change", "changes")}, the newest first</span> : undefined}>
         {!detail && <div className="pad"><span className="working">Reading the history</span></div>}
         {detail && detail.history.length === 0 && <div className="pad dim">Nothing has changed.</div>}
@@ -361,7 +361,7 @@ function SearchOfStore({ store, again }: { store: MemoryStore; again: () => void
           <textarea className="input" rows={2} value={text} placeholder="A question or a topic, in plain words. Time words such as “last week” make the search narrower." onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void ask("recall"); } }} />
           <div className="row">
-            <span className="dim grow small-text">These are the same tools that an attached workcell calls: <span className="mono">memory.recall</span> and <span className="mono">memory.associate</span>.</span>
+            <span className="dim grow small-text">These are the same tools that an agent with this store calls: <span className="mono">memory.recall</span> and <span className="mono">memory.associate</span>.</span>
             <Button disabled={!text.trim() || !!busy} onClick={() => void ask("associate")} title="Start from a phrase and follow the connections of the store. Use it when you have no specific question.">{busy === "associate" ? "Searching" : "Follow connections"}</Button>
             <button type="submit" className="button button-primary" disabled={!text.trim() || !!busy}>{busy === "recall" ? "Searching" : "Find related lines"}</button>
           </div>
@@ -483,7 +483,7 @@ function FilesOfStore({ store, detail, again }: { store: MemoryStore; detail: St
             {draft !== null && <div className="pad"><textarea className="input mono" rows={22} value={draft} onChange={(e) => setDraft(e.target.value)} /></div>}
           </Panel>
         )}
-        {!file && <Panel><Empty title="Select a file">The workcells that have this store list, search, read and write these files. Each change that a workcell or you make here goes into the history.</Empty></Panel>}
+        {!file && <Panel><Empty title="Select a file">The agents that have this store list, search, read and write these files. Each change that an agent or you make here goes into the history.</Empty></Panel>}
       </div>
     </div>
   );
@@ -496,9 +496,9 @@ function Maintenance({ store, detail, again }: { store: MemoryStore; detail: Sto
   useEffect(() => setName(store.name), [store.name]);
   const notes = store.kind === "notes";
   const models = detail?.status?.models;
-  const removes = notes ? "The notes are removed from all workcells that read them. The history keeps them."
-    : store.kind === "associative" ? "The Demiurge detaches the store from all workcells and moves its files to a directory named .removed in the Shellfiend data directory. It deletes nothing."
-    : "The Demiurge detaches the store from all workcells. The folder and its files stay as they are.";
+  const removes = notes ? "The notes are removed from all agents that read them. The history keeps them."
+    : store.kind === "associative" ? "The Demiurge detaches the store from all agents and moves its files to a directory named .removed in the Shellfiend data directory. It deletes nothing."
+    : "The Demiurge detaches the store from all agents. The folder and its files stay as they are.";
   return (
     <div className="stack">
       {store.kind === "associative" && <Consolidation store={store} detail={detail} again={again} />}
@@ -507,7 +507,7 @@ function Maintenance({ store, detail, again }: { store: MemoryStore; detail: Sto
           ["Kind", store.kind_name],
           ["Holds", store.holds || "not counted"],
           ...(store.folder ? [["Folder", <span className="mono">{store.folder}</span>] as [string, React.ReactNode]] : []),
-          ...(store.scope ? [["Name for workcells", <span className="mono">{store.scope}</span>] as [string, React.ReactNode]] : []),
+          ...(store.scope ? [["Name for agents", <span className="mono">{store.scope}</span>] as [string, React.ReactNode]] : []),
           ...(detail?.status ? [["Size on disk", bytes(detail.status.bytes)] as [string, React.ReactNode]] : []),
           ...(models ? [["Models", <span className="mono">{[models.embed?.model && `${models.embed.model} finds lines`, models.decider?.model && `${models.decider.model} selects lines`, models.sleep?.model && `${models.sleep.model} consolidates`].filter(Boolean).join(" · ")}</span>] as [string, React.ReactNode]] : []),
           ...(store.created_at ? [["Made", `${dayAndClock(store.created_at)}${store.created_by ? ` by ${store.created_by === "user" || store.created_by === "the user" ? "you" : store.created_by}` : ""}`] as [string, React.ReactNode]] : []),
@@ -524,7 +524,7 @@ function Maintenance({ store, detail, again }: { store: MemoryStore; detail: Sto
       )}
       <Panel title="Remove the store">
         <div className="pad row">
-          <span className="dim grow">{store.can_be_removed ? removes : "These notes cannot be removed. Each workcell on the repository uses them, and the notes of the user are for all workcells."}</span>
+          <span className="dim grow">{store.can_be_removed ? removes : "These notes cannot be removed. Each agent on the repository uses them, and the notes of the user are for all agents."}</span>
           {store.can_be_removed && <Sure icon="trash" sure="Remove the store" onConfirm={async () => { if (await change(() => post(path(store, "/remove")), "The store is removed")) go("memory"); }}>Remove</Sure>}
         </div>
       </Panel>
@@ -549,9 +549,9 @@ function useDetail(store: MemoryStore): [StoreDetail | null, () => void] {
 }
 
 const TABS: Record<KindOfStore, [string, string][]> = {
-  notes: [["contents", "Notes"], ["workcells", "Workcells"], ["history", "History"], ["maintenance", "Maintenance"]],
-  associative: [["contents", "Contents"], ["search", "Search"], ["workcells", "Workcells"], ["history", "History"], ["maintenance", "Maintenance"]],
-  folder_of_markdown_files: [["contents", "Files"], ["workcells", "Workcells"], ["history", "History"], ["maintenance", "Maintenance"]],
+  notes: [["contents", "Notes"], ["workcells", "Agents"], ["history", "History"], ["maintenance", "Maintenance"]],
+  associative: [["contents", "Contents"], ["search", "Search"], ["workcells", "Agents"], ["history", "History"], ["maintenance", "Maintenance"]],
+  folder_of_markdown_files: [["contents", "Files"], ["workcells", "Agents"], ["history", "History"], ["maintenance", "Maintenance"]],
 };
 
 function OneStore({ store, tab, snapshot }: { store: MemoryStore; tab?: string; snapshot: Snapshot }) {
@@ -565,7 +565,7 @@ function OneStore({ store, tab, snapshot }: { store: MemoryStore; tab?: string; 
       <div className="view-head">
         <button type="button" className="button button-ghost icon-only" aria-label="All memory stores" title="All memory stores" onClick={() => go("memory")}><Icon name="left" size={15} /></button>
         <h1>{store.name}</h1>
-        <span className="sub">{store.kind_name}{shown.holds ? ` · ${shown.holds}` : ""} · {store.attached.length ? `attached to ${plural(store.attached.length, "workcell", "workcells")}` : "attached to no workcell"}</span>
+        <span className="sub">{store.kind_name}{shown.holds ? ` · ${shown.holds}` : ""} · {store.attached.length ? `attached to ${plural(store.attached.length, "agent", "agents")}` : "attached to no agent"}</span>
       </div>
       <div className="tabs" style={{ marginBottom: 12 }}>
         {tabs.map(([key, label]) => <button key={key} type="button" className={here === key ? "on" : ""} onClick={() => go("memory", store.id, key)}>{label}{key === "workcells" && <> <span className="count">{store.attached.length}</span></>}</button>)}

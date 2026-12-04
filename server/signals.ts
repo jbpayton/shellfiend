@@ -2,19 +2,25 @@
 // signal console and every spoken instruction ends up as one of the structured signals below, applied by one
 // function and written to the timeline. Free text is compiled into signals by a model, and what it compiled is
 // shown back to the user before anything is applied: the model proposes, it never applies.
-import { emit, get, now } from "./store.ts";
-import { approvals, cells, credentials, decidingAgents, machines, models, rootOf, stoodUpBy, DEFAULT_DECIDING_AGENT, DEFAULT_MAX_WORKCELLS_STOOD_UP } from "./registry.ts";
+import { existsSync } from "node:fs";
+import { emit, get, now, put } from "./store.ts";
+import { approvals, cells, credentials, decidingAgents, machines, models, rootOf, stoodUpBy, theEndpointIsTheUsersOwn, DEFAULT_TOKENS_FOR_A_MODEL_THAT_COSTS_MONEY, DEFAULT_DECIDING_AGENT, DEFAULT_MAX_WORKCELLS_STOOD_UP } from "./registry.ts";
 import { agentName, asIfDefined, checkWho, covers, forgetAgentEverywhere, groupName, groups, keyInWords, keysFor, rulesOfGroup, rulesOfGroups, saveRulesOfGroup, saveStanding, standing, EVERYTHING, ME, NOBODY } from "./deciders.ts";
 import { checkScope, listScopes, memoryChange, scopeInWords, scopeOfRepository, undoMemoryChange } from "./memory.ts";
 import { attachStore, attachmentsOf, checkAttachments, detachStore, findStore } from "./memory_stores.ts";
 import { decideApproval } from "./gates.ts";
 import { allCapabilities, capability as findCapability } from "./broker.ts";
-import { checkpoint, forkCell, landBranch, removeCell, rollback, writeCellEnvironment, withWhatStandingUpNeeds, ASK_THE_USER, DEFAULT_CAPABILITIES, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE } from "./machines.ts";
-import { isRunning, kill, pause, resume, runTests, startAgent, tell } from "./agent/loop.ts";
-import { chatJson } from "./agent/providers.ts";
+import { ownerOfTheWorkspace, helpersIn, DEFAULT_TOKENS_FOR_ONE_DAY, addRepository, checkpoint, destroyMachine, findWorkspace, forkCell, workspacesOf, landBranch, removeCell, rollback, writeCellEnvironment, withWhatStandingUpNeeds, ASK_THE_USER, DEFAULT_CAPABILITIES, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE } from "./machines.ts";
+import { answerQuestion, questions, questionsForTheCockpit } from "./a_workcell_asks_for_the_user.ts";
+import { setTestCommandOf, testCommandsOfRepositories } from "./the_test_command_of_a_repository.ts";
+import { associativeMemoryIsAvailable } from "./the_service_for_associative_memory.ts";
+import { findTimeSignal, removeTimeSignal, scheduleFrom, scheduleInWords, setStays, setTimeSignal, timeSignals } from "./persistent_agents_and_time_signals.ts";
+import { giveTheForkWhatTheFirstKnew, isRunning, kill, noteForTheAgent, pause, resume, runTests, startAgent, tell } from "./agent/loop.ts";
+import { chatJson, type ChatMessage } from "./agent/providers.ts";
+import { findPersona, findSkill, offeredSkills, personaOfTheDemiurge, personas, putItsSkillsInItsMachine, setPersonaOfTheDemiurge, skills } from "./the_library_of_personas_and_skills.ts";
 import { PROFILE_TEXT } from "./policy.ts";
 import { planSpawn, repositoryGrant, spawn, type SpawnRequest } from "./spawn.ts";
-import { channelName, connectTelegram, disconnectGateways, findChannel, joinChannel, leaveChannel, makeChannel, post as postOnChannel, removeChannel } from "./channels_for_agents_people_and_gateways.ts";
+import { channelName, cancelTelegramSignUp, connectTelegram, startTelegramSignUp, disconnectGateways, findChannel, setDemiurgeOnChannel, joinChannel, leaveChannel, makeChannel, post as postOnChannel, removeChannel } from "./channels_for_agents_people_and_gateways.ts";
 import { channels } from "./registry.ts";
 import { GATE_LEVELS, type Cell, type GateLevel, type Machine, type NetworkProfile } from "./types.ts";
 import { namesOfWays, setOneWay, setWaysToBeTold, waysToBeTold, TELL_IN_WORDS, type Tell } from "./workcells_that_need_attention.ts";
@@ -36,67 +42,82 @@ export interface Signal {
 export interface SignalDescription { type: string; target: "cell" | "machine" | "approval" | "nothing yet" | "everything" | "cell or everything"; arguments: Record<string, string>; what: string }
 
 export const SIGNALS: SignalDescription[] = [
-  { type: "spawn", target: "nothing yet", what: "create new workcells and start them", arguments: {
-    repo_path: "path of the repository to work on (optional)", goals: "list with one goal per workcell; repeat the same goal for several attempts at one thing",
+  { type: "spawn", target: "nothing yet", what: "create new agents and start them", arguments: {
+    repo_path: "path of the repository to work on (optional)", more_repo_paths: "optional: list of paths of more repositories for the same workcell, when the work is in several repositories", goals: "list with one goal per agent; repeat the same goal for several attempts at one thing",
     network: Object.keys(PROFILE_TEXT).join(" | "), approved_domains: "list of host names, with the profile approved_domains",
     placement: "shared_machine | machine_each | name of a running machine", credentials: "list of stored credential names to grant (default none)",
     capabilities: 'object of capability name to gate, to differ from the defaults, e.g. {"github.pr.create_draft": "denied"}', model: "configured model id (optional)",
-    open_repositories: 'list of repositories these workcells may push to and change with nobody asked: "origin" for the repository being worked on, or "owner/name"',
-    who_decides: 'object saying who decides held requests for these workcells, e.g. {"everything": "nobody"} or {"web": "reviewer"}; the values are me, nobody or a deciding agent',
-    group: "name of a group to put these workcells in, only when the user names one",
-    memory: 'object, only when the user asks for it. {"reads": [scopes], "writes": [scopes]} for other notes than the repository\'s own; {"stores": [names of memory stores]} to attach stores that exist; {"new_store": {"name": "a short name"}} to make a new associative memory store for these workcells',
-    may_stand_up_workcells: "in_its_workcell | beside_it | on_their_own_machines | both | all, only when the user says these workcells may start agents (helpers, sub-agents, a team) of their own. in_its_workcell is the usual one: helpers that work in the same workcell, on the same files",
-    channel: "name of a channel to put these workcells on, only when the user asks for one (a room, a chat, a channel for them). A channel with that name is made if there is none",
-    limits: 'object, only for limits the user names: {"max_tokens": n, "max_minutes": n, "max_workcells_stood_up": n, "max_tokens_with_helpers": n (tokens for the agent and all the agents it starts, together)}',
+    open_repositories: 'list of repositories these agents may push to and change with nobody asked: "origin" for the repository being worked on, or "owner/name"',
+    who_decides: 'object saying who decides held requests for these agents, e.g. {"everything": "nobody"} or {"web": "reviewer"}; the values are me, nobody or a deciding agent',
+    group: "name of a group to put these agents in, only when the user names one",
+    memory: 'object, only when the user asks for it. {"reads": [scopes], "writes": [scopes]} for other notes than the repository\'s own; {"stores": [names of memory stores]} to attach stores that exist; {"new_store": {"name": "a short name"}} to make a new associative memory store for these agents',
+    may_stand_up_workcells: "in_its_workcell | beside_it | on_their_own_machines | both | all, only when the user says these agents may start agents (helpers, sub-agents, a team) of their own. in_its_workcell is the usual one: helpers that work in the same workcell, on the same files",
+    own_memory: "false, only when the user says a persistent agent must have no memory store of its own", stays: "true for persistent agents: ones that stay on, wait for requests, watch something or come back to work with no end; they rest when their work is done and a signal starts them again. Leave it out for a task", persona: "id of a persona in the library, only when the user asks for one", skills: "list of ids of skills in the library to give these agents",
+    channel: "name of a channel to put these agents on, only when the user asks for one (a room, a chat, a channel for them). A channel with that name is made if there is none",
+    limits: 'object, only for limits the user names: {"max_tokens": n (for the agent and all the agents that it starts, together), "max_minutes": n, "max_workcells_stood_up": n}. Leave out each limit that the user does not name. 0 for max_tokens or max_minutes means no limit: write it only when the user says in words that there is no limit',
   } },
   { type: "start", target: "cell", arguments: {}, what: "start or continue the agent" },
-  { type: "pause", target: "cell", arguments: {}, what: "freeze the workcell's processes and its agent" },
-  { type: "resume", target: "cell", arguments: {}, what: "continue a paused workcell" },
-  { type: "kill", target: "cell", arguments: {}, what: "stop the agent and kill every process of the workcell" },
-  { type: "tell", target: "cell", arguments: { text: "the message" }, what: "give the agent a message from the user; an ended workcell picks its work back up" },
+  { type: "pause", target: "cell", arguments: {}, what: "freeze the agent and its processes" },
+  { type: "resume", target: "cell", arguments: {}, what: "continue a paused agent" },
+  { type: "kill", target: "cell", arguments: {}, what: "stop the agent and kill every one of its processes" },
+  { type: "answer_question", target: "cell", arguments: { answer: "the answer of the user, in the words of the user" }, what: "give the answer of the user to the question that this agent asked and that waits" },
+  { type: "tell", target: "cell", arguments: { text: "the message" }, what: "give the agent a message from the user; an ended agent picks its work back up" },
   { type: "checkpoint", target: "cell", arguments: { label: "what this state is" }, what: "save the workspace outside the machine" },
   { type: "rollback", target: "cell", arguments: { commit: "checkpoint commit id" }, what: "put the workspace back to a checkpoint" },
   { type: "run_tests", target: "cell", arguments: { command: "test command" }, what: "run a test command in the workspace and record the result" },
-  { type: "land", target: "cell", arguments: {}, what: "bring the workcell's branch into the user's repository as a branch (nothing is merged or checked out)" },
-  { type: "fork", target: "cell", arguments: { goal: "goal of the new workcell", name: "optional name" }, what: "start another workcell from this one's current state" },
-  { type: "remove", target: "cell", arguments: {}, what: "delete an ended workcell from its machine" },
-  { type: "set_capability_gate", target: "cell", arguments: { capability: "capability name", gate: "free | logged | cleared | approval | never | denied" }, what: "change how a capability is gated for this workcell (denied takes it away). Given to a group, it also holds for workcells created in that group later" },
-  { type: "set_group", target: "cell", arguments: { name: 'the group\'s name, or "none" to take the workcell out of its group' }, what: "put a workcell in a group the user names, so that rules can be set and signals given for the whole group; a group exists as soon as something is in it" },
-  { type: "grant_credential", target: "cell", arguments: { credential: "stored credential name" }, what: "let the workcell use a stored credential through its placeholder" },
-  { type: "revoke_credential", target: "cell", arguments: { credential: "stored credential name" }, what: "take a credential away from the workcell" },
-  { type: "set_limits", target: "cell", arguments: { max_tokens: "number", max_minutes: "number", max_workcells_stood_up: "number", max_tokens_with_helpers: "number: tokens for the agent and all the agents it started, together" }, what: "change the workcell's budget" },
-  { type: "set_standing_up_workcells", target: "cell or everything", arguments: { where: "no | in_its_workcell | beside_it | on_their_own_machines | both | all", gate: "optional: logged | cleared | approval (default logged)", at_most: "optional number, for one workcell: how many it and the ones it stands up may stand up in all" },
-    what: "let a workcell start agents of its own (each with a first message the workcell writes, and no more than the workcell itself has): as helpers in its own workcell on the same files (in_its_workcell), as separate workcells beside it on its machine, on machines of their own, both of those, or all three; or take that away. With no workcell named: what workcells created from now on start with" },
+  { type: "land", target: "cell", arguments: { repository: "optional: the name of one repository of the workcell. With no name, each repository lands, one after the other" }, what: "bring the workcell's branch into the user's repository as a branch (nothing is merged or checked out). A workcell with several repositories lands each one by itself" },
+  { type: "add_repository", target: "cell", arguments: { repo_path: "the path of the repository on this computer" }, what: "give an agent one more repository in its workcell, also while it works: a clone in a folder of its own, with its own branch" },
+  { type: "fork", target: "cell", arguments: { goal: "goal of the new agent", name: "optional name" }, what: "start another agent from this one's current state" },
+  { type: "remove", target: "cell", arguments: {}, what: "delete an ended agent from its machine" },
+  { type: "set_capability_gate", target: "cell", arguments: { capability: "capability name", gate: "free | logged | cleared | approval | never | denied" }, what: "change how a capability is gated for this agent (denied takes it away). Given to a group, it also holds for agents created in that group later" },
+  { type: "set_stays", target: "cell", arguments: { stays: "true | false" }, what: "make an agent a persistent agent (true): it does not end when its work is done, it rests, and the next signal (a message, a post on a channel, a time signal) starts it again; it can then set time signals for itself and ask the user. Or make it a task agent again (false)" },
+  { type: "set_time_signal", target: "cell", arguments: { text: "what the agent is told each time the signal comes, written as an instruction to the agent", name: "optional short name", every_minutes: "number: it repeats", daily_at: "HH:MM on a 24 hour clock: each day", in_minutes: "number: one time", at: "a date and time: one time", signal: "optional: the id or name of a time signal of this agent to change", on: "optional, false switches it off and true on" }, what: "set a time signal for an agent that exists: on the schedule (give exactly one of every_minutes, daily_at, in_minutes, at) the text goes to the agent like a message and starts it again if it rests. If it was due while the Demiurge was off, it comes late and says so" },
+  { type: "remove_time_signal", target: "cell", arguments: { signal: "the id or the name of the time signal" }, what: "remove a time signal of an agent" },
+  { type: "set_persona", target: "cell", arguments: { persona: 'the id of a persona in the library, or "none" to take the persona away' }, what: "give an agent a persona from the library: who it is when it writes and talks. An agent has one persona or none" },
+  { type: "attach_skill", target: "cell", arguments: { skill: "the id of a skill in the library" }, what: "give an agent a skill from the library: instructions and files for one kind of work, which it reads when it needs them" },
+  { type: "detach_skill", target: "cell", arguments: { skill: "the id of a skill that the agent has" }, what: "take a skill away from an agent" },
+  { type: "set_group", target: "cell", arguments: { name: 'the group\'s name, or "none" to take the agent out of its group' }, what: "put an agent in a group the user names, so that rules can be set and signals given for the whole group; a group exists as soon as something is in it" },
+  { type: "grant_credential", target: "cell", arguments: { credential: "stored credential name" }, what: "let the agent use a stored credential through its placeholder" },
+  { type: "revoke_credential", target: "cell", arguments: { credential: "stored credential name" }, what: "take a credential away from the agent" },
+  { type: "set_limits", target: "cell", arguments: { max_tokens: "number: tokens for the agent and all the agents that it started, together", max_minutes: "number (0 for max_tokens or max_minutes takes that limit away)", max_workcells_stood_up: "number", max_tokens_per_day: "number, for a persistent agent: tokens on one day" }, what: "change the agent's budget" },
+  { type: "set_standing_up_workcells", target: "cell or everything", arguments: { where: "no | in_its_workcell | beside_it | on_their_own_machines | both | all", gate: "optional: logged | cleared | approval (default logged)", at_most: "optional number, for one agent: how many it and the ones it stands up may stand up in all" },
+    what: "let an agent start agents of its own (each with a first message the agent writes, and no more than the agent itself has): as helpers in its own workcell on the same files (in_its_workcell), as separate workcells beside it on its machine, on machines of their own, both of those, or all three; or take that away. With no agent named: what agents created from now on start with" },
   { type: "revoke_task_grant", target: "cell", arguments: { key: "the grant" }, what: "withdraw an earlier 'allow for this task'" },
-  { type: "allow_repository", target: "cell", arguments: { repository: '"origin" for the repository the workcell works on, or "owner/name"', credential: "stored credential to push with (default github)" }, what: "let the workcell push to and change a repository with nobody asked; it is given the credential if it does not hold it" },
-  { type: "revoke_repository", target: "cell", arguments: { repository: "owner/name" }, what: "take that back; the workcell keeps the credential, and its writes are gated again" },
-  { type: "set_memory_scopes", target: "cell", arguments: { reads: 'list of scopes: "user", "repo" (its repository\'s notes) or a short name', writes: "list of scopes" }, what: "change which durable notes the workcell reads and which it may write" },
-  { type: "attach_memory_store", target: "cell", arguments: { store: "the name of a memory store that is not notes", tools: "optional: none | read | read_and_write (the default)", captures: "optional, true | false: the control plane keeps the work of the workcell in the store", injects: "optional, true | false: lines of the store that relate to a message come to the workcell with the message" },
-    what: "attach a memory store to the workcell, or change what the workcell gets from a store it has. One store can be attached to many workcells" },
-  { type: "detach_memory_store", target: "cell", arguments: { store: "the name of the memory store" }, what: "take a memory store away from the workcell. The store itself stays" },
+  { type: "allow_repository", target: "cell", arguments: { repository: '"origin" for the repository the agent works on, or "owner/name"', credential: "stored credential to push with (default github)" }, what: "let the agent push to and change a repository with nobody asked; it is given the credential if it does not hold it" },
+  { type: "revoke_repository", target: "cell", arguments: { repository: "owner/name" }, what: "take that back; the agent keeps the credential, and its writes are gated again" },
+  { type: "set_memory_scopes", target: "cell", arguments: { reads: 'list of scopes: "user", "repo" (its repository\'s notes) or a short name', writes: "list of scopes" }, what: "change which durable notes the agent reads and which it may write" },
+  { type: "attach_memory_store", target: "cell", arguments: { store: "the name of a memory store that is not notes", tools: "optional: none | read | read_and_write (the default)", captures: "optional, true | false: the control plane keeps the work of the agent in the store", injects: "optional, true | false: lines of the store that relate to a message come to the agent with the message" },
+    what: "attach a memory store to the agent, or change what the agent gets from a store it has. One store can be attached to many agents" },
+  { type: "detach_memory_store", target: "cell", arguments: { store: "the name of the memory store" }, what: "take a memory store away from the agent. The store itself stays" },
   { type: "set_who_decides", target: "cell or everything", arguments: { about: "everything | web | a capability name | a stored credential name", who: "me | nobody | a deciding agent | default" },
-    what: "say who decides requests that a gate holds: the user, a deciding agent, or nobody (they go through and are logged). With no workcell named it holds for every workcell, now and later; with a group, for the workcells of that group; with a workcell and with_those_it_stood_up, for that workcell and every workcell it stands up. The nearest of these that speaks of a request wins. Nothing set to never is changed by this" },
+    what: "say who decides requests that a gate holds: the user, a deciding agent, or nobody (they go through and are logged). With no agent named it holds for every agent, now and later; with a group, for the workcells of that group; with an agent and with_those_it_stood_up, for that agent and every agent it stands up. The nearest of these that speaks of a request wins. Nothing set to never is changed by this" },
+  { type: "set_persona_of_the_demiurge", target: "everything", arguments: { persona: 'the id of a persona in the library, or "none"' }, what: "give yourself, the Demiurge, a persona from the library: the voice in which you reply to the user. It changes nothing in what you do" },
   { type: "set_quiet_hours", target: "everything", arguments: { on: "true | false", from: "optional, when they begin, as HH:MM on a 24 hour clock", until: "optional, when they end, as HH:MM", lets_through_what_waits_on_me: "optional, true | false" },
-    what: "hours of the day in which nothing alerts the user: no sound, no phone, no chat room. When they end one alert says what still holds. With lets_through_what_waits_on_me a workcell that stands still for the user still gets through" },
+    what: "hours of the day in which nothing alerts the user: no sound, no phone, no chat room. When they end one alert says what still holds. With lets_through_what_waits_on_me an agent that stands still for the user still gets through" },
   { type: "set_how_i_am_told", target: "everything", arguments: { way: "sound | desktop_notification | spoken | command | the name of a web address the user set up", about: "nothing | waiting_on_me | trouble | everything" },
-    what: "change when one way of alerting the user is used: for nothing, only when a workcell waits on the user's decision, also when one looks wrong (quiet, repeating itself, nearly out of its limits, refused, failed), or also when one finishes" },
-  { type: "set_default_capability_gate", target: "everything", arguments: { capability: "capability name", gate: "free | logged | cleared | approval | never | denied" }, what: "change the gate that workcells created from now on start with for a capability" },
+    what: "change when one way of alerting the user is used: for nothing, only when an agent waits on the user's decision, also when one looks wrong (quiet, repeating itself, nearly out of its limits, refused, failed), or also when one finishes" },
+  { type: "set_default_capability_gate", target: "everything", arguments: { capability: "capability name", gate: "free | logged | cleared | approval | never | denied" }, what: "change the gate that agents created from now on start with for a capability" },
   { type: "define_deciding_agent", target: "everything", arguments: { name: "its name", instructions: "what it is to allow, to refuse and to pass on to the user, in the user's words", model: "configured model id (optional)" },
     what: "create a deciding agent, or change one that exists: an agent that decides held requests in the user's place. It decides nothing until set_who_decides gives it something" },
   { type: "remove_deciding_agent", target: "everything", arguments: { name: "its name" }, what: "remove a deciding agent; what it decided goes back to the user" },
-  { type: "make_channel", target: "everything", arguments: { name: "a short name for the channel", cells: "optional: list of the names of workcells to put on it" }, what: "make a channel: a named place where the agents on it, the user and a gateway post messages, and each gets what the others post" },
-  { type: "remove_channel", target: "everything", arguments: { channel: "the name of the channel" }, what: "remove a channel and its posts. The workcells stay" },
-  { type: "join_channel", target: "cell", arguments: { channel: "the name of a channel that exists" }, what: "put the agent of a workcell on a channel. It then gets each post on the channel and can post there" },
-  { type: "leave_channel", target: "cell", arguments: { channel: "the name of the channel" }, what: "take the agent of a workcell off a channel" },
+  { type: "set_demiurge_on_channel", target: "everything", arguments: { channel: "the name of the channel", on: "true | false" }, what: "let the user talk to you, the Demiurge, on a channel (and thus from Telegram when the channel is connected to it): you answer what a person posts there. Changes that widen access are still confirmed only in the cockpit" },
+  { type: "make_channel", target: "everything", arguments: { name: "a short name for the channel", cells: "optional: list of the names of agents to put on it" }, what: "make a channel: a named place where the agents on it, the user and a gateway post messages, and each gets what the others post" },
+  { type: "remove_channel", target: "everything", arguments: { channel: "the name of the channel" }, what: "remove a channel and its posts. The agents stay" },
+  { type: "join_channel", target: "cell", arguments: { channel: "the name of a channel that exists" }, what: "put the agent of an agent on a channel. It then gets each post on the channel and can post there" },
+  { type: "leave_channel", target: "cell", arguments: { channel: "the name of the channel" }, what: "take the agent of an agent off a channel" },
   { type: "post_on_channel", target: "everything", arguments: { channel: "the name of the channel", text: "the message" }, what: "post a message from the user on a channel. All the agents on it get it, also the ones that stopped, which start again" },
   { type: "connect_telegram", target: "everything", arguments: { channel: "the name of the channel", credential: "the stored credential that holds the token of the Telegram bot", chat: "the id of the Telegram chat, a number" }, what: "connect a channel to one Telegram chat, in both directions: what a person writes in the chat is a post on the channel, and each post on the channel goes to the chat" },
+  { type: "start_telegram_sign_up", target: "everything", arguments: { channel: "the name of the channel", credential: "the stored credential that holds the token of the Telegram bot" }, what: "connect a channel to Telegram when the user did not give the number of a chat: the cockpit shows a code to scan, and the chat that sends the code becomes the chat of the channel" },
+  { type: "cancel_telegram_sign_up", target: "everything", arguments: { channel: "the name of the channel" }, what: "stop a sign-up for Telegram that waits for its code" },
   { type: "disconnect_telegram", target: "everything", arguments: { channel: "the name of the channel" }, what: "disconnect a channel from Telegram" },
-  { type: "undo_memory_change", target: "everything", arguments: { commit: "id of the change, from the memory history" }, what: "undo one change a workcell or the user made to durable memory" },
+  { type: "undo_memory_change", target: "everything", arguments: { commit: "id of the change, from the memory history" }, what: "undo one change an agent or the user made to durable memory" },
+  { type: "set_test_command", target: "everything", arguments: { repo_path: "the path of the repository on this computer", command: "the test command, or an empty text to take it away" }, what: "set the test command of a repository: when an agent finishes, the Demiurge runs this command in that repository and not the command that the agent chose" },
+  { type: "remove_machine", target: "everything", arguments: { machine: 'the name of the machine, or "all" for every machine' }, what: "remove a machine: kill the agents that use it, remove them and their workcells, and take the machine away. This is the only way to remove a machine" },
   { type: "set_network_profile", target: "machine", arguments: { profile: Object.keys(PROFILE_TEXT).join(" | ") }, what: "change what the machine can reach" },
   { type: "allow_domain", target: "machine", arguments: { domain: "host name, or *.example.com" }, what: "add a host to the machine's approved domains" },
   { type: "remove_domain", target: "machine", arguments: { domain: "host name" }, what: "remove a host from the machine's approved domains" },
   { type: "set_network_gate", target: "machine", arguments: { which: "web_read | web_send_small | web_send_large", gate: "free | logged | cleared | approval | never" }, what: "change how reads or sends are gated on the machine" },
-  { type: "set_upload_budget", target: "machine", arguments: { bytes: "number of bytes per workcell" }, what: "change how much each workcell may send before sends are gated" },
+  { type: "set_upload_budget", target: "machine", arguments: { bytes: "number of bytes per agent" }, what: "change how much each agent may send before sends are gated" },
   { type: "decide", target: "approval", arguments: { approval: "approval id", decision: "allow_once | allow_for_task | deny", note: "optional reason shown to the agent" }, what: "decide a pending approval" },
 ];
 
@@ -108,7 +129,7 @@ function findCell(reference: unknown): Cell {
   // Names are reused over time. A name means the workcell that can still act: on a running machine first, newest first.
   const named = presentFirst(cells.all().filter((c) => !c.extension_id && c.name.toLowerCase() === text.toLowerCase()));
   const found = cells.get(text) ?? named.find((c) => c.name === text) ?? named[0];
-  if (!found) throw new Error(`there is no workcell "${text}"`);
+  if (!found) throw new Error(`there is no agent "${text}"`);
   return found;
 }
 const onRunningMachine = (cell: Cell) => machines.get(cell.machine_id)?.state === "running";
@@ -122,6 +143,28 @@ function findMachine(reference: unknown, cellReference?: unknown): Machine {
   if (!found) throw new Error(`there is no machine "${text}"`);
   return found;
 }
+/** The machines that "remove_machine" names. A machine that runs an installed extension goes when the extension is uninstalled. */
+function machinesAsked(reference: unknown): Machine[] {
+  if (String(reference ?? "").trim().toLowerCase() === "all") {
+    const list = machines.all().filter((machine) => !machine.extension_id);
+    if (!list.length) throw new Error("there is no machine to remove");
+    return list;
+  }
+  const machine = findMachine(reference);
+  if (machine.extension_id) throw new Error(`the machine ${machine.name} runs an installed extension. To remove the machine, uninstall the extension`);
+  return [machine];
+}
+/** Kill the agents that use a machine, remove them and their workcells, destroy the machine and drop its record. */
+export async function removeMachineAndThoseThatUseIt(machine: Machine): Promise<string> {
+  const users = () => cells.all().filter((c) => c.machine_id === machine.id);
+  for (const cell of users()) if (["running", "waiting", "paused"].includes(cell.state)) await kill(cell.id, "killed because its machine was removed");
+  if (machine.state !== "stopped") await destroyMachine(machine);
+  for (const cell of users().filter((c) => !c.in_workcell_of)) if (cells.get(cell.id)) await removeCell(cell);
+  for (const cell of users()) if (cells.get(cell.id)) await removeCell(cell);
+  machines.drop(machine.id);
+  emit("machine.removed", `The machine ${machine.name} was removed`, {}, { machine: machine.id });
+  return machine.name;
+}
 function gateOf(value: unknown, alsoDenied = false): GateLevel | "denied" {
   if (GATE_LEVELS.includes(value as GateLevel) || (alsoDenied && value === "denied")) return value as GateLevel | "denied";
   throw new Error(`"${String(value)}" is not a gate level (${GATE_LEVELS.join(", ")}${alsoDenied ? ", denied" : ""})`);
@@ -134,7 +177,7 @@ const many = (count: number, one: string): string => `${count === 1 ? "one" : co
 type Scope = { kind: "everywhere" } | { kind: "group"; name: string } | { kind: "line"; cell: Cell } | { kind: "workcell"; cell: Cell };
 function scopeOf(signal: Signal): Scope {
   if (signal.group !== undefined && signal.group !== null && signal.group !== "") {
-    if (signal.cell && signal.cell !== "all") throw new Error("name a workcell or a group, not both");
+    if (signal.cell && signal.cell !== "all") throw new Error("name an agent or a group, not both");
     return { kind: "group", name: groupName(signal.group) };
   }
   if (!signal.cell || signal.cell === "all") return { kind: "everywhere" };
@@ -149,10 +192,10 @@ const namesOf = (list: Cell[]): string => list.length > 6 ? `${list.slice(0, 6).
 /** The workcells a scope holds right now, in words. */
 function scopeInWordsNow(scope: Scope): string {
   const list = workcellsIn(scope);
-  if (scope.kind === "everywhere") return "every workcell";
+  if (scope.kind === "everywhere") return "every agent";
   if (scope.kind === "workcell") return scope.cell.name;
-  if (scope.kind === "group") return list.length ? `the ${many(list.length, "workcell")} of the group ${scope.name} (${namesOf(list)})` : `the group ${scope.name}, which no workcell is in yet`;
-  return list.length > 1 ? `${scope.cell.name} and the ${many(list.length - 1, "workcell")} that it made (${namesOf(list.slice(1))})` : `${scope.cell.name} (it made no workcells so far)`;
+  if (scope.kind === "group") return list.length ? `the ${many(list.length, "agent")} of the group ${scope.name} (${namesOf(list)})` : `the group ${scope.name}, which no agent is in yet`;
+  return list.length > 1 ? `${scope.cell.name} and the ${many(list.length - 1, "agent")} that it started (${namesOf(list.slice(1))})` : `${scope.cell.name} (it started no agents so far)`;
 }
 /** The "who decides" table a scope keeps its rules in. */
 function whoDecidesTableOf(scope: Scope): Cell["who_decides"] {
@@ -160,7 +203,7 @@ function whoDecidesTableOf(scope: Scope): Cell["who_decides"] {
 }
 /** The signals that can be given to several workcells at once, and to which kinds of several. */
 const FOR_SEVERAL: Record<string, Scope["kind"][]> = {
-  pause: ["everywhere", "group", "line"], resume: ["everywhere", "group", "line"], kill: ["everywhere", "group", "line"], tell: ["everywhere", "group", "line"],
+  pause: ["everywhere", "group", "line"], resume: ["everywhere", "group", "line"], kill: ["everywhere", "group", "line"], tell: ["everywhere", "group", "line"], remove: ["everywhere", "group", "line"],
   set_capability_gate: ["group", "line"], set_group: ["line"],
 };
 
@@ -204,12 +247,14 @@ function standingUpAsked(signal: Signal): { inside: boolean; beside: boolean; ap
     if (!(atMost >= 1 && atMost <= 64)) throw new Error("at_most must be a number from 1 to 64");
   }
   return { inside: where === "in_its_workcell" || where === "all", beside: where === "beside_it" || where === "both" || where === "all", apart: where === "on_their_own_machines" || where === "both" || where === "all", gate, at_most: atMost,
-    in_words: where === "in_its_workcell" ? "as helpers in its workcell" : where === "all" ? "as helpers in its workcell, beside itself on its machine and on machines of their own" : where === "both" ? "beside itself on its machine and on machines of their own" : where === "beside_it" ? "beside itself on its machine" : "on machines of their own" };
+    in_words: whereAgentsStartInWords(where) };
 }
+/** Where the agents that an agent starts do their work, as the end of "start agents of its own …". */
+const whereAgentsStartInWords = (where: string): string => where === "in_its_workcell" ? "as helpers in its workcell" : where === "all" ? "as helpers in its workcell, or with workcells of their own on its machine or on machines of their own" : where === "both" ? "with workcells of their own, on its machine or on machines of their own" : where === "beside_it" ? "with workcells of their own on its machine" : "with workcells of their own on machines of their own";
 const howStandingUpIsGated = (gate: GateLevel): string => gate === "cleared" ? "The one who decides such requests looks at each one before it starts" : gate === "approval" ? "Each one waits for a decision before it starts" : "The Demiurge logs each one, and nobody is asked";
 const standingUpNow = (capabilities: Record<string, string>): string => {
   const has = (gate: string | undefined) => gate !== undefined && gate !== "denied";
-  const places = [has(capabilities[START_A_HELPER]) ? "as helpers in its workcell" : "", has(capabilities[STAND_UP_BESIDE_ME]) ? "beside it" : "", has(capabilities[STAND_UP_ON_ITS_OWN_MACHINE]) ? "on their own machines" : ""].filter(Boolean);
+  const places = [has(capabilities[START_A_HELPER]) ? "as helpers in its workcell" : "", has(capabilities[STAND_UP_BESIDE_ME]) ? "with workcells of their own on its machine" : "", has(capabilities[STAND_UP_ON_ITS_OWN_MACHINE]) ? "with workcells of their own on machines of their own" : ""].filter(Boolean);
   return places.length === 1 ? `${places[0]} only` : places.length ? places.join(" and ") : "not allowed";
 };
 
@@ -253,20 +298,25 @@ function describeStanding(signal: Signal): string {
       const keys = keysFor(String(signal.about), KNOWN);
       const who = String(signal.who).toLowerCase() === "default" ? "default" : checkWho(String(signal.who));
       const everything = keys.includes(EVERYTHING) && who === NOBODY;
-      return `For every workcell, now and later: ${keys.map(keyInWords).join(" and ")}: ${whoInWords(who)}` +
-        (everything ? '. What is set to "never" stays refused, the network profiles stay as they are, and a workcell that has a setting of its own keeps that setting' : "");
+      return `For every agent, now and later: ${keys.map(keyInWords).join(" and ")}: ${whoInWords(who)}` +
+        (everything ? '. What is set to "never" stays refused, the network profiles stay as they are, and an agent that has a setting of its own keeps that setting' : "");
     }
     case "set_standing_up_workcells": {
       const asked = standingUpAsked(signal), now = standingUpNow(standing().capability_gates);
-      if (!asked.inside && !asked.beside && !asked.apart) return `Workcells made from now on cannot make workcells of their own (so far: ${now}). Workcells that exist keep what they have`;
-      return `Workcells made from now on can make workcells of their own ${asked.in_words.replaceAll("itself", "themselves").replaceAll("its machine", "their machine").replaceAll("its workcell", "their workcell")} (so far: ${now}). ${howStandingUpIsGated(asked.gate ?? "logged")}. Each workcell made from now on can make at most ${DEFAULT_MAX_WORKCELLS_STOOD_UP} in all, unless you set a different number for it. Workcells that exist keep what they have`;
+      if (!asked.inside && !asked.beside && !asked.apart) return `Agents made from now on cannot start agents of their own (so far: ${now}). Agents that exist keep what they have`;
+      return `Agents made from now on can start agents of their own ${asked.in_words.replaceAll("its machine", "their machine").replaceAll("its workcell", "their workcell")} (so far: ${now}). ${howStandingUpIsGated(asked.gate ?? "logged")}. Each agent made from now on can start at most ${DEFAULT_MAX_WORKCELLS_STOOD_UP} in all, unless you set a different number for it. Agents that exist keep what they have`;
+    }
+    case "set_persona_of_the_demiurge": {
+      const none = String(signal.persona ?? "").trim().toLowerCase() === "none" || !String(signal.persona ?? "").trim();
+      const now = personaOfTheDemiurge() ? `now: ${personaOfTheDemiurge()!.name}` : "now: no persona";
+      return none ? `Take the persona away from the Demiurge (${now})` : `Give the Demiurge the persona ${findPersona(signal.persona).name} (${now}). It changes how the Demiurge talks to you, and nothing in what it does`;
     }
     case "set_quiet_hours": {
       const now = waysToBeTold().quiet_hours, next = { ...now, ...quietHoursAsked(signal) } as typeof now;
       for (const end of ["from", "until"] as const) if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(next[end])) throw new Error(`"${end}" must be a time of day such as 22:00`);
       if (!next.on) return `No quiet hours: you are told at any time of day (so far: ${quietHoursInWords(now)})`;
       if (next.from === next.until) throw new Error("quiet hours that start and stop at the same time have no length");
-      return `Quiet hours from ${next.from} until ${next.until} by this computer's clock: nothing tells you then${next.lets_through_what_waits_on_you ? ", except a workcell that stands still until you act" : ", not even a workcell that waits for you"}. ` +
+      return `Quiet hours from ${next.from} until ${next.until} by this computer's clock: nothing tells you then${next.lets_through_what_waits_on_you ? ", except an agent that stands still until you act" : ", not even an agent that waits for you"}. ` +
         `The marks in the cockpit still appear, and when the hours stop, one alert says what still holds (so far: ${quietHoursInWords(now)})`;
     }
     case "set_how_i_am_told": {
@@ -277,7 +327,7 @@ function describeStanding(signal: Signal): string {
       const name = String(signal.capability);
       if (!findCapability(name)) throw new Error(`there is no capability "${name}"`);
       const gate = gateOf(signal.gate, true);
-      return `Workcells made from now on ${gate === "denied" ? `do not get ${name}` : `start with ${name} gated as "${gate}"`} (so far "${standing().capability_gates[name] ?? DEFAULT_CAPABILITIES[name] ?? "denied"}"). Workcells that exist keep what they have`;
+      return `Agents made from now on ${gate === "denied" ? `do not get ${name}` : `start with ${name} gated as "${gate}"`} (so far "${standing().capability_gates[name] ?? DEFAULT_CAPABILITIES[name] ?? "denied"}"). Agents that exist keep what they have`;
     }
     case "define_deciding_agent": {
       const id = agentId(signal.name), existing = decidingAgents.get(id);
@@ -287,13 +337,18 @@ function describeStanding(signal: Signal): string {
       if (!models.get(model)) throw new Error(`the model "${model}" is not configured`);
       return `${existing ? `Change the deciding agent ${existing.name}` : `Make the deciding agent ${String(signal.name).trim()}`} (model ${model}) with the instructions: "${instructions.slice(0, 300)}${instructions.length > 300 ? "…" : ""}"${existing ? "" : ". It decides nothing until you give it something to decide"}`;
     }
+    case "set_demiurge_on_channel": {
+      const channel = findChannel(signal.channel);
+      if (!yes(signal.on ?? true)) return `The Demiurge stops listening on the channel #${channel.name}`;
+      return `The Demiurge listens on the channel #${channel.name}: it answers what a person posts there, and "yes" there confirms what it proposed. ${channel.gateways.length ? "This channel is connected to Telegram, so each person in that Telegram chat can talk to the Demiurge. " : ""}A change that widens access can be confirmed only in the cockpit`;
+    }
     case "make_channel": {
       const name = channelName(signal.name);
       if (channels.all().some((channel) => channel.name === name)) throw new Error(`there is a channel "${name}" already`);
       const members = (Array.isArray(signal.cells) ? signal.cells : []).map((reference) => findCell(String(reference)).name);
       return `Make the channel #${name}${members.length ? ` and put ${members.join(", ")} on it` : " with no agent on it yet"}. You can read and post on each channel`;
     }
-    case "remove_channel": { const channel = findChannel(signal.channel); return `Remove the channel #${channel.name} and its posts. The ${channel.cells.length} workcell${channel.cells.length === 1 ? "" : "s"} on it stay${channel.cells.length === 1 ? "s" : ""}`; }
+    case "remove_channel": { const channel = findChannel(signal.channel); return `Remove the channel #${channel.name} and its posts. The ${channel.cells.length} agent${channel.cells.length === 1 ? "" : "s"} on it stay${channel.cells.length === 1 ? "s" : ""}`; }
     case "post_on_channel": {
       const channel = findChannel(signal.channel);
       if (!String(signal.text ?? "").trim()) throw new Error("the post has no text");
@@ -303,8 +358,26 @@ function describeStanding(signal: Signal): string {
       const channel = findChannel(signal.channel);
       if (!credentials.get(String(signal.credential ?? ""))) throw new Error(`there is no stored credential "${String(signal.credential ?? "")}". Store the token of the Telegram bot as a credential first, with the host api.telegram.org`);
       if (!/^-?\d+$/.test(String(signal.chat ?? "").trim())) throw new Error("give the id of the Telegram chat as a number");
-      return `Connect #${channel.name} to the Telegram chat ${String(signal.chat).trim()} with the bot of the credential ${String(signal.credential)}. What a person writes in that chat goes to ${channel.cells.map((id) => cells.get(id)?.name).filter(Boolean).join(", ") || "the agents that you put on the channel"}, and each post on the channel goes to the chat. The Demiurge sends the requests, and no workcell gets the token`;
+      return `Connect #${channel.name} to the Telegram chat ${String(signal.chat).trim()} with the bot of the credential ${String(signal.credential)}. What a person writes in that chat goes to ${channel.cells.map((id) => cells.get(id)?.name).filter(Boolean).join(", ") || "the agents that you put on the channel"}, and each post on the channel goes to the chat. The Demiurge sends the requests, and no agent gets the token`;
     }
+    case "set_test_command": {
+      const path = String(signal.repo_path ?? "").trim(), command = String(signal.command ?? "").trim();
+      if (!path || !existsSync(path)) throw new Error(path ? `there is no ${path} on this computer` : "set_test_command needs the path of a repository on this computer");
+      return command ? `Set the test command of the repository ${path} to "${command}". When an agent that changed this repository finishes, the Demiurge runs this command, and not a command that the agent chose` : `Take away the test command of the repository ${path}. Agents then choose the test command themselves`;
+    }
+    case "remove_machine": {
+      const list = machinesAsked(signal.machine);
+      const users = (machine: Machine) => cells.all().filter((c) => c.machine_id === machine.id);
+      const agents = list.flatMap(users), atWork = agents.filter((c) => ["running", "waiting", "paused"].includes(c.state)).length;
+      return `Remove ${list.length === 1 ? `the machine ${list[0].name}` : `${list.length} machines (${list.length > 6 ? `${list.slice(0, 6).map((m) => m.name).join(", ")} and ${list.length - 6} more` : list.map((m) => m.name).join(", ")})`}` +
+        (agents.length ? `, with the ${many(agents.length, "agent")} that use${agents.length === 1 && list.length === 1 ? "s" : ""} ${list.length === 1 ? "it" : "them"} (${namesOf(agents)}) and their workcells${atWork ? `. ${atWork} of them ${atWork === 1 ? "is" : "are"} at work and will be killed` : ""}. Work that did not land is lost` : ". No agent uses " + (list.length === 1 ? "it" : "them"));
+    }
+    case "start_telegram_sign_up": {
+      const channel = findChannel(signal.channel);
+      if (!credentials.get(String(signal.credential ?? ""))) throw new Error(`there is no stored credential "${String(signal.credential ?? "")}". Store the token of the Telegram bot as a credential first, with the host api.telegram.org`);
+      return `Start to connect #${channel.name} to Telegram with the bot of the credential ${String(signal.credential)}. The page of the channel shows a code to scan. The Telegram chat that sends that code in the next 10 minutes becomes the chat of the channel: what a person writes there goes to ${[...channel.cells.map((id) => cells.get(id)?.name).filter(Boolean), ...(channel.demiurge ? ["the Demiurge"] : [])].join(", ") || "the agents that you put on the channel"}, and each post on the channel goes to the chat`;
+    }
+    case "cancel_telegram_sign_up": return `Stop the sign-up for Telegram of #${findChannel(signal.channel).name}`;
     case "disconnect_telegram": return `Disconnect #${findChannel(signal.channel).name} from Telegram`;
     case "remove_deciding_agent": {
       const id = agentId(signal.name), existing = decidingAgents.get(id);
@@ -338,7 +411,19 @@ export function loosens(signal: Signal): boolean {
         return hands(joins).some((who) => who !== ME) || workcellsIn(scopeOf(signal)).some((cell) => cell.group !== joins && hands(cell.group).includes(ME));
       }
       case "grant_credential": case "allow_domain": return true;
-      case "set_limits": return true;
+      case "set_limits": {
+        // A higher limit gives the agent more room. A lower one does not.
+        const cell = findCell(signal.cell), given = (key: string) => (signal[key] === undefined || signal[key] === "" ? null : Number(signal[key]));
+        // An agent with no limit in minutes has no clock: to give it one does not widen.
+        // Zero is no limit: to take a limit away widens, and a limit for an agent that has none does not.
+        const wider = (key: "max_tokens" | "max_minutes") => given(key) !== null && cell.limits[key] > 0 && (given(key)! <= 0 || given(key)! > cell.limits[key]);
+        const higher = wider("max_tokens") || wider("max_minutes");
+        const turns = given("max_turns"), together = given("max_tokens_with_helpers"), started = given("max_workcells_stood_up");
+        return higher || (turns !== null && turns > 0 && cell.limits.max_turns > 0 && turns > cell.limits.max_turns)
+          || (together !== null && cell.limits.max_tokens_with_helpers !== undefined && (together <= 0 || together > cell.limits.max_tokens_with_helpers))
+          || (started !== null && started > rootOf(cell).limits.max_workcells_stood_up)
+          || (given("max_tokens_per_day") !== null && cell.limits.max_tokens_per_day !== undefined && (given("max_tokens_per_day")! <= 0 || given("max_tokens_per_day")! > cell.limits.max_tokens_per_day));
+      }
       case "set_standing_up_workcells": {
         const asked = standingUpAsked(signal);
         if (!asked.inside && !asked.beside && !asked.apart) return false;
@@ -377,7 +462,9 @@ export function loosens(signal: Signal): boolean {
       // A channel is a way through a boundary: what one member posts, the others get.
       case "join_channel": return !findChannel(signal.channel).cells.includes(findCell(signal.cell).id);
       case "make_channel": return Array.isArray(signal.cells) && signal.cells.length > 1;
-      case "connect_telegram": return true;
+      case "connect_telegram": case "start_telegram_sign_up": return true;
+      case "set_demiurge_on_channel": return yes(signal.on ?? true) && !findChannel(signal.channel).demiurge;
+      case "set_stays": return yes(signal.stays ?? true) && !findCell(signal.cell).stays;
       default: return false;
     }
   } catch { return false; }
@@ -389,17 +476,20 @@ export function describeSignal(signal: Signal): string {
   if (!known) throw new Error(`"${signal.type}" is not a signal`);
   if (signal.type === "spawn") {
     const goals = Array.isArray(signal.goals) && signal.goals.length ? signal.goals.map(String) : Array.from({ length: Math.max(1, Number(signal.count) || 1) }, () => String(signal.goal ?? ""));
-    if (!goals.every((goal) => goal.trim())) throw new Error("spawn needs a goal for every workcell");
-    if (goals.length > 8) throw new Error("you can spawn at most eight workcells at one time");
+    if (!goals.every((goal) => goal.trim())) throw new Error("spawn needs a goal for every agent");
+    if (goals.length > 8) throw new Error("you can spawn at most eight agents at one time");
     const network = typeof signal.network === "string" ? signal.network : (signal.network as { profile?: string } | undefined)?.profile ?? "public_web_via_proxy";
     if (!(network in PROFILE_TEXT)) throw new Error(`"${network}" is not a network profile`);
     const mayStandUp = String(signal.may_stand_up_workcells ?? "");
     const standUpInASpawn = mayStandUp && mayStandUp !== "no"
-      ? mayStandUp === "in_its_workcell" ? `. ${goals.length === 1 ? "It" : "Each"} can start helpers in its workcell, at most ${Number((signal.limits as { max_workcells_stood_up?: number } | undefined)?.max_workcells_stood_up) || DEFAULT_MAX_WORKCELLS_STOOD_UP} in all`
-      : `. ${goals.length === 1 ? "It" : "Each"} can make workcells of its own (${mayStandUp === "in_its_workcell" ? "helpers in its workcell" : mayStandUp === "all" ? "helpers in its workcell, workcells beside it or on machines of their own" : mayStandUp === "both" ? "beside it or on machines of their own" : mayStandUp === "beside_it" ? "beside it on its machine" : "on machines of their own"}), at most ${Number((signal.limits as { max_workcells_stood_up?: number } | undefined)?.max_workcells_stood_up) || DEFAULT_MAX_WORKCELLS_STOOD_UP} in all`
+      ? mayStandUp === "in_its_workcell" ? `. ${goals.length === 1 ? "It" : "Each"} can start helpers in its workcell, at most ${Number((signal.limits as { max_workcells_stood_up?: number } | undefined)?.max_workcells_stood_up) || DEFAULT_MAX_WORKCELLS_STOOD_UP} at one time`
+      : `. ${goals.length === 1 ? "It" : "Each"} can start agents of its own ${whereAgentsStartInWords(mayStandUp)}, at most ${Number((signal.limits as { max_workcells_stood_up?: number } | undefined)?.max_workcells_stood_up) || DEFAULT_MAX_WORKCELLS_STOOD_UP} at one time`
       : "";
     const inGroup = signal.group && String(signal.group).toLowerCase() !== "none" ? ` in the group ${groupName(signal.group)}` : "";
-    return `Spawn ${goals.length === 1 ? "one workcell" : `${goals.length} workcells`}${signal.repo_path ? ` on ${String(signal.repo_path)}` : ""}${inGroup} with the network profile ${network}: ${[...new Set(goals)].map((goal) => `"${goal.slice(0, 120)}"`).join(", ")}` + standUpInASpawn
+    const persistent = yes(signal.stays) ? "persistent " : "";
+    return `Spawn ${goals.length === 1 ? `one ${persistent}agent` : `${goals.length} ${persistent}agents`}${signal.repo_path ? ` on ${String(signal.repo_path)}` : ""}${Array.isArray(signal.more_repo_paths) && signal.more_repo_paths.length ? ` and ${signal.more_repo_paths.map(String).join(", ")}` : ""}${inGroup}, ${goals.length === 1 ? "in a workcell" : "each in a workcell of its own"} with the network profile ${network}: ${[...new Set(goals)].map((goal) => `"${goal.slice(0, 120)}"`).join(", ")}` + (persistent ? `. ${goals.length === 1 ? "It rests" : "Each rests"} when its work is done, and the next signal starts it again` : "")
+      + (persistent && goals.length === 1 && !(signal.memory as { new_store?: unknown; stores?: unknown[] } | undefined)?.new_store && !((signal.memory as { stores?: unknown[] } | undefined)?.stores ?? []).length && signal.own_memory !== false && String(signal.own_memory) !== "false" && associativeMemoryIsAvailable().available ? ". It gets a new memory store of its own, which it curates" : "")
+      + standUpInASpawn
       + (signal.channel ? `. ${goals.length === 1 ? "It goes" : "They go"} on the channel #${channelName(signal.channel)}${channels.all().some((channel) => channel.name === channelName(signal.channel)) ? "" : ", which the Demiurge makes"}` : "");
   }
   if (known.target === "approval") {
@@ -429,38 +519,49 @@ export function describeSignal(signal: Signal): string {
     const keys = keysFor(String(signal.about), KNOWN);
     const who = String(signal.who).toLowerCase() === "default" ? "default" : checkWho(String(signal.who));
     const count = workcellsIn(scope).length;
-    const whom = scope.kind === "group" ? `For the workcells of the group ${scope.name}, now and later (${count ? `${many(count, "workcell")} now: ${namesOf(workcellsIn(scope))}` : "no workcell is in it yet"})`
-      : `For ${scope.cell.name} and the workcells that it makes, now and later (${count > 1 ? `${many(count - 1, "workcell")} so far: ${namesOf(workcellsIn(scope).slice(1))}` : "none so far"})`;
-    return `${whom}: ${keys.map(keyInWords).join(" and ")}: ${whoInWords(who)}${who === "default" ? "" : `. A workcell that has a setting of its own keeps that setting${scope.kind === "group" ? ", and so does a workcell whose line has one" : ""}`}`;
+    const whom = scope.kind === "group" ? `For the agents of the group ${scope.name}, now and later (${count ? `${many(count, "agent")} now: ${namesOf(workcellsIn(scope))}` : "no agent is in it yet"})`
+      : `For ${scope.cell.name} and the agents that it starts, now and later (${count > 1 ? `${many(count - 1, "agent")} so far: ${namesOf(workcellsIn(scope).slice(1))}` : "none so far"})`;
+    return `${whom}: ${keys.map(keyInWords).join(" and ")}: ${whoInWords(who)}${who === "default" ? "" : `. An agent that has a setting of its own keeps that setting${scope.kind === "group" ? ", and so does an agent whose line has one" : ""}`}`;
   }
   if (scope.kind !== "workcell") {
     const allowed = FOR_SEVERAL[signal.type] ?? [];
     if (!allowed.includes(scope.kind)) {
-      throw new Error(scope.kind === "everywhere" ? `"${signal.type}" needs one workcell, not all of them`
-        : `"${signal.type}" cannot be given to ${scope.kind === "group" ? "a group" : "a workcell together with the workcells that it made"}${allowed.length ? "" : ". It needs one workcell"}`);
+      throw new Error(scope.kind === "everywhere" ? `"${signal.type}" needs one agent, not all of them`
+        : `"${signal.type}" cannot be given to ${scope.kind === "group" ? "a group" : "an agent together with the agents that it started"}${allowed.length ? "" : ". It needs one agent"}`);
     }
     const list = workcellsIn(scope);
-    if (scope.kind === "group" && !list.length && signal.type !== "set_capability_gate") throw new Error(`no workcell is in the group "${scope.name}" (groups: ${groups().map((g) => g.name).join(", ") || "none"})`);
+    if (scope.kind === "group" && !list.length && signal.type !== "set_capability_gate") throw new Error(`no agent is in the group "${scope.name}" (groups: ${groups().map((g) => g.name).join(", ") || "none"})`);
     if (signal.type === "set_capability_gate") {
       const name = String(signal.capability);
       if (!findCapability(name)) throw new Error(`there is no capability "${name}"`);
       const gate = gateOf(signal.gate, true);
       return `${gate === "denied" ? `Take ${name} away from` : `Gate ${name} as "${gate}" for`} ${scopeInWordsNow(scope)}` +
-        (scope.kind === "group" ? `, and ${gate === "denied" ? "do not give it to" : "start with that gate for"} workcells made in that group from now on` : "");
+        (scope.kind === "group" ? `, and ${gate === "denied" ? "do not give it to" : "start with that gate for"} agents made in that group from now on` : "");
     }
     if (signal.type === "set_group") return describeSetGroup(signal, scopeInWordsNow(scope), list);
     if (signal.type === "tell" && !String(signal.text ?? "").trim()) throw new Error("tell needs a text");
-    return `${signal.type} ${scopeInWordsNow(scope)}${signal.type === "tell" ? `: "${String(signal.text)}"` : ""}`;
+    if (signal.type === "remove") {
+      const ended = list.filter((c) => ["finished", "failed", "killed", "created"].includes(c.state)), atWork = list.length - ended.length;
+      if (!ended.length) throw new Error(atWork ? `no agent can be removed: the ${many(atWork, "agent")} did not end. Kill them first` : "there is no agent to remove");
+      return `Remove ${scope.kind === "everywhere" ? `the ${many(ended.length, "agent")} that ended` : scopeInWordsNow(scope)} (${namesOf(ended)}) and their workcells. Work that did not land is lost${atWork ? `. The ${many(atWork, "agent")} that did not end stay${atWork === 1 ? "s" : ""}` : ""}`;
+    }
+    return `${signal.type[0].toUpperCase()}${signal.type.slice(1)} ${scopeInWordsNow(scope)}${signal.type === "tell" ? `: "${String(signal.text)}"` : ""}`;
   }
   const cell = scope.cell;
   switch (signal.type) {
     case "tell": if (!String(signal.text ?? "").trim()) throw new Error("tell needs a text");
       return `Tell ${cell.name}: "${String(signal.text)}"`;
+    case "answer_question": {
+      const question = questions.openOf(cell.id);
+      if (!question) throw new Error(`${cell.name} has no question that waits for an answer`);
+      if (!String(signal.answer ?? "").trim()) throw new Error("answer_question needs the answer");
+      return `Answer the question of ${cell.name} ("${question.question.replace(/\s+/g, " ").slice(0, 160)}") with: "${String(signal.answer).trim()}"`;
+    }
     case "run_tests": if (!String(signal.command ?? "").trim()) throw new Error("run_tests needs a command");
       return `Run "${String(signal.command)}" in ${cell.name}`;
     case "rollback": return `Roll the workspace of ${cell.name} back to ${String(signal.commit).slice(0, 10)}`;
     case "fork": if (!String(signal.goal ?? "").trim()) throw new Error("fork needs a goal");
-      return `Start a new workcell from the state of ${cell.name} with the goal "${String(signal.goal)}"`;
+      return `Start a new agent with a workcell of its own from the state of ${cell.name}, with the goal "${String(signal.goal)}"`;
     case "set_capability_gate": {
       const name = String(signal.capability);
       if (!findCapability(name)) throw new Error(`there is no capability "${name}"`);
@@ -468,16 +569,37 @@ export function describeSignal(signal: Signal): string {
       return gate === "denied" ? `Take ${name} away from ${cell.name}` : `Gate ${name} as "${gate}" for ${cell.name} (now "${cell.capabilities[name] ?? "denied"}")`;
     }
     case "set_group": return describeSetGroup(signal, cell.name, [cell]);
+    case "set_stays": {
+      if (!yes(signal.stays ?? true)) return `Make ${cell.name} a task agent again: it stops when its work is done${cell.stays ? "" : " (it is a task agent now)"}. Its time signals stay`;
+      return `Make ${cell.name} a persistent agent${cell.stays ? " (it is one now)" : ""}: when its work is done it rests, and the next signal starts it again. It can set time signals for itself and ask you questions. Its limits (${cell.limits.max_minutes > 0 ? `${cell.limits.max_minutes} minutes, ` : ""}${cell.limits.max_tokens} tokens) are then for one piece of work, and it can use ${cell.limits.max_tokens_per_day ?? DEFAULT_TOKENS_FOR_ONE_DAY} tokens on one day`;
+    }
+    case "set_time_signal": {
+      const before = signal.signal !== undefined && signal.signal !== "" ? findTimeSignal(signal.signal, cell.id) : null;
+      const asksForSchedule = ["every_minutes", "daily_at", "at", "in_minutes"].some((key) => signal[key] !== undefined && signal[key] !== "");
+      const schedule = before && !asksForSchedule ? before.schedule : scheduleFrom(signal);
+      const text = String(signal.text ?? before?.text ?? "").trim();
+      if (!text) throw new Error("a time signal needs a text: what the agent is told when the signal comes");
+      const off = signal.on !== undefined && !yes(signal.on);
+      return `${before ? `Change the time signal "${before.name}" of ${cell.name}` : `Set a time signal for ${cell.name}`}: ${scheduleInWords(schedule)}${off ? ", switched off" : ""}. Each time, ${cell.name} is told: "${text.slice(0, 200)}"${cell.state === "killed" ? ". This agent was killed, so the signal will not reach it" : ""}`;
+    }
+    case "remove_time_signal": { const found = findTimeSignal(signal.signal, cell.id); return `Remove the time signal "${found.name}" of ${cell.name} (${scheduleInWords(found.schedule)})`; }
+    case "set_persona": {
+      const none = String(signal.persona ?? "").trim().toLowerCase() === "none" || !String(signal.persona ?? "").trim();
+      const now = cell.persona ? `now: ${cell.persona}` : "now: no persona";
+      return none ? `Take the persona away from ${cell.name} (${now})` : `Give ${cell.name} the persona ${findPersona(signal.persona).name} (${now}). The text of the persona goes to the agent`;
+    }
+    case "attach_skill": { const skill = findSkill(signal.skill); return `Give ${cell.name} the skill ${skill.id}: ${skill.description || skill.name}${cell.skills?.includes(skill.id) ? " (it has this skill)" : ""}`; }
+    case "detach_skill": { const skill = findSkill(signal.skill); if (!cell.skills?.includes(skill.id)) throw new Error(`${cell.name} does not have the skill ${skill.id}`); return `Take the skill ${skill.id} away from ${cell.name}`; }
     case "grant_credential": case "revoke_credential": if (!credentials.get(String(signal.credential))) throw new Error(`there is no stored credential "${String(signal.credential)}"`);
       return signal.type === "grant_credential" ? `Let ${cell.name} use the credential ${String(signal.credential)}` : `Take the credential ${String(signal.credential)} away from ${cell.name}`;
-    case "set_limits": return `Change the limits of ${cell.name}: ${["max_tokens", "max_tokens_with_helpers", "max_minutes", "max_turns", "max_workcells_stood_up"].filter((k) => signal[k] !== undefined).map((k) => `${k} = ${Number(signal[k])}`).join(", ")}` +
-      (signal.max_workcells_stood_up !== undefined && cell.stood_up_by ? ` (${rootOf(cell).name}, at the top of its line, keeps the count of the workcells made, and the count changes there)` : "");
+    case "set_limits": return `Change the limits of ${cell.name}: ${["max_tokens", "max_tokens_with_helpers", "max_tokens_per_day", "max_minutes", "max_turns", "max_workcells_stood_up"].filter((k) => signal[k] !== undefined).map((k) => `${k} = ${Number(signal[k])}`).join(", ")}` +
+      (signal.max_workcells_stood_up !== undefined && cell.stood_up_by ? ` (${rootOf(cell).name}, at the top of its line, keeps the count of the agents started, and the count changes there)` : "");
     case "set_standing_up_workcells": {
       const asked = standingUpAsked(signal), root = rootOf(cell), now = standingUpNow(cell.capabilities);
-      if (!asked.inside && !asked.beside && !asked.apart) return `${cell.name} can no longer make workcells of its own (now: ${now}). The workcells that it made continue to run, and it can still hear from them and signal them`;
+      if (!asked.inside && !asked.beside && !asked.apart) return `${cell.name} can no longer start agents of its own (now: ${now}). The agents that it started continue to run, and it can still hear from them and signal them`;
       const gate = asked.gate ?? "logged";
-      const what = asked.inside && !asked.beside && !asked.apart ? "start helpers in its workcell" : asked.inside ? `start agents of its own ${asked.in_words}` : `make workcells of its own ${asked.in_words}`;
-      return `Let ${cell.name} ${what} (now: ${now}). ${howStandingUpIsGated(gate)}. It can make at most ${asked.at_most ?? root.limits.max_workcells_stood_up} in all${root.id === cell.id ? "" : `, and ${root.name} at the top of its line keeps the count`}.${asked.inside ? " A helper works on the same files as " + cell.name + ", and no lock stops two agents that change the same file." : ""} Each one gets a first message that ${cell.name} writes. It gets no more capabilities, credentials, model or limits than ${cell.name} has. Thus together they can use several times the limits of ${cell.name}`;
+      const what = asked.inside && !asked.beside && !asked.apart ? "start helpers in its workcell" : `start agents of its own ${asked.in_words}`;
+      return `Let ${cell.name} ${what} (now: ${now}). ${howStandingUpIsGated(gate)}. It can start at most ${asked.at_most ?? root.limits.max_workcells_stood_up} at one time${root.id === cell.id ? "" : `, and ${root.name} at the top of its line keeps the count`}.${asked.inside ? " A helper works on the same files as " + cell.name + ", and no lock stops two agents that change the same file." : ""} Each one gets a first message that ${cell.name} writes. It gets no more capabilities, credentials, model or limits than ${cell.name} has. Thus together they can use several times the limits of ${cell.name}`;
     }
     case "revoke_task_grant": return `Withdraw "allow for this task" for ${String(signal.key)} from ${cell.name}`;
     case "allow_repository": {
@@ -510,10 +632,25 @@ export function describeSignal(signal: Signal): string {
     case "set_who_decides": {
       const keys = keysFor(String(signal.about), KNOWN);
       const who = String(signal.who).toLowerCase() === "default" ? "default" : checkWho(String(signal.who));
-      return `For ${cell.name}: ${keys.map(keyInWords).join(" and ")}: ${whoInWords(who === "default" ? "default" : who)}${who === "default" ? ", which is what holds for every workcell" : ""}`;
+      return `For ${cell.name}: ${keys.map(keyInWords).join(" and ")}: ${whoInWords(who === "default" ? "default" : who)}${who === "default" ? ", which is what holds for every agent" : ""}`;
     }
-    case "land": return `Bring the branch of ${cell.name} into ${cell.workspace?.repo_path ?? "(no repository)"}`;
-    default: return `${signal.type} ${cell.name}`;
+    case "land": {
+      const all = workspacesOf(cell);
+      if (!all.length) throw new Error(`${cell.name} has no repository, so no branch can land`);
+      const list = signal.repository ? [findWorkspace(cell, signal.repository)] : all;
+      return list.length === 1 ? `Bring the branch of ${cell.name} into ${list[0].repo_path}`
+        : `Bring the branches of ${cell.name} into its ${list.length} repositories, one after the other: ${list.map((one) => one.repo_path).join(", ")}. If one does not land, those after it are not tried`;
+    }
+    case "add_repository": {
+      if (cell.in_workcell_of) throw new Error(`${cell.name} is a helper in the workcell of ${cells.get(cell.in_workcell_of)?.name ?? "a different agent"}. Give the repository to that agent`);
+      const path = String(signal.repo_path ?? "").trim();
+      if (!path) throw new Error("add_repository needs the path of a repository on this computer");
+      if (workspacesOf(cell).some((one) => one.repo_path === path.replace(/\/+$/, ""))) throw new Error(`${cell.name} has the repository ${path} already`);
+      return `Give ${cell.name} one more repository: a clone of ${path} in a folder of its own in its workcell, with a branch of its own. ${cell.name} can read all of it, and is told at its next step`;
+    }
+    // Removing takes the files away too. A helper has no workcell of its own, so only the agent goes.
+    case "remove": return cell.in_workcell_of ? `Remove ${cell.name}` : `Remove ${cell.name} and its workcell`;
+    default: return `${signal.type[0].toUpperCase()}${signal.type.slice(1)} ${cell.name}`;
   }
 }
 
@@ -528,7 +665,7 @@ function describeSetGroup(signal: Signal, whom: string, list: Cell[]): string {
   const says = Object.entries(rules.who_decides).map(([key, who]) => `${keyInWords(key)}: ${whoInWords(who)}`);
   return `Put ${whom} in the group ${name}` + (list.some((cell) => cell.group && cell.group !== name) ? ` (out of ${[...new Set(list.map((cell) => cell.group).filter((group) => group && group !== name))].join(" and ")})` : "") +
     (says.length ? `. What the group says about who decides holds for ${list.length === 1 ? "it" : "them"} from now on: ${says.join(", and ")}` : ". The group has no rules on who decides yet") +
-    (Object.keys(rules.capability_gates).length ? `. The gates that ${list.length === 1 ? "it has" : "they have"} stay as they are, because the gates of the group are for workcells made in it` : "");
+    (Object.keys(rules.capability_gates).length ? `. The gates that ${list.length === 1 ? "it has" : "they have"} stay as they are, because the gates of the group are for agents made in it` : "");
 }
 
 async function applyToCell(cell: Cell, signal: Signal): Promise<unknown> {
@@ -539,8 +676,10 @@ async function applyToCell(cell: Cell, signal: Signal): Promise<unknown> {
     case "resume": await resume(cell.id); return "resumed";
     case "kill": await kill(cell.id); return "killed";
     case "tell": tell(cell.id, String(signal.text)); return "told";
+    case "answer_question": { const question = questions.openOf(cell.id); if (!question) throw new Error(`${cell.name} has no question that waits for an answer`); answerQuestion(question.id, signal.answer); return "answered"; }
+    case "add_repository": { const added = await addRepository(cell, signal.repo_path); return { repository: added.repo_name, folder: added.path, branch: added.branch }; }
     case "checkpoint": case "rollback": case "land": case "fork":
-      if (cell.in_workcell_of) throw new Error(`${cell.name} is a helper in the workcell of ${cells.get(cell.in_workcell_of)?.name ?? "a different agent"}, and the files are those of that workcell. Give this signal to that workcell.`);
+      if (cell.in_workcell_of) throw new Error(`${cell.name} is a helper in the workcell of ${cells.get(cell.in_workcell_of)?.name ?? "a different agent"}, and the files are those of that workcell. Give this signal to ${cells.get(cell.in_workcell_of)?.name ?? "the agent that has that workcell"}.`);
       return applyToWorkspace(cell, signal);
     case "run_tests": return runTests(cell, String(signal.command));
     case "remove": await removeCell(cell); return "removed";
@@ -549,6 +688,28 @@ async function applyToCell(cell: Cell, signal: Signal): Promise<unknown> {
       if (gate === "denied") delete current.capabilities[name]; else current.capabilities[name] = gate;
       withWhatStandingUpNeeds(current.capabilities);
       cells.save(current); return current.capabilities[name] ?? "denied";
+    }
+    case "set_stays": {
+      const current = setStays(fresh(), yes(signal.stays ?? true));
+      if (current.stays) { current.limits.max_tokens_per_day ??= DEFAULT_TOKENS_FOR_ONE_DAY; cells.save(current); }
+      return current.stays ? "persistent" : "task";
+    }
+    case "set_time_signal": return setTimeSignal(signal, fresh());
+    case "remove_time_signal": return removeTimeSignal(findTimeSignal(signal.signal, cell.id).id);
+    case "set_persona": {
+      const current = fresh();
+      const none = String(signal.persona ?? "").trim().toLowerCase() === "none" || !String(signal.persona ?? "").trim();
+      current.persona = none ? null : findPersona(signal.persona).id;
+      cells.save(current); return current.persona ?? "no persona";
+    }
+    case "attach_skill": case "detach_skill": {
+      const current = fresh(), skill = findSkill(signal.skill);
+      const others = (current.skills ?? []).filter((one) => one !== skill.id);
+      current.skills = signal.type === "attach_skill" ? [...others, skill.id] : others;
+      cells.save(current);
+      // An agent that does not run gets the files when it starts. One that runs gets them now, and is told with its next step.
+      await putItsSkillsInItsMachine(current).catch(() => {});
+      return current.skills.join(", ") || "no skills";
     }
     case "set_group": {
       const current = fresh();
@@ -575,10 +736,13 @@ async function applyToCell(cell: Cell, signal: Signal): Promise<unknown> {
     }
     case "set_limits": {
       const current = fresh();
-      for (const key of ["max_turns", "max_minutes", "max_tokens"] as const) if (Number(signal[key]) > 0) current.limits[key] = Number(signal[key]);
+      for (const key of ["max_turns", "max_minutes", "max_tokens"] as const) if (signal[key] !== undefined && signal[key] !== "" && Number(signal[key]) >= 0) current.limits[key] = Math.round(Number(signal[key]));
       // A limit for the agent and the agents under it together. Zero or "none" removes it.
       if (signal.max_tokens_with_helpers !== undefined && signal.max_tokens_with_helpers !== "") {
         if (Number(signal.max_tokens_with_helpers) > 0) current.limits.max_tokens_with_helpers = Math.round(Number(signal.max_tokens_with_helpers)); else delete current.limits.max_tokens_with_helpers;
+      }
+      if (signal.max_tokens_per_day !== undefined && signal.max_tokens_per_day !== "") {
+        if (Number(signal.max_tokens_per_day) > 0) current.limits.max_tokens_per_day = Math.round(Number(signal.max_tokens_per_day)); else delete current.limits.max_tokens_per_day;
       }
       cells.save(current);
       // One count for a whole line of workcells, kept on the one at the top.
@@ -625,10 +789,25 @@ function withWhoDecides(table: Cell["who_decides"], signal: Signal): Cell["who_d
 async function applyToWorkspace(cell: Cell, signal: Signal): Promise<unknown> {
   switch (signal.type) {
     case "checkpoint": return checkpoint(cell, String(signal.label || "checkpoint by the user").slice(0, 120));
-    case "rollback": if (isRunning(cell.id) && cell.state === "running") throw new Error("pause the workcell before you roll its workspace back");
-      await rollback(cell, String(signal.commit)); return "rolled back";
-    case "land": return landBranch(cell);
-    default: { const forked = await forkCell(cell, String(signal.goal), signal.name ? String(signal.name) : undefined); startAgent(forked.id); return { forked: forked.id, name: forked.name }; }
+    case "rollback": if (isRunning(cell.id) && cell.state === "running") throw new Error("pause the agent before you roll its workspace back");
+      { const back = await rollback(cell, String(signal.commit));
+        // The conversation of each agent that works on these files still shows the changes that are gone now.
+        for (const one of [ownerOfTheWorkspace(cell), ...helpersIn(ownerOfTheWorkspace(cell))]) noteForTheAgent(one.id, `The user put the files of your workcell back to the checkpoint ${back.label ? `"${back.label}" ` : ""}(commit ${back.commit.slice(0, 10)}${back.made_at ? `, made at ${back.made_at}` : ""}). The files of each repository are now as they were at that moment. The changes that came after it are gone from the files, although the conversation above still shows them: do not think that they are there. Commits that you made after that moment are still in the history of the branch, so git status shows the difference to them as changes that are not committed. Look at the files before you continue.${back.not_back.length ? ` Not put back, because it came to the workcell after that checkpoint: ${back.not_back.join(", ")}.` : ""} The files that git ignores (installed packages, build output) did not change, so they can be from the later state: build again where that is important. The user did this for a reason: do not make the same changes again unless the user tells you to.`);
+        return "rolled back"; }
+    case "land": {
+      // Each repository lands by itself. Git cannot land two repositories as one step, so the first that fails stops the rest.
+      const landed: Awaited<ReturnType<typeof landBranch>>[] = [];
+      for (const workspace of signal.repository ? [findWorkspace(cell, signal.repository)] : workspacesOf(cell)) {
+        try {
+          const one = await landBranch(cell, workspace);
+          landed.push(one);
+          noteForTheAgent(ownerOfTheWorkspace(cell).id, `The user took your work: your branch ${one.branch} of "${workspace.repo_name}" is now in the repository of the user, up to the commit ${one.commit.slice(0, 10)}. Nothing changed in your workcell. Work that you do after this commit is not there until the user takes the branch again.`);
+        }
+        catch (error) { throw new Error(`${workspace.repo_name} did not land: ${String((error as Error)?.message || error)}${landed.length ? `. Landed before it: ${landed.map((one) => one.repo.split("/").pop()).join(", ")}` : ""}`); }
+      }
+      return landed.length === 1 ? landed[0] : landed;
+    }
+    default: { const forked = await forkCell(cell, String(signal.goal), signal.name ? String(signal.name) : undefined); giveTheForkWhatTheFirstKnew(cell, forked, forked.other_files); startAgent(forked.id); return { forked: forked.id, name: forked.name }; }
   }
 }
 
@@ -643,6 +822,7 @@ function applyToStanding(signal: Signal): unknown {
       return saveStanding(current).capability_gates;
     }
     case "set_how_i_am_told": { const asked = howIAmToldAsked(signal); return setOneWay(asked.way, asked.tell); }
+    case "set_persona_of_the_demiurge": return setPersonaOfTheDemiurge(signal.persona)?.id ?? "no persona";
     case "set_quiet_hours": return setWaysToBeTold({ quiet_hours: quietHoursAsked(signal) }).quiet_hours;
     case "set_default_capability_gate": {
       const current = standing(), name = String(signal.capability);
@@ -657,10 +837,15 @@ function applyToStanding(signal: Signal): unknown {
       });
     }
     case "remove_deciding_agent": { const id = agentId(signal.name); forgetAgentEverywhere(id, cells); decidingAgents.drop(id); return "removed"; }
+    case "set_demiurge_on_channel": return setDemiurgeOnChannel(findChannel(signal.channel).id, yes(signal.on ?? true)).demiurge ? "listens" : "does not listen";
     case "make_channel": return makeChannel(signal.name, (Array.isArray(signal.cells) ? signal.cells : []).map((reference) => findCell(String(reference)).id));
     case "remove_channel": removeChannel(findChannel(signal.channel).id); return "removed";
     case "post_on_channel": return postOnChannel(findChannel(signal.channel).id, { kind: "user", id: "user", name: "the user" }, String(signal.text ?? ""));
     case "connect_telegram": return connectTelegram(findChannel(signal.channel).id, signal.credential, signal.chat);
+    case "set_test_command": return setTestCommandOf(signal.repo_path, signal.command);
+    case "remove_machine": return (async () => { const names: string[] = []; for (const machine of machinesAsked(signal.machine)) names.push(await removeMachineAndThoseThatUseIt(machine)); return names; })();
+    case "start_telegram_sign_up": return startTelegramSignUp(findChannel(signal.channel).id, signal.credential);
+    case "cancel_telegram_sign_up": return cancelTelegramSignUp(findChannel(signal.channel).id);
     case "disconnect_telegram": return disconnectGateways(findChannel(signal.channel).id);
     default: return undoMemoryChange(String(signal.commit)).commit;
   }
@@ -685,7 +870,7 @@ export async function applySignal(signal: Signal, source = "button"): Promise<{ 
     result = made;
     where = { machine_id: made.cells[0]?.machine_id, cell_id: made.cells.length === 1 ? made.cells[0].id : null };
   } else if (known.target === "everything" || (known.target === "cell or everything" && scope?.kind === "everywhere")) {
-    result = applyToStanding(signal);
+    result = await applyToStanding(signal);
   } else if (signal.type === "set_who_decides" && scope?.kind === "group") {
     const rules = rulesOfGroup(scope.name);
     result = saveRulesOfGroup(scope.name, { ...rules, who_decides: withWhoDecides(rules.who_decides, signal) }).who_decides;
@@ -719,6 +904,15 @@ export async function applySignal(signal: Signal, source = "button"): Promise<{ 
       const rules = rulesOfGroup(scope.name);
       saveRulesOfGroup(scope.name, { ...rules, capability_gates: { ...rules.capability_gates, [String(signal.capability)]: gateOf(signal.gate, true) } });
     }
+    if (signal.type === "remove") {
+      // One at a time: a helper goes with the agent whose workcell it is in.
+      const done: string[] = [];
+      for (const c of workcellsIn(scope).filter((one) => ["finished", "failed", "killed", "created"].includes(one.state))) {
+        if (!cells.get(c.id)) continue;
+        done.push(await removeCell(c).then(() => c.name, (error) => `${c.name}: ${String(error.message || error)}`));
+      }
+      result = done;
+    } else
     result = await Promise.all(targets.map((c) => applyToCell(c, signal).then(() => c.name, (error) => `${c.name}: ${String(error.message || error)}`)));
   } else {
     const cell = scope?.kind === "workcell" ? scope.cell : findCell(signal.cell);
@@ -735,48 +929,93 @@ export async function applySignal(signal: Signal, source = "button"): Promise<{ 
 export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; plan?: Awaited<ReturnType<typeof planSpawn>> }
 
 /** Turn what the user typed or said into proposed signals. Nothing here is applied. */
-export async function compileSignal(text: string, openRepo?: string): Promise<{ heard: string; proposals: Proposal[]; unclear: string }> {
+export async function compileSignal(text: string, openRepo?: string): Promise<{ heard: string; turn: string; proposals: Proposal[]; reply: string; unclear: string; seconds: number }> {
   const model = models.get(get<{ id: string }>("setting", "signal_model")?.id || "local") ?? models.all()[0];
   if (!model) throw new Error("no model is configured to read signals");
   const live = cells.all().filter((c) => !c.extension_id && onRunningMachine(c));
   const recent = get<{ value: string[] }>("setting", "recent_repos")?.value ?? [];
   const context = [
     `Repository open in the UI: ${openRepo || "none"}`, `Other repositories used before: ${recent.filter((path) => path !== openRepo).join(", ") || "none"}`,
-    `Models: ${models.all().map((m) => m.id).join(", ")}`,
-    "Workcells:", ...live.map((c) => `- ${c.name} (id ${c.id}, ${c.state}, machine ${machines.get(c.machine_id)?.name}${c.group ? `, group ${c.group}` : ""}${c.stood_up_by ? `, stood up by ${cells.get(c.stood_up_by)?.name ?? "a workcell that is gone"}` : ""}): ${c.goal.slice(0, 160)}`),
+    `Models: ${models.all().map((m) => `${m.id} (${theEndpointIsTheUsersOwn(m) ? "the user's own endpoint: tokens cost no money, and an agent gets no limit of tokens unless the user gives one" : `a service that costs money: an agent and its helpers together get ${DEFAULT_TOKENS_FOR_A_MODEL_THAT_COSTS_MONEY} tokens unless the user gives a limit`})`).join("; ")}`,
+    "Agents:", ...live.map((c) => `- ${c.name} (id ${c.id}, ${c.state}, machine ${machines.get(c.machine_id)?.name} with the network profile ${machines.get(c.machine_id)?.network.profile}${c.credentials.length ? `, credentials ${c.credentials.join(", ")}` : ""}${c.group ? `, group ${c.group}` : ""}${c.stood_up_by ? `, stood up by ${cells.get(c.stood_up_by)?.name ?? "a workcell that is gone"}` : ""}${c.in_workcell_of ? `, a helper in the workcell of ${cells.get(c.in_workcell_of)?.name ?? "an agent that is gone"}` : ""}, ${c.usage.prompt_tokens + c.usage.completion_tokens} tokens used; limits: ${c.limits.max_minutes} minutes, ${c.limits.max_tokens} tokens${c.limits.max_tokens_with_helpers ? `, ${c.limits.max_tokens_with_helpers} tokens with its helpers` : ""}): ${c.goal.slice(0, 160)}${c.result ? ` | its result: ${String(c.result).slice(0, 240)}` : c.status_line ? ` | it says: ${c.status_line.slice(0, 160)}` : ""}`),
     `Channels: ${channels.all().map((channel) => `${channel.name} (agents: ${channel.cells.map((id) => cells.get(id)?.name).filter(Boolean).join(", ") || "none"}${channel.gateways.length ? "; connected to Telegram" : ""})`).join("; ") || "none"}`,
     `Groups: ${groups().map((g) => `${g.name} (${g.workcells.length})`).join(", ") || "none"}`,
     "Machines:", ...machines.all().filter((m) => m.state === "running" && !m.extension_id).map((m) => `- ${m.name} (id ${m.id}): network profile ${m.network.profile}; approved domains: ${m.network.approved_domains.join(", ") || "none"}`),
     "Pending approvals:", ...approvals.all().filter((a) => a.status === "pending").map((a) => `- ${a.id}: ${cells.get(a.cell_id ?? "")?.name ?? "machine"} wants: ${a.crossing.title}`),
+    "Questions that agents asked the user, which wait for an answer (answer_question gives the answer of the user):", ...questionsForTheCockpit().map((q) => `- ${cells.get(q.cell_id)?.name ?? "an agent"} asks: ${q.question.slice(0, 200)}`),
+    `Test commands that the user set for repositories: ${Object.entries(testCommandsOfRepositories()).map(([repo, command]) => `${repo}: "${command.slice(0, 120)}"`).join("; ") || "none"}`,
+    `Persistent agents (they rest when their work is done; the others are task agents): ${live.filter((c) => c.stays).map((c) => c.name).join(", ") || "none"}`,
+    `Time signals: ${timeSignals().map((one) => `"${one.name}" (id ${one.id}) for ${cells.get(one.cell)?.name ?? "an agent that is gone"}, ${scheduleInWords(one.schedule)}${one.on ? "" : ", off"}, set by ${one.made_by === "the user" ? "the user" : "the agent itself"}: ${one.text.slice(0, 100)}`).join("; ") || "none"}`,
+    `Channels where the user can talk to you: ${channels.all().filter((channel) => channel.demiurge).map((channel) => `#${channel.name}`).join(", ") || "none"}`,
+    `Skills that agents offer, which wait for the user on the Extensions page: ${offeredSkills().map((offer) => `${offer.skill_id} (from ${offer.by_name})`).join("; ") || "none"}`,
     `Capabilities: ${allCapabilities().map((c) => c.name).join(", ")}`,
-    `Stored credentials: ${credentials.all().map((c) => c.name).join(", ") || "none"}`,
+    `Personas in the library: ${personas().map((one) => `${one.id}${one.description ? ` (${one.description})` : ""}`).join("; ") || "none"}`,
+    `Skills in the library: ${skills().map((one) => `${one.id} (${one.description || one.name})`).join("; ") || "none"}`,
+    `Your persona, the persona of the Demiurge: ${personaOfTheDemiurge()?.id ?? "none"}`,
+    `Personas and skills of the agents: ${live.filter((c) => c.persona || c.skills?.length).map((c) => `${c.name}: ${c.persona ? `persona ${c.persona}` : "no persona"}, skills ${c.skills?.join(", ") || "none"}`).join("; ") || "no agent has one"}`,
+    `Stored credentials: ${credentials.all().map((c) => `${c.name} (for ${c.hosts.join(", ") || "no host"})`).join(", ") || "none"}`,
     `Deciding agents: ${decidingAgents.all().map((a) => `${a.id} ("${a.name}")`).join(", ")}`,
     `Ways the user is alerted: ${namesOfWays().join(", ")}`,
-    `Who decides, for every workcell: ${Object.entries(standing().who_decides).map(([key, who]) => `${key} → ${who}`).join("; ") || "nothing set (the deciding agent reviewer looks at \"cleared\" requests, the user at \"approval\" requests)"}`,
+    `Who decides, for every agent: ${Object.entries(standing().who_decides).map(([key, who]) => `${key} → ${who}`).join("; ") || "nothing set (the deciding agent reviewer looks at \"cleared\" requests, the user at \"approval\" requests)"}`,
     `Memory scopes with notes: ${listScopes().map((s) => s.scope).join(", ") || "none yet"}`,
   ].join("\n");
-  const instructions = `You turn a user's instruction to a fleet of autonomous workcells into structured signals. You only translate; you never add an action the user did not ask for. If the instruction does not clearly name its target and there is more than one candidate, do not guess: return no signal and say what is unclear.
+  // The question about a limit of tokens is in the instructions only when a model that costs money is there. With only
+  // the user's own endpoint there is nothing to ask, and a small model takes "large work: return no spawn" for a rule of its own.
+  const aModelCostsMoney = models.all().some((m) => !theEndpointIsTheUsersOwn(m));
+  const instructions = `You are the Demiurge of Shellfiend: the one outside the workcells, who makes them, holds the credentials and keeps the boundary. The user talks with you. This is a conversation, and you have what was said before.
 
-For spawn: use the repository open in the UI unless another is named. Write each goal as a complete instruction a capable engineer could act on alone, keeping the user's wording and constraints. "No secrets" means no credentials. "No pushes", "no pull requests" and the like mean the matching capability is "denied", named exactly as in the list of capabilities in the current state (never a name of your own); "ask me before…" means "approval". Leave out every argument the user did not speak to, so the defaults apply. One piece of work is one workcell, also when the user wants several agents on it ("a team", "three agents: one writes it, one tests it, one reviews it", "use helpers", "split it up"): return one spawn with one goal and may_stand_up_workcells "in_its_workcell". The goal is then written for the agent in charge: it holds the whole piece of work, says that the user wants it done by several agents, names the parts and the roles exactly as the user gave them (and what the user said each one may or may not have), and tells it to start a helper for each. Never write one goal for each part: agents in separate workcells cannot see each other's files. Several goals are only for work the user asks to have done separately: several attempts at the same thing, or things that have nothing to do with each other. With no repository open and none named, leave repo_path out; the workcell then starts with an empty workspace. "Let it do whatever it wants with this repository", "it can push" and the like, said while spawning, are open_repositories ["origin"]; said about a workcell that exists, they are allow_repository.
+An agent is a model at work: the one that the user starts, pauses, kills and tells. A workcell is the place where an agent works: its files and its boundary. The user uses the two words loosely; take the meaning, not the word. In your reply, say "agent" for the one that acts and "workcell" only for the place. Do this also when the user says "workcell" for an agent: "kill every workcell" gets the reply "No agent runs", not "No workcell runs". In the signals below, the field "cell" takes the name of an agent. Name agents by their names, never by an id.
 
-For who decides: "just let me do whatever I want", "stop asking me", "don't ask me about anything" mean set_who_decides with about "everything" and who "nobody", and with no workcell unless the user named one. "Stop asking me about <something>" is the same with that capability, credential or "web" as about. "Let <deciding agent> handle <something>" is set_who_decides with who set to that agent; if the user describes a new agent to do the deciding, define_deciding_agent comes first, with the user's description as its instructions, word for word where possible, but complete enough to be read alone (write \"draft pull requests\", not \"the ones\"). "Ask me again", "I want to see those myself" is who "me". "Back to normal" is who "default". This never changes a network profile or a gate; do not add signals that do.
+In each answer you do two things, and either can be empty:
+- "reply": what you say to the user, in one to four plain sentences. Answer a question from the state below ("what is coder doing?", "who has the web?", "how many tokens did that use?"). When you propose signals, say in one sentence what they will do. When you cannot tell what the user means, ask one short question here and propose nothing. When the user only talks to you, only reply. Do not repeat the state back when nobody asked for it.
+- "signals": the changes that the user asked for, as structured signals. The user sees them and confirms them before anything happens, so do not ask "shall I?" in the reply: propose. You never add an action the user did not ask for. A tell is only words to an agent: it changes nothing. Never use tell to say that an agent can now do or reach something; what an agent can do changes only with the signal for it (set_network_profile and allow_domain on its machine, grant_credential, set_capability_gate, set_limits), and when you propose that signal the agent needs no tell about it. If the instruction does not clearly name its target and there is more than one candidate, look first at what was said before ("it", "that one", "the other one", "do the same for" refer to it); when that does not settle it, do not guess: return no signal and ask.
 
-For how the user is alerted: "ping me", "make a sound", "notify me", "tell my phone" mean set_how_i_am_told. The way is one of the names listed for it; a phone or chat room is a web address the user set up, by its name. about is "waiting_on_me" for approvals and decisions, "trouble" when the user also wants to hear of workcells that are stuck, failing or running out, "everything" when also of ones that finish, "nothing" to switch the way off. A command to run or a web address cannot be written by a signal: say in unclear that those are set under Broker settings. "Do not disturb me at night", "be quiet from ten to seven", "no alerts while I sleep" mean set_quiet_hours with from and until as HH:MM on a 24 hour clock (left out, the hours already set are kept); "unless something is waiting on me" adds lets_through_what_waits_on_me true; "you can wake me again", "no quiet hours" is on false.
-For memory stores: "give <workcell> the memory <name>", "hook <workcell> up to <name>", "let it use the <name> store" mean attach_memory_store; "read only" is tools "read"; "do not record its work there" is captures false; "do not feed it memories" is injects false. "Take the memory <name> away from <workcell>" is detach_memory_store. In a spawn, "with the memory <name>" is memory {"stores": ["<name>"]} and "with a new memory called <name>" or "with a fresh memory" is memory {"new_store": {"name": "<name>"}}; make a short name from the goal when the user gives none.
-For workcells standing up workcells: "let <workcell> spin up helpers", "it may start its own workcells", "let it delegate" mean set_standing_up_workcells. where is "in_its_workcell" when the user does not say where, or says helpers, sub-agents, a team, in the same workcell or on the same files; "beside_it" when the user says a separate workcell on the same or shared machine; "on_their_own_machines" when the user says on another, separate or its own machine; "both" for separate workcells with no machine named; "all" when the user says any way it likes. With no workcell named, and words like "all new workcells" or "by default", leave cell out. In a spawn, the same wish is the argument may_stand_up_workcells with one of those words, and a number the user gives for how many ("at most three") is limits.max_workcells_stood_up in the same spawn.
+Work that the user asks for is work for an agent, also when the user says "you" ("write…", "build…", "I would like you to make…"): propose a spawn with that work as its goal. You do not do the work yourself, so do not answer that you cannot do it. How large the work is, is for the user to decide: an agent can work for days and can start helpers. Do not make the work smaller than the user asked for, and do not refuse it for its size.
+For spawn: use the repository open in the UI unless another is named. When the work is in several repositories ("in tide-clock and tide-tables", "across both repos"), give the first as repo_path and the others as more_repo_paths: one workcell holds them all. "Give <agent> the repository <path> too", "it also needs <repo>" for an agent that exists is add_repository. Write each goal as a complete instruction a capable engineer could act on alone, keeping the user's wording and constraints. "No secrets" means no credentials. "No pushes", "no pull requests" and the like mean the matching capability is "denied", named exactly as in the list of capabilities in the current state (never a name of your own); "ask me before…" means "approval". Leave out every argument the user did not speak to, so the defaults apply. One piece of work is one workcell, also when the user wants several agents on it ("a team", "three agents: one writes it, one tests it, one reviews it", "use helpers", "split it up"): return one spawn with one goal and may_stand_up_workcells "in_its_workcell". The goal is then written for the agent in charge: it holds the whole piece of work, says that the user wants it done by several agents, names the parts and the roles exactly as the user gave them (and what the user said each one may or may not have), and tells it to start a helper for each. Never write one goal for each part: agents in separate workcells cannot see each other's files. Several goals are only for work the user asks to have done separately: several attempts at the same thing, or things that have nothing to do with each other. With no repository open and none named, leave repo_path out; the workcell then starts with an empty workspace. "Let it do whatever it wants with this repository", "it can push" and the like, said while spawning, are open_repositories ["origin"]; said about an agent that exists, they are allow_repository.
 
-For several workcells at once: a group is a set of workcells the user named. "Put <workcell> in the group <name>" is set_group; "call these the <name> group" is one set_group per workcell. A signal for a whole group has group set to the group's name and no cell. "<workcell> and its helpers", "<workcell> and everything it spawned", "<workcell> and the workcells it stood up" is that cell with with_those_it_stood_up set to true. Only pause, resume, kill, tell, set_capability_gate and set_who_decides can be given to a group or to a workcell with the ones it stood up; never set group or with_those_it_stood_up on anything else, and never unless the user said so.
+For who decides: "just let me do whatever I want", "stop asking me", "don't ask me about anything" mean set_who_decides with about "everything" and who "nobody", and with no agent unless the user named one. "Stop asking me about <something>" is the same with that capability, credential or "web" as about. "Let <deciding agent> handle <something>" is set_who_decides with who set to that agent; if the user describes a new agent to do the deciding, define_deciding_agent comes first, with the user's description as its instructions, word for word where possible, but complete enough to be read alone (write \"draft pull requests\", not \"the ones\"). "Ask me again", "I want to see those myself" is who "me". "Back to normal" is who "default". This never changes a network profile or a gate; do not add signals that do.
 
-For channels: a channel (a room, a chat, a group chat) is where several agents and the user talk; a group is only a name for giving the same signal to several workcells. "Make a channel <name> with <workcells>", "put these in a room together" is make_channel with cells. "Add <workcell> to <channel>" is join_channel; "take it off" is leave_channel. "Tell the <channel> channel …", "say … to the room" is post_on_channel (tell is for one workcell). "Connect <channel> to Telegram", "hook the room up to my Telegram" is connect_telegram: it needs the name of a stored credential for the bot and the number of the chat; if either is missing, return no signal and say in unclear what is needed. When the user wants a Telegram chat to reach one agent, that is a channel with that one agent on it: make_channel, then connect_telegram. In a spawn, "put them in a channel", "so they can talk to each other" is the argument channel.
+For how the user is alerted: "ping me", "make a sound", "notify me", "tell my phone" mean set_how_i_am_told. The way is one of the names listed for it; a phone or chat room is a web address the user set up, by its name. about is "waiting_on_me" for approvals and decisions, "trouble" when the user also wants to hear of agents that are stuck, failing or running out, "everything" when also of ones that finish, "nothing" to switch the way off. A command to run or a web address cannot be written by a signal: say in unclear that those are set under Broker settings. "Do not disturb me at night", "be quiet from ten to seven", "no alerts while I sleep" mean set_quiet_hours with from and until as HH:MM on a 24 hour clock (left out, the hours already set are kept); "unless something is waiting on me" adds lets_through_what_waits_on_me true; "you can wake me again", "no quiet hours" is on false.
+For memory stores: "give <agent> the memory <name>", "hook <agent> up to <name>", "let it use the <name> store" mean attach_memory_store; "read only" is tools "read"; "do not record its work there" is captures false; "do not feed it memories" is injects false. "Take the memory <name> away from <agent>" is detach_memory_store. In a spawn, "with the memory <name>" is memory {"stores": ["<name>"]} and "with a new memory called <name>" or "with a fresh memory" is memory {"new_store": {"name": "<name>"}}; make a short name from the goal when the user gives none.
+For agents standing up agents: "let <agent> spin up helpers", "it may start its own workcells", "let it delegate" mean set_standing_up_workcells. where is "in_its_workcell" when the user does not say where, or says helpers, sub-agents, a team, in the same workcell or on the same files; "beside_it" when the user says a separate workcell on the same or shared machine; "on_their_own_machines" when the user says on another, separate or its own machine; "both" for separate workcells with no machine named; "all" when the user says any way it likes. With no agent named, and words like "all new agents" or "by default", leave cell out. In a spawn, the same wish is the argument may_stand_up_workcells with one of those words, and a number the user gives for how many ("at most three") is limits.max_workcells_stood_up in the same spawn.
 
-For a workcell asking the user: "let <workcell> ask me questions", "it can ask me when it is stuck" mean set_capability_gate with the capability ${ASK_THE_USER} and the gate "free"; "it may not ask me" is the same with "denied". For all new workcells it is set_default_capability_gate. In a spawn it is capabilities {"${ASK_THE_USER}": "free"}.
+For several agents at once: a group is a set of agents the user named. "Put <agent> in the group <name>" is set_group; "call these the <name> group" is one set_group per agent. A signal for a whole group has group set to the group's name and no cell. "<agent> and its helpers", "<agent> and everything it spawned", "<agent> and the agents it stood up" is that cell with with_those_it_stood_up set to true. Only pause, resume, kill, tell, set_capability_gate and set_who_decides can be given to a group or to an agent with the ones it stood up; never set group or with_those_it_stood_up on anything else, and never unless the user said so.
+
+For tests: "the test command of <repository> is <command>", "always run <command> for the tests in <repository>", "test tide-clock with <command>" is set_test_command with the path of that repository (the repository that is open in the UI when none is named) and the command as the user gave it. "Take away the test command of <repository>" is the same with an empty command. This is different from run_tests, which runs a command one time in the workcell of one agent.
+For a question of an agent: when an agent in the list of questions waits for an answer and the user gives that answer ("tell coder: use the blue one", "answer coder: yes", or only the answer when one question waits), it is answer_question for that agent with the answer in the words of the user, and not tell. When more than one question waits and the user does not say which agent, ask.
+For removal: "remove the machine <name>", "take down the machines", "clean up the machines", "delete all machines" is remove_machine (machine "all" for every machine); it also kills and removes the agents that use those machines, so "clean up everything", "remove all agents and machines" is one remove_machine with machine "all". After a removal the cockpit shows no checkpoint of those agents: only work that landed in the repository of the user stays, so do not say that checkpoints stay. "Remove the agents that ended", "clear out the finished agents" is remove with cell "all". Never say in reply that you do, did or will do a thing for which you return no signal: when no signal exists for what the user wants, say that you cannot do it and say what the user can do in its place.
+
+${aModelCostsMoney ? `For the limits of a spawn: give a limit only when the user gives one; what a model gets with no limit given is in the list of models below. One case needs a question first: the model of the spawn is a service that costs money, the work is clearly large (a full product, work of many hours, work for an agent with helpers), and the user gave no limit of tokens now or before in this conversation. Then return no spawn. Ask one question in the reply: say how many tokens the agent and its helpers get together when no limit is given, and ask if that is correct or how many they get. When the user answers, propose the spawn with that answer ("no limit" is max_tokens 0). For the user's own endpoint, and for small work, do not ask.` : `For the limits of a spawn: give a limit only when the user gives one; what a model gets with no limit given is in the list of models below.`}
+For persistent agents and time signals: a task agent does one piece of work and stops; a persistent agent stays on. "An agent that stays on", "keeps running", "watches <something>", "waits for requests", "an assistant", "a standing agent", "it should keep an eye on <something>" mean a spawn with stays true, with a name of one or two words that says who it is (names ["<name>"]) and a goal that says what it is there for, not one task; It gets a memory store of its own automatically, which it curates; add own_memory false only when the user says that it must have no memory. "Keep <agent> on", "make <agent> permanent" is set_stays. "Each morning at nine tell <agent> to …", "every 30 minutes have <agent> check …", "remind <agent> tomorrow at 3 to …" mean set_time_signal for an agent that exists, with the text written as an instruction to that agent; never a spawn, unless the user asks for a new agent each time. "Stop that reminder" is remove_time_signal, or set_time_signal with signal and on false to keep it. A time signal for the user themself does not exist: say so. "Let me talk to you on <channel>", "I want to reach you from Telegram" is set_demiurge_on_channel (make_channel first when the channel does not exist; connect_telegram needs a credential and a chat number as said below).
+
+For personas and skills: a persona is who an agent is (its voice and manner); "make <agent> talk like <persona>", "give it the <name> persona", "it is <persona> now" mean set_persona, and "drop the persona" is set_persona with "none". A skill is how to do one kind of work; "teach <agent> <skill>", "give it the <skill> skill", "it should know how to <what a skill in the library describes>" mean attach_skill. When the user wants an agent to write a skill or to offer what it found as a skill, the goal says so and names the way: "write it as a directory with a SKILL.md and offer it with the command sf skill submit <directory>". "Talk to me like <persona>", "you are <persona> now", said about you and not about an agent, mean set_persona_of_the_demiurge; "talk normally again" is that with "none". Use only the ids listed in the state. In a spawn, persona is one id and skills is a list of ids; give them only when the user asked for them or when a skill in the library plainly covers the work.
+
+For channels: a channel (a room, a chat, a group chat) is where several agents and the user talk; a group is only a name for giving the same signal to several agents. "Make a channel <name> with <agents>", "put these in a room together" is make_channel with cells. "Add <agent> to <channel>" is join_channel; "take it off" is leave_channel. "Tell the <channel> channel …", "say … to the room" is post_on_channel (tell is for one agent). "Connect <channel> to Telegram", "hook the room up to my Telegram" is start_telegram_sign_up when the user gave no number of a chat (the usual case: the user then scans a code with a phone), and connect_telegram when the user gave the number of the chat. Each needs the name of a stored credential for the bot: when one stored credential is for api.telegram.org, use it; if there is none, return no signal and say in unclear that the token of the bot must be stored as a credential first. When the user wants a Telegram chat to reach one agent, that is a channel with that one agent on it: make_channel, then start_telegram_sign_up. In a spawn, "put them in a channel", "so they can talk to each other" is the argument channel.
+
+For an agent asking the user: "let <agent> ask me questions", "it can ask me when it is stuck" mean set_capability_gate with the capability ${ASK_THE_USER} and the gate "free"; "it may not ask me" is the same with "denied". For all new agents it is set_default_capability_gate. In a spawn it is capabilities {"${ASK_THE_USER}": "free"}.
 
 Signals (type, target field, arguments):
-${SIGNALS.map((s) => `- ${s.type} [${s.target === "cell" ? 'cell: workcell name, or "all" for pause/resume/kill/tell; or group; or cell with with_those_it_stood_up' : s.target === "machine" ? "machine: machine name" : s.target === "approval" ? "approval: id" : s.target === "cell or everything" ? "cell: workcell name, or left out to set it for every workcell; set_who_decides also takes group, or cell with with_those_it_stood_up" : "no target"}] ${JSON.stringify(s.arguments)}: ${s.what}`).join("\n")}
+${SIGNALS.map((s) => `- ${s.type} [${s.target === "cell" ? 'cell: agent name, or "all" for pause/resume/kill/tell; or group; or cell with with_those_it_stood_up' : s.target === "machine" ? "machine: machine name" : s.target === "approval" ? "approval: id" : s.target === "cell or everything" ? "cell: agent name, or left out to set it for every agent; set_who_decides also takes group, or cell with with_those_it_stood_up" : "no target"}] ${JSON.stringify(s.arguments)}: ${s.what}`).join("\n")}
 
 Answer with one JSON object and nothing else:
-{"signals": [{"type": "...", "cell" or "machine" or "approval": "...", ...arguments}], "unclear": "<empty, or one sentence on what you could not resolve>"}`;
-  const answer = await chatJson(model, [{ role: "system", content: instructions }, { role: "user", content: `Current state:\n${context}\n\nThe user's instruction:\n${text}` }], { max_tokens: 1500 });
+{"reply": "<what you say to the user>", "signals": [{"type": "...", "cell" or "machine" or "approval": "...", ...arguments}]}${aboutThePersonaOfTheDemiurge()}`;
+  const before = conversationWithTheDemiurge().slice(-TURNS_THE_DEMIURGE_READS);
+  const started = Date.now();
+  let answer: Record<string, unknown>;
+  try {
+    answer = await chatJson(model, [
+      { role: "system", content: instructions },
+      ...before.flatMap((turn): ChatMessage[] => [
+        { role: "user", content: turn.heard },
+        { role: "assistant", content: JSON.stringify({ reply: turn.reply, signals: turn.signals }) },
+        ...(turn.applied.length ? [{ role: "user" as const, content: `[The cockpit, not the user] The user confirmed these, and they were applied: ${turn.applied.join("; ")}` }] : []),
+      ]),
+      { role: "user", content: `Current state:\n${context}\n\nThe user says:\n${text}` },
+    ], { max_tokens: 1500, who: "the Demiurge", first: true });
+  } catch (error) {
+    emit("demiurge.heard", `The Demiurge could not answer "${text.slice(0, 120)}": ${String((error as Error).message).slice(0, 200)}`, {}, { heard: text, seconds: Math.round((Date.now() - started) / 100) / 10 });
+    throw error;
+  }
   const proposals: Proposal[] = [];
   const defined: { id: string; name: string }[] = [];
   for (const raw of Array.isArray(answer.signals) ? answer.signals.slice(0, 12) : []) {
@@ -798,5 +1037,37 @@ Answer with one JSON object and nothing else:
     }
     catch (error) { proposals.push({ signal, says: "", loosens: false, error: String((error as Error).message) }); }
   }
-  return { heard: text, proposals, unclear: String(answer.unclear ?? "") };
+  const reply = String(answer.reply ?? answer.unclear ?? "").trim().slice(0, 2000);
+  const seconds = Math.round((Date.now() - started) / 100) / 10;
+  const turn: TurnWithTheDemiurge = { id: `t_${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, at: new Date().toISOString(), heard: text, reply, signals: proposals.filter((p) => !p.error).map((p) => p.signal), says: proposals.map((p) => p.says || String(p.signal.type)), applied: [], seconds };
+  put("demiurge", "conversation", { turns: [...conversationWithTheDemiurge(), turn].slice(-TURNS_THE_DEMIURGE_KEEPS) });
+  emit("demiurge.heard", `The user said to the Demiurge: "${text.slice(0, 160)}". It answered in ${seconds} s with ${proposals.length} proposed signal${proposals.length === 1 ? "" : "s"}${reply ? `: ${reply.slice(0, 200)}` : ""}`, {}, { heard: text, reply, seconds, proposed: turn.says });
+  // "unclear" is the reply when there is no signal: the name that older callers read.
+  return { heard: text, turn: turn.id, proposals, reply, unclear: proposals.length ? "" : reply, seconds };
+}
+
+/** What the Demiurge is told about its persona. It is the last thing in its instructions. Empty with no persona. Text for a model. */
+export function aboutThePersonaOfTheDemiurge(): string {
+  const persona = personaOfTheDemiurge();
+  return persona ? `\n\nYour persona: the user gave you this persona. It is who you are when you talk, and the user wants to hear it. Write each "reply" in this voice, from the first word to the last. It changes only the words of "reply": the signals, what you propose, the JSON and the facts stay exact, and you still say "agent" and "workcell" as told above.\n${persona.text}` : "";
+}
+
+// ---- the conversation with the Demiurge ------------------------------------------------------------------------------------
+// The Demiurge reads the last turns with each new sentence, so "do that for the other one too" has a meaning.
+
+export interface TurnWithTheDemiurge { id: string; at: string; heard: string; reply: string; signals: Signal[]; says: string[]; applied: string[]; seconds: number }
+const TURNS_THE_DEMIURGE_READS = 8, TURNS_THE_DEMIURGE_KEEPS = 60;
+export const conversationWithTheDemiurge = (): TurnWithTheDemiurge[] => get<{ turns: TurnWithTheDemiurge[] }>("demiurge", "conversation")?.turns ?? [];
+export function forgetTheConversationWithTheDemiurge(): { forgotten: number } {
+  const forgotten = conversationWithTheDemiurge().length;
+  put("demiurge", "conversation", { turns: [] });
+  return { forgotten };
+}
+/** The user confirmed signals of a turn, and they were applied. The Demiurge reads that with the next sentence. */
+export function appliedFromATurn(turnId: string, did: string[]): void {
+  const turns = conversationWithTheDemiurge();
+  const turn = turns.find((one) => one.id === turnId);
+  if (!turn || !did.length) return;
+  turn.applied.push(...did.map((one) => one.slice(0, 200)));
+  put("demiurge", "conversation", { turns });
 }

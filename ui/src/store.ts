@@ -1,9 +1,9 @@
 // One store for the whole cockpit: the snapshot of records, the event stream, and the few things the user has open.
-import { applyTheme, themeKept } from "./themes.ts";
+import { applyTheme, isLight, showThatTheLightHurts, themeKept } from "./themes.ts";
 import { useSyncExternalStore } from "react";
 import {
-  dropToken, get, post, socketUrl, token, whenRejected, ApiError,
-  type ApplyResult, type Approval, type Compiled, type DiffSummary, type EventRecord, type Proposal, type RepoInfo, type Signal, type Snapshot, type Tell, type Urgency,
+  dropToken, get, post, repositoriesOf, socketUrl, token, whenRejected, ApiError,
+  type ApplyResult, type Approval, type Cell, type Compiled, type DiffSummary, type EventRecord, type Proposal, type RepoInfo, type RequestInLine, type TurnWithTheDemiurge, type Signal, type Snapshot, type Tell, type Urgency, type Workspace,
 } from "./api.ts";
 
 export interface ConsoleEntry {
@@ -12,11 +12,17 @@ export interface ConsoleEntry {
   /** Where it came from: typed, spoken, or a control somewhere in the cockpit that would widen access. */
   source: "typed" | "voice" | "control";
   heard: string;
-  status: "compiling" | "proposed" | "applied" | "dismissed" | "failed";
+  status: "compiling" | "proposed" | "applied" | "dismissed" | "failed" | "earlier";
   proposals: Proposal[];
   /** Which proposals the user has ticked to apply. */
   chosen: boolean[];
   unclear: string | null;
+  /** What the Demiurge said in words. */
+  reply?: string;
+  /** The turn of the conversation on the server that this entry is. */
+  turn?: string;
+  /** For a turn of an earlier time: what the Demiurge proposed and what was applied, in words. */
+  said_then?: { proposed: string[]; applied: string[] };
   error: string | null;
   results: ApplyResult[] | null;
 }
@@ -32,9 +38,13 @@ export interface AppState {
   repo: RepoInfo | null;
   repoError: string;
   diffs: Record<string, DiffSummary>;
+  /** The diff summary of each other repository of a workcell, by `diffKey`. `diffs` has the first repository. */
+  diffsOfMore: Record<string, DiffSummary>;
   /** The command each workcell's agent started last, as it happens. */
   doing: Record<string, string>;
   console: ConsoleEntry[];
+  /** The requests to model endpoints: the ones served now and the ones that wait. */
+  requestsInLine: RequestInLine[];
   dockOpen: boolean;
   theme: string;
   speakApprovals: boolean;
@@ -64,7 +74,7 @@ const readRoute = (): string[] => window.location.hash.replace(/^#\/?/, "").spli
 
 let state: AppState = {
   auth: token ? "ok" : "missing", link: "connecting", snapshot: null, events: [], route: readRoute(),
-  repoPath: kept("shellfiend-repo", ""), repo: null, repoError: "", diffs: {}, doing: {}, console: [],
+  repoPath: kept("shellfiend-repo", ""), repo: null, repoError: "", diffs: {}, diffsOfMore: {}, doing: {}, console: [], requestsInLine: [],
   // On a narrow screen the dock lies over the view, so it starts folded away there.
   dockOpen: kept("shellfiend-dock", window.matchMedia("(max-width: 900px)").matches ? "closed" : "open") === "open", theme: themeKept(), speakApprovals: kept("shellfiend-speak", "") === "on",
   whatIsHeardForAnAgent: kept("shellfiend-heard-for-an-agent", "") === "waits in the box" ? "waits in the box" : "goes at once", heardForTheBox: null,
@@ -78,6 +88,9 @@ export function set(change: Partial<AppState> | ((now: AppState) => Partial<AppS
 }
 export const now = (): AppState => state;
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+/** For the part of a plugin in the cockpit, which is not made with React: the state now, and a call at each change. */
+export const stateNow = (): AppState => state;
+export const watchState = subscribe;
 /** Read one thing from the store. The selector must return something already in the store, not a new object. */
 /** What a waiting workcell waits on, in words: the request held for you or the question it asked, not the record's id. */
 export function whatItWaitsOn(waitingOn: string): string {
@@ -124,11 +137,12 @@ export async function refresh(): Promise<void> {
   try {
     const snapshot = await get<Snapshot>("/api/state");
     const before = state.snapshot;
-    set({ snapshot, auth: "ok" });
+    set({ snapshot, auth: "ok", requestsInLine: snapshot.requests_in_line ?? [] });
+    if (!before) void loadTheConversationWithTheDemiurge();
     announce(before?.approvals.pending ?? null, snapshot.approvals.pending);
     showHowManyNeedYou(snapshot);
     seenByLookingAtIt();
-    for (const cell of snapshot.cells) if (!cell.extension_id && cell.workspace && !(cell.id in state.diffs)) refreshDiff(cell.id, 0);
+    for (const cell of snapshot.cells) if (!cell.extension_id && (cell.workspace || cell.more_workspaces?.length) && !(cell.id in state.diffs)) refreshDiff(cell.id, 0);
   } catch (error) {
     if (!(error instanceof ApiError) || error.status === 0) set({ link: "down" });
   }
@@ -138,6 +152,15 @@ function refreshSoon(): void {
   refetchTimer = window.setTimeout(refresh, 150);
 }
 
+export const diffKey = (cellId: string, repoPath: string): string => `${cellId}\n${repoPath}`;
+/** The diff summary of one repository of a workcell, or none while it is not read. */
+export const diffOfRepository = (s: Pick<AppState, "diffs" | "diffsOfMore">, cell: Cell, workspace: Workspace): DiffSummary | undefined =>
+  (workspace === cell.workspace ? s.diffs[cell.id] : s.diffsOfMore[diffKey(cell.id, workspace.repo_path)]);
+/** The changed files of all the repositories of a workcell, or none while no diff is read. */
+export function changedFilesOf(s: Pick<AppState, "diffs" | "diffsOfMore">, cell: Cell): DiffSummary["files"] | undefined {
+  const read = repositoriesOf(cell).map((workspace) => diffOfRepository(s, cell, workspace)).filter((one): one is DiffSummary => !!one);
+  return read.length ? read.flatMap((one) => one.files) : undefined;
+}
 const diffTimers = new Map<string, number>();
 /** The diff summary for a card. One fetch per workcell at a time, however many events ask for it. */
 export function refreshDiff(cellId: string, delay = 2500): void {
@@ -151,6 +174,14 @@ export function refreshDiff(cellId: string, delay = 2500): void {
         set((s) => ({ diffs: { ...s.diffs, [cellId]: summary } }));
       }
     } catch { /* the machine may be gone; the card says so */ }
+    // The other repositories of the workcell, one after the other. The cell is read again: a repository can be new.
+    const now = state.snapshot?.cells.find((c) => c.id === cellId);
+    for (const more of now && !now.extension_id ? now.more_workspaces ?? [] : []) {
+      try {
+        const summary = await get<DiffSummary>(`/api/cells/${cellId}/diff?summary=1&repository=${encodeURIComponent(more.repo_path)}`);
+        set((s) => ({ diffsOfMore: { ...s.diffsOfMore, [diffKey(cellId, more.repo_path)]: summary } }));
+      } catch { /* as above */ }
+    }
     diffTimers.delete(cellId);
   }, delay));
 }
@@ -242,6 +273,7 @@ function connect(): void {
     try { data = JSON.parse(String(message.data)); } catch { return; }
     if (data.kind === "event") takeEvents([data.event], true);
     else if (data.kind === "change") refreshSoon();
+    else if (data.kind === "requests_in_line" && Array.isArray(data.line)) set({ requestsInLine: data.line });
     else if (data.kind === "live" && data.cell_id && data.channel === "traffic") {
       for (const listener of trafficListeners) listener({ cell_id: data.cell_id, ...data.data });
     } else if (data.kind === "live" && data.cell_id) {
@@ -290,6 +322,48 @@ export function soundFor(urgency: Urgency): void {
     }
   } catch { /* no sound here */ }
 }
+
+// ---- speech: the server that speaks when it answers, and the voice of the browser when it does not ---------------------
+
+/** The voice of the browser. It ends when the sentence ends, or after a time when the browser does not say that it ended. */
+const withTheBrowser = (text: string): Promise<void> => new Promise((resolve) => {
+  if (!("speechSynthesis" in window)) { resolve(); return; }
+  const sentence = new SpeechSynthesisUtterance(text);
+  sentence.onend = sentence.onerror = () => resolve();
+  window.setTimeout(resolve, 20_000);
+  window.speechSynthesis.speak(sentence);
+});
+const play = (sound: Blob): Promise<void> => new Promise((resolve, reject) => {
+  const url = URL.createObjectURL(sound), player = new Audio(url);
+  const end = (how: () => void) => () => { URL.revokeObjectURL(url); how(); };
+  player.onended = end(resolve); player.onerror = end(() => reject(new Error("the sound did not play")));
+  player.play().catch(end(() => reject(new Error("the sound did not start"))));
+});
+const waitsToBeSaid: { text: string; at: number }[] = [];
+let saysNow = false;
+async function sayWhatWaits(): Promise<void> {
+  saysNow = true;
+  for (let next = waitsToBeSaid.shift(); next; next = waitsToBeSaid.shift()) {
+    // A long line of alerts must not talk for minutes: what waited too long is not said.
+    if (Date.now() - next.at > 30_000) continue;
+    try {
+      // Not `call`: the answer is sound, not JSON.
+      const response = await fetch("/api/voice/speak", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ text: next.text }) });
+      if (!response.ok) throw new Error(`status ${response.status}`);
+      await play(await response.blob());
+    } catch { await withTheBrowser(next.text); }
+  }
+  saysNow = false;
+}
+/** True when something here can speak: the server that speaks answers, or the browser has a voice. */
+export const canSayAloud = (): boolean => !!state.snapshot?.settings.speech?.speaks || "speechSynthesis" in window;
+/** Say a text aloud, one text at a time. The server that speaks says it. If that server does not answer, the browser says it. */
+export function sayAloud(text: string): void {
+  if (!state.snapshot?.settings.speech?.speaks) { if ("speechSynthesis" in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance(text)); return; }
+  waitsToBeSaid.push({ text, at: Date.now() });
+  if (!saysNow) void sayWhatWaits();
+}
+
 export const notificationsAre = (): string => ("Notification" in window ? Notification.permission : "unsupported");
 
 function tellInTheCockpit(event: EventRecord): void {
@@ -301,13 +375,13 @@ function tellInTheCockpit(event: EventRecord): void {
   if (through(ways.sound)) soundFor(urgency);
   if (through(ways.desktop_notification) && notificationsAre() === "granted") {
     try {
-      const shown = new Notification(urgency === "now" ? "Shellfiend: a workcell waits for you" : "Shellfiend", { body: event.summary, tag: `${event.cell_id}:${event.details.key}` });
+      const shown = new Notification(urgency === "now" ? "Shellfiend: an agent waits for you" : "Shellfiend", { body: event.summary, tag: `${event.cell_id}:${event.details.key}` });
       shown.onclick = () => { window.focus(); if (event.cell_id) go("workcell", event.cell_id); shown.close(); };
     } catch { /* some browsers only allow this from a service worker */ }
   }
   // A new approval is already read out in full when "speak approvals" is on.
   const saidAlready = state.speakApprovals && event.details.kind === "waiting_for_your_decision";
-  if (through(ways.spoken) && !saidAlready && "speechSynthesis" in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance(event.summary.replace(/-/g, " ")));
+  if (through(ways.spoken) && !saidAlready && canSayAloud()) sayAloud(event.summary.replace(/-/g, " "));
   if (urgency !== "when_you_can" || test) toast("note", event.summary);
 }
 
@@ -343,16 +417,20 @@ export async function signalSeveral(signals: Signal[], done: string): Promise<vo
 }
 
 function announce(before: Approval[] | null, pending: Approval[]): void {
-  if (!before || !state.speakApprovals || !("speechSynthesis" in window)) return;
+  if (!before || !state.speakApprovals || !canSayAloud()) return;
   const known = new Set(before.map((a) => a.id));
   for (const approval of pending) {
     if (known.has(approval.id)) continue;
     const cell = state.snapshot?.cells.find((c) => c.id === approval.cell_id);
-    window.speechSynthesis.speak(new SpeechSynthesisUtterance(`An approval is necessary${cell ? ` for ${cell.name.replace(/-/g, " ")}` : ""}. ${approval.crossing.title}`));
+    sayAloud(`An approval is necessary${cell ? ` for ${cell.name.replace(/-/g, " ")}` : ""}. ${approval.crossing.title}`);
   }
 }
 export function setSpeakApprovals(on: boolean): void { set({ speakApprovals: on }); keep("shellfiend-speak", on ? "on" : ""); }
-export function setTheme(key: string): void { applyTheme(key); set({ theme: key }); }
+export function setTheme(key: string): void {
+  const fromTheDark = !isLight(state.theme) && isLight(key);
+  applyTheme(key); set({ theme: key });
+  if (fromTheDark) showThatTheLightHurts();
+}
 export function setWhatIsHeardForAnAgent(how: AppState["whatIsHeardForAnAgent"]): void { set({ whatIsHeardForAnAgent: how }); keep("shellfiend-heard-for-an-agent", how); }
 /** A microphone away from the box heard something for this workcell: told at once, or put in the dock's box to be looked at first. */
 export function heardForAWorkcell(cellId: string, heard: string): void {
@@ -423,13 +501,22 @@ const entry = (source: ConsoleEntry["source"], heard: string): ConsoleEntry => (
 const patch = (id: number, change: Partial<ConsoleEntry>): void =>
   set((s) => ({ console: s.console.map((e) => (e.id === id ? { ...e, ...change } : e)) }));
 
-/** Turn what the user typed or said into proposed signals. Nothing is applied here. */
+/** The turns of an earlier time, so that the conversation is there after the page loads again and on a second device. */
+async function loadTheConversationWithTheDemiurge(): Promise<void> {
+  try {
+    const turns = await get<TurnWithTheDemiurge[]>("/api/demiurge/conversation");
+    if (state.console.length || !turns.length) return;
+    set({ console: turns.slice(-12).map((turn): ConsoleEntry => ({ ...entry("typed", turn.heard), at: turn.at, status: "earlier", reply: turn.reply, turn: turn.id, said_then: { proposed: turn.says, applied: turn.applied } })) });
+  } catch { /* the conversation starts empty */ }
+}
+
+/** Say something to the Demiurge. It answers in words, with proposed signals, or with both. Nothing is applied here. */
 export async function compile(text: string, source: "typed" | "voice"): Promise<void> {
   const made = entry(source, text);
   set((s) => ({ console: [...s.console.slice(-30), made], dockOpen: true }));
   try {
     const compiled = await post<Compiled>("/api/signals/compile", { text, repo_path: state.repoPath || undefined });
-    patch(made.id, { status: "proposed", proposals: compiled.proposals, chosen: compiled.proposals.map((p) => !p.error), unclear: compiled.unclear });
+    patch(made.id, { status: "proposed", proposals: compiled.proposals, chosen: compiled.proposals.map((p) => !p.error), unclear: compiled.unclear, reply: compiled.reply ?? compiled.unclear ?? "", turn: compiled.turn });
   } catch (error) {
     patch(made.id, { status: "failed", error: say(error) });
   }
@@ -445,7 +532,7 @@ export async function confirm(id: number): Promise<void> {
   const signals = found.proposals.filter((p, i) => found.chosen[i] && !p.error).map((p) => p.signal);
   if (!signals.length) return;
   try {
-    const { results } = await post<{ results: ApplyResult[] }>("/api/signals/apply", { signals, source: found.source === "control" ? "button" : found.source });
+    const { results } = await post<{ results: ApplyResult[] }>("/api/signals/apply", { signals, source: found.source === "control" ? "button" : found.source, turn: found.turn });
     patch(id, { status: "applied", results });
     const made = results.find((r) => r.ok && r.signal.type === "spawn");
     if (made) go("workcells");
@@ -464,7 +551,7 @@ export async function signal(sent: Signal, done?: string): Promise<boolean> {
     if (loosens) {
       const made: ConsoleEntry = { ...entry("control", says), status: "proposed", proposals: [{ signal: sent, says, loosens }], chosen: [true] };
       set((s) => ({ console: [...s.console.slice(-30), made], dockOpen: true }));
-      toast("note", "This signal widens access. Apply it in the signal console.");
+      toast("note", "This signal widens access. Confirm it in the dock.");
       return false;
     }
     const { results } = await post<{ results: ApplyResult[] }>("/api/signals/apply", { signals: [sent], source: "button" });

@@ -141,6 +141,64 @@ True as of 2026-11-26, with all five stages and the memory stores built: every r
 Pictures of all of this are in the session scratchpad under `ui_screenshots/` (`stage1_` to `stage5_`, `e2e_`,
 `exercise_`, and one per view as `view_NN_`).
 
+## Added on 2026-11-28 (seen in pictures unless said)
+
+- The words: each card is an "agent", the place is a "workcell"; the page is "Agents" (route `#/workcells`).
+- Dock: the strip "Model" with the line of requests; the conversation with the Demiurge (replies, earlier turns,
+  where the sentence is while it waits).
+- Personas page (route `personas`), with the persona of the Demiurge. The select for the Demiurge was not clicked.
+- Extensions page with the tabs Skills and Tools (`extensions/skills[/<id>]`, `extensions/tools[/<id>]`); a skill that
+  an agent offers at `extensions/skills/offer/<offer id>`. "Put it in the library" and "Reject" were not clicked in a
+  browser; the routes behind them are tested.
+- Agent page, Boundary tab: the panel "Persona and skills". Spawn form: persona and skills.
+- Browser wall: a click is placed from the drawn picture, not from the frame. Not tested with a real click.
+
+## Added late on 2026-11-28
+
+- Seen in pictures with real data: the group "Persistent agents" on the Agents page; the panels "When its work is done"
+  and "Time signals" on the agent page; the persistent choice in the spawn form; time signals on the map (left side);
+  the Demiurge on a channel with a real conversation; map pan and zoom; the panel "Speech" in Demiurge settings.
+- Not clicked: the controls of those panels (the signals behind them are tested), the disabled "Talk" button, the row
+  "No memory store of its own" in the plan. Audio from the speaking server was never heard: a headless browser has no
+  sound. The route that gives the audio was checked by turning its output back into text.
+
+## Test command of a repository, checkpoints of each repository (2026-11-29, clicked)
+
+- Repository page: the panel "Test command of this repository" (set with the Enter key, seen in the snapshot).
+- The mark of the tests says "command of the repository" or "command of the agent" (not in the tab label). The
+  Tests tab shows each repository when more than one ran.
+- Checkpoints tab: the commit of each repository. The list is read again after a checkpoint (before, it was not).
+- Clicked with a real browser: the tabs of the repositories in Diff, "Land" for one repository, "Give one more
+  repository", "Save a checkpoint", "Land all", "Roll back", "Add a repository" in the spawn form and "Make and
+  start 1 agent". "Fork" was opened and not sent (the suite tests a fork with three repositories).
+- Not clicked: the switches of a time signal, "Talk" with a microphone.
+
+## The map: agents use machines (2026-11-28, seen in pictures)
+
+- A machine is not a box around its agents any more. The agents are the middle column, each in the frame of its
+  workcell. Each machine is a chip in the group "Machines" at the right, with a line from each agent that uses it
+  (a helper has no line of its own). Web traffic and refusals go from the agent to the web.
+- Seen in pictures with three agents on three machines, and with a machine selected. Not seen: a helper, the "made"
+  line between a captain and a workcell on a different machine, many agents.
+
+## Several repositories in one workcell (2026-11-28, type check only)
+
+Built to the types of the server (`Cell.more_workspaces`, `SpawnPlan.more_repos`, the `repository` query of the diff,
+the signals `land` with `repository` and `add_repository`). Nothing here was seen in a browser and nothing was
+clicked. A workcell with one repository must look as before.
+
+- `api.ts`: `repositoriesOf(cell)`, `workspaceFor(cell, repoPath)`, `repositoryQuery(cell, workspace)`.
+- `store.ts`: `diffs` keeps the first repository. `diffsOfMore` keeps each other repository by `diffKey(cell id,
+  repo_path)`, and `refreshDiff` reads them after the first. `diffOfRepository` and `changedFilesOf` read both maps.
+- Agent page: the Diff tab has a row of the repositories (name and count of changed files) and "Land" for the one that
+  is selected, with the chip "branch landed" from `workspace.landed` and its `details.repo`. The row of signals has
+  "Land <name>" for each repository and "Land all". The Boundary tab lists each repository in the Machine panel and
+  has "Give one more repository" (not for a helper or an extension). The Checkpoints tab and the memory scopes use
+  all the repositories.
+- Spawn form: "Add a repository" under the repository, sent as `more_repo_paths`. The plan shows "More repositories".
+- Agents page, dock, map and Repository page count the other repositories. A card shows "Repository: first +N" only
+  when there is more than one. The Repository page shows the branch and the diff of the repository of the page.
+
 ## Built and not seen in a browser
 
 - Cards for waiting workcells; the inline tell / fork / checkpoint input; pressing "Pause all" / "Kill all".
@@ -215,3 +273,13 @@ Pictures of all of this are in the session scratchpad under `ui_screenshots/` (`
                                       # --audio <file.wav> plays a recording into the page's microphone
                                       # --theme <key> sets the theme; --other-devices loads through the door on
                                       # the local network; --no-stream makes the WebSocket fail at once
+
+- Channels page, panel "Telegram": "Connect with a code" starts a sign-up; while it waits, the panel shows the code to
+  scan (`QrCode` from `Broker.tsx`), the link, the code and the minutes left, with "Stop". The form for the id of a
+  chat is under "Connect with the id of a chat". Seen in one picture with a stand-in for Telegram; not clicked.
+
+- Tests of a workcell: when the test command failed and the Demiurge ran it on the start state also, `TestsMark`
+  (not the short one) adds " · failed before the agent also", and the Tests tab has a note and the output on the
+  start state (`Cell.tests.failed_at_the_start`, `summary_at_the_start`). When the command passed on the start
+  state, the tab says that the changes of the agent caused the failure. Built from the types; seen in the pictures
+  instance with a real model (see the report of 2026-11-29), not clicked more than that.

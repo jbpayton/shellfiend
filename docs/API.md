@@ -60,6 +60,15 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | request | body | what it does |
 |---|---|---|
 | `POST /spawn/plan` | a spawn request | says what a spawn would create, and creates nothing |
+| `POST /signals/compile` | `{text, repo_path?}` | one turn with the Demiurge: `{heard, turn, reply, proposals, seconds}`; changes nothing |
+| `POST /signals/apply` | `{signals, turn?}` | applies confirmed signals; with `turn`, the Demiurge reads what was applied with the next sentence |
+| `GET /demiurge/conversation`, `DELETE /demiurge/conversation` | | the turns with the Demiurge; forget them |
+| `POST /library/personas`, `DELETE /library/personas/<id>` | `{id?, name, description, text}` | make, change or remove a persona |
+| `POST /library/persona-of-the-demiurge` | `{persona}` (an id or `"none"`) | the persona of the Demiurge |
+| `GET /library/skills/<id>`, `POST /library/skills`, `DELETE /library/skills/<id>` | `{id?, name, description, text}` | read, make, change or remove a skill (its SKILL.md) |
+| `POST /library/skills-for-new-agents` | `{skills}` | the skills that each new agent starts with |
+| `GET /library/offered-skills/<id>` | | a skill that an agent offers, with the text of its files in `source` |
+| `POST /library/offered-skills/<id>/accept`, `.../reject` | | put it in the library, or remove the offer |
 | `POST /spawn` | a spawn request | the `spawn` signal |
 | `POST /cells/:id/signal` | `{type, …arguments}` | one signal for that workcell |
 | `POST /signals/apply` | `{signals: […], source}` | one to twenty signals in order; answers `{results: [{ok, signal, did, result} or {ok: false, signal, error}]}` |
@@ -225,3 +234,16 @@ stood up; this is not from the user]`, unless that one is waiting in `workcell.r
 
 The proxy's own questions to the control plane (`/proxy/connect`, `/proxy/request`, `/proxy/flow`, `/proxy/note`,
 `/proxy/tcp`, on the same Unix socket) are answered in `server/channel.ts`; no workcell can ask them.
+
+Signals added on 2026-11-28: `set_persona`, `attach_skill`, `detach_skill` (one agent), `set_persona_of_the_demiurge`
+(no target); `spawn` takes `persona` and `skills`. The snapshot has `requests_in_line` (who the model serves and who
+waits) and `library` (personas, skills, `skills_for_new_agents`, `persona_of_the_demiurge`, `offered_skills`). A model
+endpoint takes `requests_at_a_time`. On the workcell's channel, `skill.submit` takes `{files}` and is what
+`sf skill submit <directory>` sends.
+
+Added later on 2026-11-28. Signals: `set_stays {cell, stays}`, `set_time_signal {cell, text, name?, one of
+every_minutes | daily_at | in_minutes | at, signal?, on?}`, `remove_time_signal {cell, signal}`,
+`set_demiurge_on_channel {channel, on}`; `spawn` takes `stays`; `set_limits` takes `max_tokens_per_day`. The snapshot
+has `time_signals`; a cell has `stays`, `minutes_worked`, `tokens_of_the_day`; a channel has `demiurge`; a post can be
+from `{kind: "demiurge"}`. On the workcell's channel: `time_signal.set`, `time_signal.list`, `time_signal.remove`,
+`user.tell {text}`, all off unless given (a persistent agent gets them).

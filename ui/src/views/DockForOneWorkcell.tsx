@@ -4,7 +4,7 @@
 // are said to the signal console with no workcell selected.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Cell, Snapshot, TranscriptEntry } from "../api.ts";
-import { go, goToTheNextThatNeedsYou, markSeen, noLongerWaitingToBeRead, selectCell, set, setWhatIsHeardForAnAgent, tellAWorkcell, useStore, workcellsThatNeedYou, type ToldAndNotYetRead } from "../store.ts";
+import { changedFilesOf, go, goToTheNextThatNeedsYou, markSeen, noLongerWaitingToBeRead, selectCell, set, setWhatIsHeardForAnAgent, tellAWorkcell, useStore, workcellsThatNeedYou, type ToldAndNotYetRead } from "../store.ts";
 import { useWhatWasSaid } from "../what_was_said.ts";
 import { Button, DiffStat, Icon, Seal, StateMark, ago, clock, legsOfCell, useStickToBottom, useTick } from "../bits.tsx";
 import { CellSignals, TestsMark, activityOf, isEnded, isLive, tokensOfLimit } from "./Grid.tsx";
@@ -81,7 +81,8 @@ export function DockForOneWorkcell({ cell, snapshot }: { cell: Cell; snapshot: S
   const said = useWhatWasSaid(cell);
   const told = useStore((s) => s.toldAndNotYetRead[cell.id]) ?? NONE;
   const doing = useStore((s) => s.doing[cell.id]);
-  const diff = useStore((s) => s.diffs[cell.id]);
+  const diffs = useStore((s) => s.diffs), diffsOfMore = useStore((s) => s.diffsOfMore);
+  const files = changedFilesOf({ diffs, diffsOfMore }, cell);
   const [text, setText] = useState("");
   const heardGoesAtOnce = useStore((s) => s.whatIsHeardForAnAgent) === "goes at once";
   const heardElsewhere = useStore((s) => s.heardForTheBox);
@@ -113,15 +114,15 @@ export function DockForOneWorkcell({ cell, snapshot }: { cell: Cell; snapshot: S
       <div className="dock-head dock-cell-head">
         <Seal legs={legsOfCell(cell)} level={cell.posture_level} size={18} />
         <button type="button" className="linkish mono dock-cell-name" title={`Open ${cell.name}: its full conversation, its diff and its terminal`} onClick={() => go("workcell", cell.id)}>{cell.name}</button>
-        <StateMark state={cell.state} />
+        <StateMark state={cell.state} stays={cell.stays} />
         <span className="grow" />
-        <Button kind="ghost" small icon="x" title="Go back to the signal console. There you type and say signals to the Demiurge." onClick={() => selectCell("")}>Console</Button>
+        <Button kind="ghost" small icon="x" title="Go back to the Demiurge. There you type and say what you want." onClick={() => selectCell("")}>Demiurge</Button>
       </div>
       <div className="dock-cell-status">
         <div className={`card-doing ${activity[0] === "result" || activity[0] === "" ? "is-result" : ""}`} title={activity[1]}>{activity[0] && <b>{activity[0]}</b>}<span>{activity[1]}</span></div>
         <div className="dock-cell-facts">
           <span title={cell.tests?.command}>tests <TestsMark tests={cell.tests} /></span>
-          {cell.workspace && diff && <span><DiffStat files={diff.files} /></span>}
+          {files && <span><DiffStat files={files} /></span>}
           <span>{tokensOfLimit(cell)}</span>
           <span>{cell.usage.turns} turns</span>
           {ended && <span>{ended}</span>}
@@ -136,11 +137,11 @@ export function DockForOneWorkcell({ cell, snapshot }: { cell: Cell; snapshot: S
       </div>
       <div className="console-log dock-said" ref={box}>
         {!said.loaded && <span className="working">Loading what was said</span>}
-        {said.loaded && lines.length === 0 && told.length === 0 && <div className="dock-quiet">{cell.state === "created" ? "Nothing was said. The workcell did not start yet." : "Nothing was said in this workcell."}</div>}
+        {said.loaded && lines.length === 0 && told.length === 0 && <div className="dock-quiet">{cell.state === "created" ? "Nothing was said. The agent did not start yet." : "This agent said nothing, and nobody told it something."}</div>}
         {shown.map((line, index) => (
           <div key={index} style={{ display: "contents" }}>
             <Said line={line} newest={index === shown.length - 1} />
-            {index === 0 && lines.length > MOST_LINES && <button type="button" className="linkish said-earlier" onClick={() => go("workcell", cell.id)}>The view of the workcell shows the lines between</button>}
+            {index === 0 && lines.length > MOST_LINES && <button type="button" className="linkish said-earlier" onClick={() => go("workcell", cell.id)}>The page of the agent shows the lines between</button>}
           </div>
         ))}
         {said.live && isLive(cell) && <div className="said said-commands" title={said.live.command}><span className="working">running</span><code>$ {said.live.command.split("\n")[0]}</code></div>}
@@ -161,14 +162,14 @@ export function DockForOneWorkcell({ cell, snapshot }: { cell: Cell; snapshot: S
         ))}
       </div>
       <div className="console-input">
-        <textarea ref={input} value={text} disabled={killed} placeholder={killed ? "This workcell was killed" : `Say or type a message for ${cell.name}`} onChange={(e) => setText(e.target.value)}
+        <textarea ref={input} value={text} disabled={killed} placeholder={killed ? "This agent was killed" : `Say or type a message for ${cell.name}`} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
         <div className="row">
-          {!killed && <Talk label="Speak" title={heardGoesAtOnce ? `Speak to ${cell.name}. Its agent gets the text as the Demiurge heard it` : `Speak to ${cell.name}. The text goes into the box. Push Enter or Send to send it`}
+          {!killed && <Talk label="Speak" title={heardGoesAtOnce ? `Speak to ${cell.name}. The agent gets the text as the Demiurge heard it` : `Speak to ${cell.name}. The text goes into the box. Push Enter or Send to send it`}
             onHeard={(heard) => (heardGoesAtOnce ? tell(heard, "voice") : intoTheBox(heard))} />}
           <Button kind="primary" small icon="tell" disabled={!text.trim() || killed} onClick={send}>Send</Button>
           <span className="grow" />
-          <Button small disabled={!others.length} title={others.length ? "You saw this workcell. Turn the dock to the next workcell that needs you, the most urgent first." : "No other workcell needs you"}
+          <Button small disabled={!others.length} title={others.length ? "You saw this agent. Turn the dock to the next agent that needs you, the most urgent first." : "No other agent needs you"}
             onClick={() => goToTheNextThatNeedsYou()}>Next{others.length ? ` · ${others.length}` : ""}<Icon name="right" size={12} /></Button>
         </div>
         <div className="console-hint">{whenItReadsIt(cell)}{killed ? "" : " Enter sends. "}

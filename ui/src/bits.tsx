@@ -24,6 +24,15 @@ export function ago(time: string | null | undefined): string {
   if (seconds < 86400) return `${Math.round(seconds / 3600)} h ago`;
   return `${Math.round(seconds / 86400)} d ago`;
 }
+/** How long until a time that is to come: "in 12 min". */
+export function inTime(time: string | null | undefined): string {
+  if (!time) return "";
+  const seconds = (new Date(time).getTime() - Date.now()) / 1000;
+  if (seconds < 50) return seconds < 5 ? "now" : `in ${Math.round(seconds)} s`;
+  if (seconds < 3000) return `in ${Math.round(seconds / 60)} min`;
+  if (seconds < 86400) return `in ${Math.round(seconds / 3600)} h`;
+  return `in ${Math.round(seconds / 86400)} d`;
+}
 export const clock = (time: string): string => new Date(time).toLocaleTimeString([], { hour12: false });
 export const dayAndClock = (time: string): string => {
   const date = new Date(time);
@@ -162,8 +171,10 @@ export function GateChip({ gate }: { gate: Gate | string }) {
   return <span className={`gate gate-${gate}`} title={GATE_SAYS[gate] ?? ""}>{gate}</span>;
 }
 const STATE_WORD: Record<CellState, string> = { created: "created", running: "running", paused: "paused", waiting: "waiting", finished: "finished", failed: "failed", killed: "killed" };
-export function StateMark({ state }: { state: CellState }) {
-  return <span className={`state state-${state}`}><i />{STATE_WORD[state]}</span>;
+/** A persistent agent whose work is done is not finished: it rests until the next signal. */
+export const rests = (cell: Pick<Cell, "stays" | "state">): boolean => !!cell.stays && cell.state === "finished";
+export function StateMark({ state, stays }: { state: CellState; /** The agent is a persistent agent. */ stays?: boolean }) {
+  return <span className={`state state-${state}`}><i />{stays && state === "finished" ? "rests" : STATE_WORD[state]}</span>;
 }
 export function Profile({ profile }: { profile: string }) {
   const width = ["none", "localhost_only"].includes(profile) ? "closed" : ["approved_domains", "package_registries_via_proxy"].includes(profile) ? "narrow" : profile === "open_egress_guarded" ? "wide" : "open";
@@ -262,7 +273,7 @@ export function Facts({ rows }: { rows: [string, ReactNode][] }) {
 // ---- events -----------------------------------------------------------------------------------------------------------------
 
 export const EVENT_FAMILIES: [string, string][] = [
-  ["cell", "Workcell"], ["agent", "Agent"], ["shell", "Shell"], ["network", "Network"], ["boundary", "Boundary"], ["capability", "Capability"], ["credential", "Credential"],
+  ["cell", "Agent"], ["agent", "Message"], ["shell", "Shell"], ["network", "Network"], ["boundary", "Boundary"], ["capability", "Capability"], ["credential", "Credential"],
   ["signal", "Signal"], ["snapshot", "Checkpoint"], ["test", "Tests"], ["workspace", "Workspace"], ["browser", "Browser"], ["extension", "Extension"], ["machine", "Machine"],
   ["approval", "Approval"], ["clearance", "Clearance"], ["terminal", "Terminal"], ["attention", "Needs you"],
 ];

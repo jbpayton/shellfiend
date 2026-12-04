@@ -3,9 +3,9 @@
 // an agent you instructed, or nobody), durable memory with its history, and how you are told that a workcell needs you.
 import { useEffect, useState } from "react";
 import qrcode from "qrcode-generator";
-import type { Credential, DecidingAgent, GateLevel, Group, ModelConfig, OtherDevicesWithLink, Snapshot, Tell, Urgency, WaysToBeTold } from "../api.ts";
+import type { Credential, DecidingAgent, GateLevel, Group, McpServer, ModelConfig, OtherDevicesWithLink, Snapshot, Tell, Urgency, WaysToBeTold } from "../api.ts";
 import { get, onThisComputer, post, remove } from "../api.ts";
-import { attempt, go, notificationsAre, refresh, signal, soundFor, useStore } from "../store.ts";
+import { attempt, canSayAloud, go, notificationsAre, refresh, sayAloud, signal, soundFor, useStore } from "../store.ts";
 import { Button, Empty, Field, GateChip, Panel, Sure, Tags, WhoSelect, aboutChoices, ago, count, dayAndClock, shortPath } from "../bits.tsx";
 import { GateSelect } from "./Workcell.tsx";
 
@@ -158,8 +158,8 @@ function ModelForm({ snapshot }: { snapshot: Snapshot }) {
           <Field label="Model name">
             <input className="input mono" value={form.model} spellCheck={false} placeholder="as the endpoint lists it" onChange={(e) => setForm({ ...form, model: e.target.value })} />
           </Field>
-          <Field label="Context, in tokens" hint="If the field is empty, the value is 65536.">
-            <input className="input mono" value={form.context_tokens} placeholder="65536" onChange={(e) => setForm({ ...form, context_tokens: e.target.value.replace(/\D/g, "") })} />
+          <Field label="Context, in tokens" hint="Leave the field empty and Shellfiend asks the endpoint, also while agents work. If the endpoint does not say, the value is 32768.">
+            <input className="input mono" value={form.context_tokens} placeholder="asks the endpoint" onChange={(e) => setForm({ ...form, context_tokens: e.target.value.replace(/\D/g, "") })} />
           </Field>
           <Field label="Extra request fields (JSON, optional)" hint="The Demiurge sends these fields with each request to this endpoint.">
             <input className="input mono" value={form.extra_body} spellCheck={false} placeholder='{"temperature": 0.2}' onChange={(e) => setForm({ ...form, extra_body: e.target.value })} />
@@ -174,10 +174,106 @@ function ModelForm({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
+const NO_MCP_SERVER = { id: "", address: "", key: "" };
+
+/**
+ * MCP servers: programs that give tools to the agents through the Model Context Protocol. The Demiurge speaks with
+ * the server, so a machine needs no way to it and holds none of its keys. Each tool has a gate.
+ */
+function McpServers({ snapshot }: { snapshot: Snapshot }) {
+  const servers = snapshot.mcp_servers ?? [];
+  const [form, setForm] = useState(NO_MCP_SERVER);
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState("");
+  const isAddress = /^https?:\/\//.test(form.address.trim());
+  // For a command, the key is given as NAME=credential: the program gets the secret in that variable of its environment.
+  const variables = Object.fromEntries(form.key.split(/[\s,]+/).filter((part) => part.includes("=")).map((part) => [part.slice(0, part.indexOf("=")), part.slice(part.indexOf("=") + 1)]));
+  const why = !/^[a-z0-9][a-z0-9_-]{0,30}$/.test(form.id) ? "Give the server a short name. Use small letters, digits, - and _."
+    : !form.address.trim() ? "Give the command that starts the server, or its http address."
+    : !isAddress && form.key.trim() && !Object.keys(variables).length ? "For a command, give a key as NAME=credential. The program gets the secret in the variable NAME."
+    : "";
+  const add = async () => {
+    setBusy(true);
+    const saved = await change(() => post("/api/mcp-servers", isAddress ? { id: form.id, way: "http", url: form.address.trim(), key_credential: form.key.trim() } : { id: form.id, way: "command", command: form.address.trim(), environment: variables }),
+      `The MCP server ${form.id} answers. Each of its tools waits for you at the gate "approval" until you give it a different gate`);
+    setBusy(false);
+    if (saved) { setOpen(form.id); setForm(NO_MCP_SERVER); }
+  };
+  const tool = (server: McpServer, name: string, body: Record<string, unknown>, done: string) => change(() => post(`/api/mcp-servers/${server.id}/tools/${encodeURIComponent(name)}`, body), done);
+  return (
+    <Panel title={`MCP servers · ${servers.length}`} aside={<span className="dim">Programs that give tools to the agents. The Demiurge speaks with them. A machine does not.</span>}>
+      <div className="pad stack">
+        <div className="dim">A tool of a server is a capability with a gate, like each other way out of a workcell. A new tool has the gate "approval": you see each call before it goes. An agent sees only the description that you accepted. If the server gives a different description later, the tool stops until you look at the change. A server that is a command runs on this computer with all that the Demiurge can reach, so add only a program that you trust.</div>
+        {servers.map((server) => {
+          const changed = server.tools.filter((one) => one.changed_to).length, shown = open === server.id;
+          return (
+            <div key={server.id} className="stack tight">
+              <div className="row tight">
+                <b className="mono">{server.id}</b>
+                <span className={`chip ${server.fault ? "bad" : server.on ? "good" : ""}`}>{server.fault ? "does not answer" : server.on ? "on" : "off"}</span>
+                {changed > 0 && <span className="chip bad">{changed} {changed === 1 ? "tool" : "tools"} changed</span>}
+                <span className="mono dim grow" title={server.says_it_is ? `It says that it is: ${server.says_it_is}` : undefined}>{server.way === "http" ? server.url : server.command}</span>
+                <button type="button" className="button small" onClick={() => setOpen(shown ? "" : server.id)}>{shown ? "Hide the tools" : `Show the ${server.tools.length} ${server.tools.length === 1 ? "tool" : "tools"}`}</button>
+                {server.on && <button type="button" className="button small" onClick={() => void change(() => post(`/api/mcp-servers/${server.id}/read-the-tools-again`, {}), `The MCP server ${server.id} gave its tools again`)}>Read the tools again</button>}
+                <button type="button" className="button small" onClick={() => void change(() => post("/api/mcp-servers", { id: server.id, on: !server.on }), server.on ? `The MCP server ${server.id} is off. The agents no longer have its tools` : `The MCP server ${server.id} answers`)}>{server.on ? "Switch off" : "Switch on"}</button>
+                <Sure small icon="trash" sure="Remove this server" onConfirm={() => change(() => remove(`/api/mcp-servers/${server.id}`), `The MCP server ${server.id} is removed`)} title="Remove this server" />
+              </div>
+              {server.fault && <div className="small-text result-bad">{server.fault}</div>}
+              {shown && <div className="scroll-x"><table className="table">
+                <thead><tr><th>Tool</th><th>What the server says that it does</th><th>Gate</th></tr></thead>
+                <tbody>
+                  {server.tools.map((one) => (
+                    <tr key={one.name}>
+                      <td className="mono nowrap">{one.name}{one.gone && <div className="dim small-text">the server no longer gives it</div>}</td>
+                      <td>
+                        <div className="said-text">{one.description || <span className="dim">no description</span>}</div>
+                        {Object.keys((one.input_schema?.properties ?? {}) as object).length > 0 && <div className="dim small-text mono">{Object.keys(one.input_schema.properties as object).join(", ")}</div>}
+                        {one.changed_to && <div className="stack tight" style={{ marginTop: 6 }}>
+                          <div className="small-text result-bad">The server now gives this in its place. The tool is stopped, and no agent sees the new text.</div>
+                          <div className="said-text">{one.changed_to.description || <span className="dim">no description</span>}</div>
+                          {JSON.stringify(one.changed_to.input_schema) !== JSON.stringify(one.input_schema) && <div className="dim small-text mono">now: {Object.keys((one.changed_to.input_schema?.properties ?? {}) as object).join(", ") || "no arguments"}</div>}
+                          <div><Sure small sure="Accept the new text" onConfirm={() => tool(server, one.name, { accept_the_change: true }, `The tool ${one.name} works again, with the new description`)} title="The agents see the new description, and the tool works again">Accept the change</Sure></div>
+                        </div>}
+                      </td>
+                      <td className="nowrap">{one.gone
+                        ? <button type="button" className="button small" onClick={() => void tool(server, one.name, { remove: true }, `The tool ${one.name} is taken off the list`)}>Take it off the list</button>
+                        : <GateSelect value={one.gate} levels={snapshot.vocabulary.gate_levels} onChange={(gate) => void tool(server, one.name, { gate }, `The tool ${one.name} of ${server.id} now has the gate "${gate}" for each agent that has no gate of its own for it`)} />}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>}
+            </div>
+          );
+        })}
+        <div className="form-grid">
+          <Field label="Name" hint="The agents call a tool as mcp.<name>.<tool>."><input className="input mono" value={form.id} spellCheck={false} placeholder="github" onChange={(e) => setForm({ ...form, id: e.target.value })} /></Field>
+          <Field label="Command or address" hint="A command that starts the server on this computer, or the http address of a server."><input className="input mono" value={form.address} spellCheck={false} placeholder="npx -y @modelcontextprotocol/server-everything" onChange={(e) => setForm({ ...form, address: e.target.value })} /></Field>
+          <Field label="Key (optional)" hint={isAddress ? "The name of a stored credential. The Demiurge sends it in the Authorization header." : "NAME=credential. The program gets the secret of the stored credential in the variable NAME of its environment."}>
+            <input className="input mono" value={form.key} spellCheck={false} placeholder={isAddress ? "credential" : "GITHUB_TOKEN=github"} list="stored-credentials" onChange={(e) => setForm({ ...form, key: e.target.value })} />
+            <datalist id="stored-credentials">{snapshot.credentials.map((credential) => <option key={credential.name} value={credential.name} />)}</datalist>
+          </Field>
+        </div>
+        <div className="row tight">
+          <button type="button" className="button" disabled={!!why || busy} title={why || undefined} onClick={() => void add()}>{busy ? "Waits for the server…" : "Add the server"}</button>
+          {why && (form.id || form.address) && <span className="dim small-text">{why}</span>}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
 function ModelsTab({ snapshot }: { snapshot: Snapshot }) {
   const settings = snapshot.settings;
   const [stt, setStt] = useState(settings.stt_url);
   useEffect(() => setStt(settings.stt_url), [settings.stt_url]);
+  const [tts, setTts] = useState(settings.tts_url ?? "");
+  const search = settings.web_search ?? null;
+  const [searchUrl, setSearchUrl] = useState(search?.url ?? "");
+  useEffect(() => setSearchUrl(search?.url ?? ""), [search?.url]);
+  useEffect(() => setTts(settings.tts_url ?? ""), [settings.tts_url]);
+  const speech = settings.speech, voices = speech?.voices ?? [];
+  // An older Demiurge does not say if a server answers: then there is no mark.
+  const answers = (does: boolean | undefined) => does === undefined ? null : <span className={`chip ${does ? "good" : "bad"}`}>{does ? "answers" : "does not answer"}</span>;
   const setting = (values: Record<string, string>, done: string) => change(() => post("/api/settings", values), done);
   const users = (id: string) => snapshot.cells.filter((cell) => cell.model === id && !cell.extension_id).length;
   return (
@@ -192,11 +288,11 @@ function ModelsTab({ snapshot }: { snapshot: Snapshot }) {
                 <td className="mono">{model.base_url}{Object.keys(model.extra_body ?? {}).length > 0 && <div className="faint small-text" title={JSON.stringify(model.extra_body)}>extra fields: {Object.keys(model.extra_body).join(", ")}</div>}</td>
                 <td className="mono">{model.model}</td>
                 <td>{model.key_credential ? <span className="chip wait">{model.key_credential}</span> : <span className="dim">no key</span>}</td>
-                <td className="mono nowrap">{count(model.context_tokens)}</td>
+                <td className="mono nowrap">{model.context_tokens ? count(model.context_tokens) : "asks the endpoint"}</td>
                 <td>
                   {snapshot.deciding_agents.filter((agent) => agent.model === model.id).map((agent) => <span key={agent.id} className="chip run" title="A deciding agent runs on this model">{agent.name}</span>)}
                   {settings.signal_model === model.id && <span className="chip run">signals</span>}
-                  <div className="dim small-text">{users(model.id)} {users(model.id) === 1 ? "workcell" : "workcells"}</div>
+                  <div className="dim small-text">{users(model.id)} {users(model.id) === 1 ? "agent" : "agents"}</div>
                 </td>
                 <td className="actions">{snapshot.models.length > 1
                   ? <Sure small icon="trash" sure="Remove this endpoint" onConfirm={() => change(() => remove(`/api/models/${encodeURIComponent(model.id)}`), `The model endpoint ${model.id} is removed`)} title="Remove this endpoint" />
@@ -207,7 +303,7 @@ function ModelsTab({ snapshot }: { snapshot: Snapshot }) {
         </table></div>
       </Panel>
       <Panel title="Who does what">
-        <div className="pad form-grid three">
+        <div className="pad form-grid">
           <Field label="The reviewer" hint={<>This deciding agent ships with Shellfiend. It reads the code of submitted extensions, and the requests with the gate “cleared” that no rule gives to someone else. Its instructions are under <button type="button" className="linkish" onClick={() => go("broker", "deciding")}>Who decides</button>.</>}>
             <select className="input" value={settings.clearance_model} onChange={(e) => setting({ clearance_model: e.target.value }, `The reviewer now runs on ${e.target.value}`)}>
               {snapshot.models.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
@@ -218,12 +314,53 @@ function ModelsTab({ snapshot }: { snapshot: Snapshot }) {
               {snapshot.models.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
             </select>
           </Field>
-          <Field label="Speech to text" hint="This is the address of a transcription service of the OpenAI type. The Talk button sends the recordings there.">
-            <form className="row tight" onSubmit={(e) => { e.preventDefault(); if (stt !== settings.stt_url) void setting({ stt_url: stt.trim() }, "The address for speech to text is saved"); }}>
-              <input className="input mono grow" value={stt} spellCheck={false} onChange={(e) => setStt(e.target.value)} />
-              <button type="submit" className="button" disabled={stt.trim() === settings.stt_url || !/^https?:\/\//.test(stt.trim())}>Save</button>
-            </form>
-          </Field>
+        </div>
+      </Panel>
+      <Panel title="Web search" aside={<span className="dim">{search?.on ? "The agents have the tool web.search" : "The agents have no web search"}</span>}>
+        <div className="pad stack">
+          <div className="dim">With a search provider, each agent on a machine that can read the web gets the tool <span className="mono">web.search</span>. The Demiurge sends the query to the provider, so a machine needs no way to it. The provider can be on this computer. The kind for now is SearXNG, with "json" in the list "formats" of its settings.</div>
+          <div className="form-grid">
+            <Field label="Address of the SearXNG server" hint="For example http://127.0.0.1:8088. The Demiurge makes one search to see that the server answers, and then saves the address.">
+              <form className="row tight" onSubmit={(e) => { e.preventDefault(); void change(() => post("/api/settings", { web_search: { kind: "searxng", url: searchUrl.trim(), on: true } }), "The search provider answers. The agents that start from now on are told about web.search"); }}>
+                <input className="input mono grow" value={searchUrl} spellCheck={false} placeholder="http://127.0.0.1:8088" onChange={(e) => setSearchUrl(e.target.value)} />
+                {search && <span className={`chip ${search.on ? "good" : ""}`}>{search.on ? "on" : "off"}</span>}
+                <button type="submit" className="button" disabled={!/^https?:\/\//.test(searchUrl.trim()) || (searchUrl.trim() === (search?.url ?? "") && !!search?.on)}>{search && !search.on && searchUrl.trim() === search.url ? "Switch on" : "Save"}</button>
+                {search?.on && <button type="button" className="button" onClick={() => void change(() => post("/api/settings", { web_search: { on: false } }), "Web search is off. The agents no longer have web.search")}>Switch off</button>}
+              </form>
+            </Field>
+          </div>
+        </div>
+      </Panel>
+      <McpServers snapshot={snapshot} />
+      <Panel title="Speech" aside={<span className="dim">Shellfiend has a Compose profile for the two servers: <span className="mono">docker compose --profile speech up</span></span>}>
+        <div className="pad stack">
+          <div className="dim">Speech is optional. If the speech-to-text server does not answer, the Talk button does not work. If the server that speaks does not answer, the cockpit uses the voice of the browser. You can use any server that has the OpenAI speech endpoints.</div>
+          <div className="form-grid">
+            <Field label="Speech-to-text server" hint="The Talk button sends the recordings to this address.">
+              <form className="row tight" onSubmit={(e) => { e.preventDefault(); if (stt !== settings.stt_url) void setting({ stt_url: stt.trim() }, "The address for speech to text is saved"); }}>
+                <input className="input mono grow" value={stt} spellCheck={false} onChange={(e) => setStt(e.target.value)} />
+                {answers(speech?.listens)}
+                <button type="submit" className="button" disabled={stt.trim() === settings.stt_url || !/^https?:\/\//.test(stt.trim())}>Save</button>
+              </form>
+            </Field>
+            <Field label="Server that speaks" hint="This server says the alerts and the new approvals aloud, when you set them to be spoken.">
+              <form className="row tight" onSubmit={(e) => { e.preventDefault(); if (tts.trim() !== (settings.tts_url ?? "")) void setting({ tts_url: tts.trim() }, "The address of the server that speaks is saved"); }}>
+                <input className="input mono grow" value={tts} spellCheck={false} onChange={(e) => setTts(e.target.value)} />
+                {answers(speech?.speaks)}
+                <button type="submit" className="button" disabled={tts.trim() === (settings.tts_url ?? "") || !/^https?:\/\//.test(tts.trim())}>Save</button>
+              </form>
+            </Field>
+          </div>
+          <div className="row tight">
+            {voices.length > 0 && (
+              <select className="input" style={{ width: "auto" }} aria-label="Voice" title="The voice that the server uses" value={settings.tts_voice ?? ""} onChange={(e) => setting({ tts_voice: e.target.value }, e.target.value ? `The voice is now ${e.target.value}` : "The server now uses its usual voice")}>
+                <option value="">The voice of the server</option>
+                {settings.tts_voice && !voices.includes(settings.tts_voice) && <option value={settings.tts_voice}>{settings.tts_voice}</option>}
+                {voices.map((voice) => <option key={voice} value={voice}>{voice}</option>)}
+              </select>
+            )}
+            {canSayAloud() && <Button icon="speaker" title={speech?.speaks ? "The server that speaks says a short sentence" : "The server that speaks does not answer. The voice of the browser says a short sentence."} onClick={() => sayAloud("This is the voice that the cockpit uses.")}>Speak a sentence</Button>}
+          </div>
         </div>
       </Panel>
       <ModelForm snapshot={snapshot} />
@@ -247,7 +384,7 @@ function AgentBlock({ agent, snapshot }: { agent: DecidingAgent; snapshot: Snaps
         {agent.is_default && <span className="chip run" title="Requests with the gate “cleared” go to this agent, unless a rule below gives them to someone else.">ships with Shellfiend</span>}
         <span className="dim grow small-text">
           {agent.is_default ? "It decides requests with the gate “cleared” that no rule gives to someone else." : everywhere.length + inCells.length === 0 ? "It decides nothing at this time. To give it requests, add a rule." : ""}
-          {everywhere.length > 0 && <>{agent.is_default ? " Also, for every workcell: " : "For every workcell: "}{everywhere.join(", ")}</>}
+          {everywhere.length > 0 && <>{agent.is_default ? " Also, for every agent: " : "For every agent: "}{everywhere.join(", ")}</>}
           {inCells.length > 0 && <> · for {inCells.map((cell) => <button key={cell.id} type="button" className="linkish mono" onClick={() => go("workcell", cell.id, "boundary")}>{cell.name} </button>)}</>}
         </span>
         <select className="input small" style={{ width: "auto" }} value={model} onChange={(e) => setModel(e.target.value)} title="The model that this agent runs on">
@@ -277,18 +414,18 @@ function GroupBlock({ group, snapshot }: { group: Group; snapshot: Snapshot }) {
       <div className="row">
         <b className="mono">{group.name}</b>
         <span className="dim grow small-text">
-          {members.length === 0 ? "No workcell is in this group. Its rules stay for the next workcell." : <>{members.length} {members.length === 1 ? "workcell" : "workcells"}: {members.map((cell, at) => <span key={cell!.id}>{at > 0 && ", "}<button type="button" className="linkish mono" onClick={() => go("workcell", cell!.id, "boundary")}>{cell!.name}</button></span>)}</>}
+          {members.length === 0 ? "No agent is in this group. Its rules stay for the next agent." : <>{members.length} {members.length === 1 ? "agent" : "agents"}: {members.map((cell, at) => <span key={cell!.id}>{at > 0 && ", "}<button type="button" className="linkish mono" onClick={() => go("workcell", cell!.id, "boundary")}>{cell!.name}</button></span>)}</>}
         </span>
       </div>
       {rules.map(([key, to]) => (
         <div key={key} className="row">
           <span className="grow">{snapshot.who_decides_in_words[key] ?? key}<span className="mono faint small-text"> {key}</span></span>
-          <WhoSelect value={to} agents={agents} usual="As for every workcell (remove this rule)" onChange={(next) => signal({ type: "set_who_decides", group: group.name, about: key, who: next })} />
+          <WhoSelect value={to} agents={agents} usual="As for every agent (remove this rule)" onChange={(next) => signal({ type: "set_who_decides", group: group.name, about: key, who: next })} />
         </div>
       ))}
       {gates.length > 0 && (
         <div className="row">
-          <span className="dim">A workcell that is made in this group starts with:</span>
+          <span className="dim">The workcell of a new agent in this group starts with:</span>
           {gates.map(([name, gate]) => <span key={name} className="nowrap"><span className="mono">{name}</span> <GateSelect value={gate} levels={snapshot.vocabulary.gate_levels} withDenied onChange={(next) => signal({ type: "set_capability_gate", group: group.name, capability: name, gate: next })} /></span>)}
         </div>
       )}
@@ -322,8 +459,8 @@ function DecidingTab({ snapshot }: { snapshot: Snapshot }) {
   return (
     <div className="stack">
       <div className="note">A gate says <b>if</b> a request is held. This page says <b>who answers</b> a held request: you, an agent that has your instructions, or nobody. If nobody answers, the request goes through and is logged.
-        You can also say it in the signal console: “stop asking me”, “let the reviewer handle the web”, “ask me again”. The Demiurge refuses what is set to “never”, whoever decides. These rules do not change network profiles.</div>
-      <Panel title="For every workcell, now and later" aside={mode === "nobody" ? <span className="chip wait">nobody is asked</span> : undefined}>
+        You can also say it to the Demiurge: “stop asking me”, “let the reviewer handle the web”, “ask me again”. The Demiurge refuses what is set to “never”, whoever decides. These rules do not change network profiles.</div>
+      <Panel title="For every agent, now and later" aside={mode === "nobody" ? <span className="chip wait">nobody is asked</span> : undefined}>
         <div className="pad stack">
           <div className="choices">
             <button type="button" className={mode === "usual" ? "on" : ""} onClick={() => void usual()}>
@@ -353,12 +490,12 @@ function DecidingTab({ snapshot }: { snapshot: Snapshot }) {
             <span className="grow" />
             <button type="submit" className="button">Add the rule</button>
           </form>
-          <div className="dim small-text">The nearest rule applies. A rule on the workcell is first. Then comes a rule for a workcell above it and the workcells that it made. Then comes a rule of its group, and then these rules. If more than one rule in the same place fits the request, the most specific rule applies.
-            {overridden.length > 0 && <> Workcells that have their own rules: {overridden.map((cell) => <button key={cell.id} type="button" className="linkish mono" onClick={() => go("workcell", cell.id, "boundary")}>{cell.name} </button>)}</>}</div>
+          <div className="dim small-text">The nearest rule applies. A rule on the agent is first. Then comes a rule for an agent above it and the agents that it started. Then comes a rule of its group, and then these rules. If more than one rule in the same place fits the request, the most specific rule applies.
+            {overridden.length > 0 && <> Agents that have their own rules: {overridden.map((cell) => <button key={cell.id} type="button" className="linkish mono" onClick={() => go("workcell", cell.id, "boundary")}>{cell.name} </button>)}</>}</div>
         </div>
       </Panel>
-      <Panel title={`Groups · ${groups.length}`} aside={<span className="dim">A group is a name for many workcells. A rule here applies to all of them, and comes before the rules for every workcell.</span>}>
-        {groups.length === 0 && <Empty title="No groups">You can put a workcell in a group from its Boundary tab. You can give the name of a group when you spawn. You can also say it: “put attempt-1 and attempt-2 in the group nightly”. Then “let the reviewer decide everything for the nightly group” applies to those workcells and to each workcell that joins later.</Empty>}
+      <Panel title={`Groups · ${groups.length}`} aside={<span className="dim">A group is a name for many agents. A rule here applies to all of them, and comes before the rules for every agent.</span>}>
+        {groups.length === 0 && <Empty title="No groups">You can put an agent in a group from its Boundary tab. You can give the name of a group when you spawn. You can also say it: “put attempt-1 and attempt-2 in the group nightly”. Then “let the reviewer decide everything for the nightly group” applies to those agents and to each agent that joins later.</Empty>}
         {groups.map((group) => <GroupBlock key={group.name} group={group} snapshot={snapshot} />)}
       </Panel>
       <Panel title={`Deciding agents · ${agents.length}`} aside={<span className="dim">A deciding agent is a model with your instructions. It decides held requests for you.</span>}>
@@ -437,15 +574,15 @@ function AlertsTab({ snapshot }: { snapshot: Snapshot }) {
   );
   return (
     <div className="stack">
-      <Panel title="In this cockpit, while it is open" aside={<span className="dim">The grid always marks a workcell that needs you. The title of the browser tab counts it.</span>}>
+      <Panel title="In this cockpit, while it is open" aside={<span className="dim">The grid always marks an agent that needs you. The title of the browser tab counts it.</span>}>
         <table className="table ways-table">
           <thead><tr><th>Way</th><th style={{ width: 290 }}>Tells you</th><th /></tr></thead>
           <tbody>
             <tr><td><b>Sound</b></td><td><TellSelect value={ways.sound} words={words} onChange={(tell) => save({ sound: tell }, `Sound: ${words[tell]}`)} /></td>
-              <td className="dim">You hear two notes that go up when a workcell waits for you, and two notes that go down when a workcell has a problem. You hear one soft note when a workcell is finished. A browser makes no sound until you click in the page one time.
+              <td className="dim">You hear two notes that go up when an agent waits for you, and two notes that go down when an agent has a problem. You hear one soft note when an agent is finished. A browser makes no sound until you click in the page one time.
                 {" "}{urgencies.map((urgency) => <button key={urgency} type="button" className="linkish" style={{ marginRight: 8 }} onClick={() => soundFor(urgency)}>hear “{urgencyWords[urgency]}”</button>)}</td></tr>
             <tr><td><b>Desktop notification</b></td><td><TellSelect value={ways.desktop_notification} words={words} onChange={(tell) => save({ desktop_notification: tell }, `Desktop notification: ${words[tell]}`)} /></td>
-              <td className="dim">{permission === "granted" ? "This browser allows notifications. If you click a notification, the workcell opens."
+              <td className="dim">{permission === "granted" ? "This browser allows notifications. If you click a notification, the agent opens."
                 : permission === "unsupported" ? "This browser has no notifications."
                 : permission === "denied" ? "This browser refused notifications for this page. To change that, use the site settings of the browser."
                 : <>You did not allow notifications in this browser yet. <Button small onClick={async () => setPermission(await Notification.requestPermission())}>Allow notifications here</Button></>}</td></tr>
@@ -457,7 +594,7 @@ function AlertsTab({ snapshot }: { snapshot: Snapshot }) {
 
       <Panel title="Outside the cockpit, from the Demiurge" aside={<span className="dim">These ways work when no cockpit is open.</span>}>
         <div className="pad stack">
-          <p className="dim">The Demiurge sends one line that it writes from its own records, and a link that opens that workcell in this cockpit. An example of a line is “tide-lead waits for your decision (the capability github.pr.create_draft)”. No text that an agent wrote leaves this computer in an alert. That includes a goal, a summary, a question to you, and the content of a request. The link has no token in it. A device that you did not let in yet sees only the page that asks for the token.</p>
+          <p className="dim">The Demiurge sends one line that it writes from its own records, and a link that opens that agent in this cockpit. An example of a line is “tide-lead waits for your decision (the capability github.pr.create_draft)”. No text that an agent wrote leaves this computer in an alert. That includes a goal, a summary, a question to you, and the content of a request. The link has no token in it. A device that you did not let in yet sees only the page that asks for the token.</p>
           <Field label="A command on this computer" hint={<>The Demiurge runs the command as you for each alert, for a maximum of 15 seconds. It puts the alert in the environment of the command and not in the text of the command: <span className="mono">$SHELLFIEND_ALERT_TEXT</span>, <span className="mono">_URGENCY</span> (now, soon, when_you_can), <span className="mono">_WORKCELL</span>, <span className="mono">_KIND</span>, <span className="mono">_TIME</span>, <span className="mono">_LINK</span>. For example: <span className="mono">notify-send Shellfiend "$SHELLFIEND_ALERT_TEXT"</span></>}>
             <form className="row tight nowrap" onSubmit={(e) => { e.preventDefault(); void save({ command: { command, tell: command.trim() ? ways.command.tell : "off" } }, "The command is saved"); }}>
               <input className="input mono grow" value={command} spellCheck={false} placeholder='notify-send Shellfiend "$SHELLFIEND_ALERT_TEXT"' onChange={(e) => setCommand(e.target.value)} />
@@ -489,7 +626,7 @@ function AlertsTab({ snapshot }: { snapshot: Snapshot }) {
           </tbody>
         </table>
         <div className="pad dim small-text">For a phone, give the address of a push service that accepts a POST, for example ntfy. For a chat room, give its incoming hook. For all other uses, give your own listener, which gets JSON. The Demiurge keeps each address and gives it to no workcell, because a person who has an address can use it as a password.
-          You can write these two ways only here, not in the signal console. If you say “tell my phone about trouble too”, that changes only when the Demiurge uses a way that exists.</div>
+          You can write these two ways only here, not through the Demiurge. If you say “tell my phone about trouble too”, that changes only when the Demiurge uses a way that exists.</div>
       </Panel>
 
       <Panel title="Quiet hours and repeats" aside={snapshot.attention.quiet_hours_now ? <span className="chip wait">quiet now</span> : undefined}>
@@ -500,12 +637,12 @@ function AlertsTab({ snapshot }: { snapshot: Snapshot }) {
             <input className="input mono" type="time" style={{ width: 120 }} value={quiet.from} disabled={!quiet.on} onChange={(e) => setQuiet({ ...quiet, from: e.target.value })} aria-label="Start of the quiet hours" />
             <span className="dim">until</span>
             <input className="input mono" type="time" style={{ width: 120 }} value={quiet.until} disabled={!quiet.on} onChange={(e) => setQuiet({ ...quiet, until: e.target.value })} aria-label="End of the quiet hours" />
-            <label className="check" title="Also in the quiet hours, the Demiurge tells you immediately about a request that waits for your decision, or a question from a workcell."><input type="checkbox" checked={quiet.lets_through_what_waits_on_you} disabled={!quiet.on} onChange={(e) => setQuiet({ ...quiet, lets_through_what_waits_on_you: e.target.checked })} />except what waits for me</label>
+            <label className="check" title="Also in the quiet hours, the Demiurge tells you immediately about a request that waits for your decision, or a question from an agent."><input type="checkbox" checked={quiet.lets_through_what_waits_on_you} disabled={!quiet.on} onChange={(e) => setQuiet({ ...quiet, lets_through_what_waits_on_you: e.target.checked })} />except what waits for me</label>
             <span className="grow" />
             <Button kind="primary" disabled={!quietChanged || (quiet.on && (!quiet.from || !quiet.until || quiet.from === quiet.until))} onClick={() => void save({ quiet_hours: quiet }, quiet.on ? `The quiet hours are from ${quiet.from} until ${quiet.until}` : "No quiet hours")}>Save</Button>
           </div>
           <div className="row">
-            <span>When a workcell waits for you and gets no answer, the Demiurge repeats the alert each</span>
+            <span>When an agent waits for you and gets no answer, the Demiurge repeats the alert each</span>
             <input className="input mono" type="number" min={0} max={720} style={{ width: 80 }} value={again.every_minutes} onChange={(e) => setAgain({ ...again, every_minutes: Number(e.target.value) })} aria-label="Minutes between repeats" />
             <span>minutes, a maximum of</span>
             <input className="input mono" type="number" min={1} max={20} style={{ width: 70 }} value={again.times} onChange={(e) => setAgain({ ...again, times: Number(e.target.value) })} aria-label="Number of repeats" />
@@ -513,18 +650,18 @@ function AlertsTab({ snapshot }: { snapshot: Snapshot }) {
             <span className="grow" />
             <Button kind="primary" disabled={!againChanged} onClick={() => void save({ repeat_unanswered: again }, again.every_minutes > 0 ? `The Demiurge repeats an alert each ${again.every_minutes} minutes, a maximum of ${again.times} times` : "The Demiurge sends each alert one time only")}>Save</Button>
           </div>
-          <div className="dim small-text">With 0 minutes, the Demiurge sends an alert one time and does not repeat it. The Demiurge always sends an alert one time only for a workcell that has a problem or that is finished. In the quiet hours, the Demiurge repeats an alert only if the quiet hours let through what waits for you.</div>
+          <div className="dim small-text">With 0 minutes, the Demiurge sends an alert one time and does not repeat it. The Demiurge always sends an alert one time only for an agent that has a problem or that is finished. In the quiet hours, the Demiurge repeats an alert only if the quiet hours let through what waits for you.</div>
         </div>
       </Panel>
 
-      <Panel title="When a workcell needs you">
+      <Panel title="When an agent needs you">
         <div className="pad stack">
-          <p className="dim">The Demiurge does not ask an agent if it needs you. The Demiurge reads this from its own records. A workcell always needs you when a request waits for your decision, or when a workcell that has “user.ask” asks you a question. A workcell that you spawned also needs you when it is failed or finished, and in the four conditions below. A workcell that a different workcell made reports to that workcell.</p>
+          <p className="dim">The Demiurge does not ask an agent if it needs you. The Demiurge reads this from its own records. An agent always needs you when a request waits for your decision, or when an agent that has “user.ask” asks you a question. An agent that you spawned also needs you when it is failed or finished, and in the four conditions below. An agent that a different agent started reports to that agent.</p>
           <div className="form-grid">
-            {number("quiet_minutes", "Quiet for, in minutes", "The workcell is running and gives nothing for this time: no command, no output, no answer from its model.")}
-            {number("same_command_times", "The same command, times in a row", "It is possible that the workcell does the same steps again and again.")}
+            {number("quiet_minutes", "Quiet for, in minutes", "The agent is running and gives nothing for this time: no command, no output, no answer from its model.")}
+            {number("same_command_times", "The same command, times in a row", "It is possible that the agent does the same steps again and again.")}
             {number("nearly_out_percent", "Share of a limit used, in percent", "The limit is for its turns, its minutes or its tokens. The Demiurge uses the largest of the three shares.")}
-            {number("refusals", "Refusals at the boundary", "Counted from the last time that you marked the workcell as seen.")}
+            {number("refusals", "Refusals at the boundary", "Counted from the last time that you marked the agent as seen.")}
           </div>
           <div><Button kind="primary" disabled={!countsChanged} onClick={() => void save(counts, "Saved")}>Save</Button></div>
         </div>
@@ -533,7 +670,7 @@ function AlertsTab({ snapshot }: { snapshot: Snapshot }) {
       <Panel title="Try it">
         <div className="pad">
           <div className="row">
-            <select className="input" style={{ width: 240 }} value={testUrgency} onChange={(e) => setTestUrgency(e.target.value as Urgency)}>{urgencies.map((urgency) => <option key={urgency} value={urgency}>as if a workcell {urgencyWords[urgency]}</option>)}</select>
+            <select className="input" style={{ width: 240 }} value={testUrgency} onChange={(e) => setTestUrgency(e.target.value as Urgency)}>{urgencies.map((urgency) => <option key={urgency} value={urgency}>as if an agent {urgencyWords[urgency]}</option>)}</select>
             <Button icon="bell" onClick={() => void test()}>Send a test alert</Button>
             <span className="dim">The test alert goes through each way that is not set to “never”, in this cockpit and outside it.</span>
           </div>
@@ -552,7 +689,7 @@ function AlertsTab({ snapshot }: { snapshot: Snapshot }) {
 // ---- the cockpit on other devices ---------------------------------------------------------------------------------------
 
 /** A QR code as plain squares. Always dark on white, whatever the theme: that is what a phone's camera reads best. */
-function QrCode({ text, size = 232 }: { text: string; size?: number }) {
+export function QrCode({ text, size = 232, label = "A code to scan with a phone or tablet. It opens the cockpit and lets that device in." }: { text: string; size?: number; label?: string }) {
   const code = qrcode(0, "M");
   code.addData(text);
   code.make();
@@ -560,7 +697,7 @@ function QrCode({ text, size = 232 }: { text: string; size?: number }) {
   let path = "";
   for (let row = 0; row < count; row++) for (let column = 0; column < count; column++) if (code.isDark(row, column)) path += `M${column + quiet} ${row + quiet}h1v1h-1z`;
   return (
-    <svg className="qr" width={size} height={size} viewBox={`0 0 ${count + quiet * 2} ${count + quiet * 2}`} role="img" aria-label="A code to scan with a phone or tablet. It opens the cockpit and lets that device in." shapeRendering="crispEdges">
+    <svg className="qr" width={size} height={size} viewBox={`0 0 ${count + quiet * 2} ${count + quiet * 2}`} role="img" aria-label={label} shapeRendering="crispEdges">
       <rect width="100%" height="100%" fill="#fff" /><path d={path} fill="#000" />
     </svg>
   );
@@ -647,7 +784,7 @@ export function BrokerView({ tab }: { tab?: string }) {
     <div className="view">
       <div className="view-head">
         <h1>Demiurge settings</h1>
-        <span className="sub">Here you set what the Demiurge keeps for the workcells and does not give to them. You also set who answers a held request, and how the Demiurge tells you that a workcell needs you.</span>
+        <span className="sub">Here you set what the Demiurge keeps for the workcells and does not give to them. You also set who answers a held request, and how the Demiurge tells you that an agent needs you.</span>
       </div>
       <div className="tabs" style={{ marginBottom: 12 }}>
         {tabs.map(([key, label, tally]) => <button key={key} type="button" className={here === key ? "on" : ""} onClick={() => go("broker", key)}>{label} <span className="count">{tally}</span></button>)}

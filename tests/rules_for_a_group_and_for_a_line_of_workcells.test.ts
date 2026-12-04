@@ -67,35 +67,35 @@ test("the nearest place that speaks wins: the workcell, then its line, then its 
   assert.deepEqual(asked(helpersHelper), ["me", ""], "with nothing said, a held request waits for the user");
 
   await applySignal({ type: "set_who_decides", about: "everything", who: "nobody" }, "test");
-  assert.deepEqual(asked(helpersHelper), ["nobody", "set for every workcell"]);
-  assert.deepEqual(asked(alone), ["nobody", "set for every workcell"]);
+  assert.deepEqual(asked(helpersHelper), ["nobody", "set for every agent"]);
+  assert.deepEqual(asked(alone), ["nobody", "set for every agent"]);
 
   // A group speaks before the standing settings.
   const forGroup = { type: "set_who_decides", group: "Night Shift", about: SEND, who: "Night Watch" };
-  assert.match(describeSignal(forGroup), /^For the workcells of the group night-shift, now and later \(3 workcells now: .*\): sends to example\.com: /);
+  assert.match(describeSignal(forGroup), /^For the agents of the group night-shift, now and later \(3 agents now: .*\): sends to example\.com: /);
   assert.equal(loosens(forGroup), true, "handing a decision to an agent widens what happens without the user");
   await applySignal(forGroup, "test");
   assert.deepEqual(rulesOfGroup("night-shift").who_decides, { [SEND]: "night-watch" });
   assert.deepEqual(asked(helpersHelper), ["night-watch", "set for the group night-shift"]);
-  assert.deepEqual(asked(alone), ["nobody", "set for every workcell"], "a workcell outside the group is not touched");
-  assert.deepEqual(asked(helpersHelper, PR), ["nobody", "set for every workcell"], "the group spoke only of sends to example.com");
+  assert.deepEqual(asked(alone), ["nobody", "set for every agent"], "a workcell outside the group is not touched");
+  assert.deepEqual(asked(helpersHelper, PR), ["nobody", "set for every agent"], "the group spoke only of sends to example.com");
 
   // A line speaks before a group, and the nearest workcell above speaks first.
   const forLine = { type: "set_who_decides", cell: lead.name, with_those_it_stood_up: true, about: "web", who: "me" };
-  assert.match(describeSignal(forLine), /^For lead-of-the-line and the workcells that it makes, now and later \(2 workcells so far: /);
+  assert.match(describeSignal(forLine), /^For lead-of-the-line and the agents that it starts, now and later \(2 agents so far: /);
   assert.equal(loosens(forLine), false);
   await applySignal(forLine, "test");
   assert.deepEqual(fresh(lead).who_decides_for_its_line, { "web.*": "me" });
   assert.deepEqual(fresh(lead).who_decides, {}, "a rule for the line is kept apart from a rule for the workcell alone");
-  assert.deepEqual(asked(lead), ["me", "set for this workcell and the workcells that it makes"]);
-  assert.deepEqual(asked(helpersHelper), ["me", "set for lead-of-the-line and the workcells that it makes"]);
+  assert.deepEqual(asked(lead), ["me", "set for this agent and the agents that it starts"]);
+  assert.deepEqual(asked(helpersHelper), ["me", "set for lead-of-the-line and the agents that it starts"]);
   await applySignal({ type: "set_who_decides", cell: helper.name, with_those_it_stood_up: "yes", about: "web", who: "nobody" }, "test");
-  assert.deepEqual(asked(helpersHelper), ["nobody", "set for helper-of-the-lead and the workcells that it makes"]);
-  assert.deepEqual(asked(lead), ["me", "set for this workcell and the workcells that it makes"], "a rule further down the line does not reach up");
+  assert.deepEqual(asked(helpersHelper), ["nobody", "set for helper-of-the-lead and the agents that it starts"]);
+  assert.deepEqual(asked(lead), ["me", "set for this agent and the agents that it starts"], "a rule further down the line does not reach up");
 
   // The workcell's own word comes before all of it.
   await applySignal({ type: "set_who_decides", cell: helpersHelper.name, about: SEND, who: "Night Watch" }, "test");
-  assert.deepEqual(asked(helpersHelper), ["night-watch", "set for this workcell"]);
+  assert.deepEqual(asked(helpersHelper), ["night-watch", "set for this agent"]);
 
   // What reaches a workcell from above is listed for the cockpit, nearest first.
   assert.deepEqual(rulesFromAbove(fresh(helpersHelper)).map((rule) => [rule.set_by, rule.set_on, rule.key, rule.who]), [
@@ -105,7 +105,7 @@ test("the nearest place that speaks wins: the workcell, then its line, then its 
   // Back to the default in one place uncovers the next place.
   await applySignal({ type: "set_who_decides", cell: helpersHelper.name, about: SEND, who: "default" }, "test");
   await applySignal({ type: "set_who_decides", cell: helper.name, with_those_it_stood_up: true, about: "web", who: "default" }, "test");
-  assert.deepEqual(asked(helpersHelper), ["me", "set for lead-of-the-line and the workcells that it makes"]);
+  assert.deepEqual(asked(helpersHelper), ["me", "set for lead-of-the-line and the agents that it starts"]);
   const back = { type: "set_who_decides", cell: lead.name, with_those_it_stood_up: true, about: "web", who: "default" };
   assert.equal(loosens(back), true, "taking away a rule that named the user hands the decision to whoever is next");
   await applySignal(back, "test");
@@ -113,7 +113,7 @@ test("the nearest place that speaks wins: the workcell, then its line, then its 
 
   // Removing a deciding agent takes it out of the rules of groups and lines too: what it decided goes back to the user.
   await applySignal({ type: "set_who_decides", cell: helper.name, with_those_it_stood_up: true, about: PR, who: "Night Watch" }, "test");
-  assert.deepEqual(asked(helpersHelper, PR), ["night-watch", "set for helper-of-the-lead and the workcells that it makes"]);
+  assert.deepEqual(asked(helpersHelper, PR), ["night-watch", "set for helper-of-the-lead and the agents that it starts"]);
   await applySignal({ type: "remove_deciding_agent", name: "Night Watch" }, "test");
   assert.deepEqual(fresh(helper).who_decides_for_its_line, {});
   assert.deepEqual(rulesOfGroups(), {}, "a group with no rule left is not kept");
@@ -128,10 +128,10 @@ test("workcells are put in a group and taken out, alone or with the ones they st
 
   assert.throws(() => describeSignal({ type: "set_group", cell: lead.name, name: "all" }), /"all" cannot be the name of a group/);
   assert.throws(() => describeSignal({ type: "set_group", cell: lead.name, name: "none" }), /is not in a group/);
-  assert.throws(() => describeSignal({ type: "set_who_decides", cell: lead.name, group: "release", about: "web", who: "me" }), /name a workcell or a group, not both/);
+  assert.throws(() => describeSignal({ type: "set_who_decides", cell: lead.name, group: "release", about: "web", who: "me" }), /name an agent or a group, not both/);
 
   const join = { type: "set_group", cell: lead.name, with_those_it_stood_up: true, name: "Release Crew" };
-  assert.match(describeSignal(join), /^Put lead-to-be-grouped and the one workcell that it made \(helper-to-be-grouped\) in the group release-crew\. The group has no rules on who decides yet$/);
+  assert.match(describeSignal(join), /^Put lead-to-be-grouped and the one agent that it started \(helper-to-be-grouped\) in the group release-crew\. The group has no rules on who decides yet$/);
   assert.equal(loosens(join), false);
   await applySignal(join, "test");
   assert.deepEqual([fresh(lead).group, fresh(helper).group, fresh(other).group], ["release-crew", "release-crew", null]);
@@ -162,7 +162,7 @@ test("a gate is set for a group or a line at once, and a group keeps it for the 
   const outside = record("outside-the-gated-crew");
 
   const forGroup = { type: "set_capability_gate", group: "gated-crew", capability: "github.pr.create_draft", gate: "approval" };
-  assert.match(describeSignal(forGroup), /^Gate github\.pr\.create_draft as "approval" for the 2 workcells of the group gated-crew \(.*\), and start with that gate for workcells made in that group from now on$/);
+  assert.match(describeSignal(forGroup), /^Gate github\.pr\.create_draft as "approval" for the 2 agents of the group gated-crew \(.*\), and start with that gate for agents made in that group from now on$/);
   assert.equal(loosens(forGroup), false, "a stricter gate widens nothing");
   await applySignal(forGroup, "test");
   assert.deepEqual([lead, helper, outside].map((cell) => fresh(cell).capabilities["github.pr.create_draft"]), ["approval", "approval", "logged"]);
@@ -186,7 +186,7 @@ test("a gate is set for a group or a line at once, and a group keeps it for the 
 
   // For a line: the workcell and the ones it stood up, and nobody else.
   const forLine = { type: "set_capability_gate", cell: lead.name, with_those_it_stood_up: true, capability: "github.pr.create_draft", gate: "denied" };
-  assert.match(describeSignal(forLine), /^Take github\.pr\.create_draft away from lead-with-gates and the one workcell that it made \(helper-with-gates\)$/);
+  assert.match(describeSignal(forLine), /^Take github\.pr\.create_draft away from lead-with-gates and the one agent that it started \(helper-with-gates\)$/);
   assert.equal(loosens(forLine), false);
   await applySignal(forLine, "test");
   assert.deepEqual([lead, helper, outside].map((cell) => fresh(cell).capabilities["github.pr.create_draft"]), [undefined, undefined, "logged"]);
@@ -200,7 +200,7 @@ test("a gate is set for a group or a line at once, and a group keeps it for the 
   assert.ok((await planSpawn({ goal: "anything", network: "none", group: "gated-crew" })).capability_map.allowed.some((entry) => entry.label === "user.ask"));
 
   // Signals that only make sense for one workcell say so.
-  assert.throws(() => describeSignal({ type: "checkpoint", group: "gated-crew" }), /"checkpoint" cannot be given to a group\. It needs one workcell/);
-  assert.throws(() => describeSignal({ type: "pause", group: "nobody-is-in-this" }), /no workcell is in the group "nobody-is-in-this"/);
+  assert.throws(() => describeSignal({ type: "checkpoint", group: "gated-crew" }), /"checkpoint" cannot be given to a group\. It needs one agent/);
+  assert.throws(() => describeSignal({ type: "pause", group: "nobody-is-in-this" }), /no agent is in the group "nobody-is-in-this"/);
   put("setting", "rules_of_groups", { value: {} });
 });

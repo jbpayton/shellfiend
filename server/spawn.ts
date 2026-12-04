@@ -5,13 +5,16 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { basename, resolve } from "node:path";
 import { get, put } from "./store.ts";
-import { cells, credentials, machines, models, DEFAULT_MAX_WORKCELLS_STOOD_UP } from "./registry.ts";
+import { cells, credentials, machines, models, tokenLimitWhenNoneIsGiven, DEFAULT_MAX_WORKCELLS_STOOD_UP } from "./registry.ts";
 import { allCapabilities, capability } from "./broker.ts";
 import { capabilityMap, posture, PROFILE_TEXT } from "./policy.ts";
-import { createCell, createMachine, defaultCapabilities, defaultNetwork, httpsRemote, withWhatStandingUpNeeds, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE, FOR_WORKING_WITH_STOOD_UP_WORKCELLS } from "./machines.ts";
+import { FOR_A_PERSISTENT_AGENT, createCell, createMachine, defaultCapabilities, defaultNetwork, httpsRemote, withWhatStandingUpNeeds, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE, FOR_WORKING_WITH_STOOD_UP_WORKCELLS } from "./machines.ts";
 import { checkWho, groupName, keyInWords, keysFor, rulesOfGroup } from "./deciders.ts";
+import { findPersona, findSkill, skillsForNewAgents } from "./the_library_of_personas_and_skills.ts";
 import { checkScope, defaultMemory } from "./memory.ts";
 import { attachmentOfNewStore, checkAttachments, checkNewStore, createMemoryStore, findStore, withToolsOfStores, KINDS_OF_STORE } from "./memory_stores.ts";
+import { associativeMemoryIsAvailable } from "./the_service_for_associative_memory.ts";
+import { memoryStores } from "./registry.ts";
 import { isRunning, startAgent } from "./agent/loop.ts";
 import { GATE_LEVELS, type Cell, type GateLevel, type Machine, type MemoryStoreAttachment, type NetworkProfile, type NetworkShape } from "./types.ts";
 
@@ -49,7 +52,7 @@ export async function repoInfo(path: string) {
     uncommitted: status ? status.split("\n").length : 0,
     remotes: [...new Set(remotes.split("\n").filter(Boolean).map((line) => line.split(/\s+/).slice(0, 2).join(" ").replace(/\/\/[^@/]+@/, "//")))],
     branches: branches.split("\n").filter(Boolean).map((line) => { const [name, id, about, when] = line.split("\t"); return { name, commit: id, subject: about, date: when, from_workcell: name.startsWith("shellfiend/") }; }),
-    cells: cells.all().filter((c) => c.workspace?.repo_path === root).map((c) => c.id),
+    cells: cells.all().filter((c) => c.workspace?.repo_path === root || c.more_workspaces?.some((more) => more.repo_path === root)).map((c) => c.id),
   };
 }
 
@@ -57,6 +60,8 @@ export async function repoInfo(path: string) {
 
 export interface SpawnRequest {
   repo_path?: string;
+  /** More repositories for the same workcell. */
+  more_repo_paths?: string[];
   /** One goal for `count` workcells (several attempts at the same thing), or one goal per workcell. */
   goal?: string; count?: number; goals?: string[];
   names?: string[]; model?: string;
@@ -72,6 +77,14 @@ export interface SpawnRequest {
   who_decides?: Record<string, string>;
   /** A group to put these workcells in. They start with the gates the group says and follow its rules on who decides. */
   group?: string;
+  /** The persona of the agents: its id or name in the library. */
+  persona?: string;
+  /** Persistent agents: they rest when their work is done, and the next signal starts them again. */
+  stays?: boolean;
+  /** For one persistent agent: false when it must not get a memory store of its own. Left out, it gets one when the engine for such stores is installed. */
+  own_memory?: boolean;
+  /** Skills in the library to attach to the agents, with the skills that each new agent starts with. */
+  skills?: string[];
   /** Repositories the workcells may push to and change with nobody asked: "owner/name", or "origin" for the remote of `repo_path`. The credential is "github" unless said. */
   open_repositories?: (string | { repository: string; credential?: string })[];
   /** Memory scopes, where they differ from the default (the repository's notes, and the user's to read). */
@@ -89,8 +102,9 @@ export interface SpawnRequest {
 }
 
 interface Settled {
-  goals: string[]; names: (string | undefined)[]; repo: string | undefined; model: string; placement: string; existing: Machine | undefined;
+  goals: string[]; names: (string | undefined)[]; repo: string | undefined; more_repos: string[]; model: string; placement: string; existing: Machine | undefined;
   network: NetworkShape; cells_have_root: boolean; credentials: string[]; capabilities: Record<string, GateLevel>;
+  persona: string | null; skills: string[]; stays: boolean; no_own_memory: string;
   who_decides: Cell["who_decides"]; group: string | null; open_repositories: Cell["open_repositories"]; memory: Cell["memory"];
   /** A memory store to make for these workcells, checked but not made yet. */
   new_store: (ReturnType<typeof checkNewStore> & { attachment: MemoryStoreAttachment | null }) | null;
@@ -100,12 +114,18 @@ interface Settled {
 async function settle(request: SpawnRequest): Promise<Settled> {
   const count = Math.max(1, Math.round(Number(request.count) || 1));
   const goals = (request.goals?.length ? request.goals : Array.from({ length: count }, () => request.goal ?? "")).map((goal) => String(goal).trim());
-  if (goals.length > 8) throw new Error("you can spawn at most eight workcells at one time");
-  if (!goals.every(Boolean)) throw new Error("each workcell must have a goal");
+  if (goals.length > 8) throw new Error("you can spawn at most eight agents at one time");
+  if (!goals.every(Boolean)) throw new Error("each agent must have a goal");
   const model = request.model || "local";
   if (!models.get(model)) throw new Error(`the model "${model}" is not configured`);
   for (const name of request.credentials ?? []) if (!credentials.get(name)) throw new Error(`there is no stored credential "${name}"`);
-  const repo = request.repo_path ? (await repoInfo(request.repo_path)).path : undefined;
+  const reposAsked: string[] = [];
+  for (const path of [request.repo_path, ...(Array.isArray(request.more_repo_paths) ? request.more_repo_paths : [])]) {
+    if (!path) continue;
+    const top = (await repoInfo(String(path))).path;
+    if (!reposAsked.includes(top)) reposAsked.push(top);
+  }
+  const repo = reposAsked[0], more_repos = reposAsked.slice(1);
   const placement = request.placement || "shared_machine";
   let existing: Machine | undefined;
   if (placement !== "machine_each" && placement !== "shared_machine") {
@@ -120,9 +140,15 @@ async function settle(request: SpawnRequest): Promise<Settled> {
     approved_domains: [...new Set([...(asked.approved_domains ?? []), ...(request.approved_domains ?? [])].map((d) => String(d).toLowerCase()))],
   };
   const capabilities: Record<string, GateLevel> = defaultCapabilities();
+  const stays = request.stays === true || String(request.stays).toLowerCase() === "true";
+  if (stays) for (const [name, gate] of Object.entries(FOR_A_PERSISTENT_AGENT)) capabilities[name] ??= gate;
   // The memory stores come first, so that the group and this request can change the gates of their tools.
   const stores = checkAttachments(request.memory?.stores);
-  const asksForNew = request.memory?.new_store;
+  // One persistent agent gets a memory store of its own, which it curates, unless the request says something about stores.
+  const saysNothingOfStores = !request.memory?.new_store && !(request.memory?.stores ?? []).length && request.own_memory !== false && String(request.own_memory).toLowerCase() !== "false";
+  const ownMemory = stays && goals.length === 1 && saysNothingOfStores ? associativeMemoryIsAvailable() : null;
+  const nameOfOwn = (): string => { const base = `Memory of ${String(request.names?.[0] || "the persistent agent").slice(0, 40)}`; let name = base; for (let n = 2; memoryStoreNames().includes(name.toLowerCase()); n++) name = `${base} ${n}`; return name; };
+  const asksForNew = request.memory?.new_store ?? (ownMemory?.available ? { name: nameOfOwn() } : undefined);
   const newStore = asksForNew ? checkNewStore(asksForNew) : null;
   const attachmentOfNew = newStore && newStore.kind !== "notes" ? attachmentOfNewStore(newStore.kind, asksForNew as Record<string, unknown>) : null;
   withToolsOfStores(capabilities, [...stores.map((a) => ({ kind: findStore(a.store).kind, tools: a.tools })), ...(attachmentOfNew && newStore && newStore.kind !== "notes" ? [{ kind: newStore.kind, tools: attachmentOfNew.tools }] : [])]);
@@ -156,9 +182,12 @@ async function settle(request: SpawnRequest): Promise<Settled> {
   // New notes are a scope: the workcells read it and write it.
   if (newStore?.kind === "notes") { memory.reads = [...new Set([...memory.reads, newStore.name])]; memory.writes = [...new Set([...memory.writes, newStore.name])]; }
   return {
+    persona: request.persona && String(request.persona).trim().toLowerCase() !== "none" ? findPersona(request.persona).id : null, stays,
+    no_own_memory: ownMemory && !ownMemory.available ? ownMemory.why_not : "",
+    skills: [...new Set([...skillsForNewAgents(), ...(Array.isArray(request.skills) ? request.skills : []).map((skill) => findSkill(skill).id)])],
     who_decides, group, open_repositories, memory, new_store: newStore ? { ...newStore, attachment: attachmentOfNew } : null,
     goals, names: goals.map((goal, n) => request.names?.[n] || (goals.filter((g) => g === goal).length > 1 ? `attempt-${n + 1}` : undefined)),
-    repo, model, placement, existing, network,
+    repo, more_repos, model, placement, existing, network,
     // A workcell alone on its machine may have root: the machine is the wall. Workcells that share a machine do not,
     // because root there could read the others' files and speak with their identity.
     cells_have_root: existing ? existing.cells_have_root : request.cells_have_root ?? (placement === "machine_each"),
@@ -206,9 +235,10 @@ export async function planSpawn(request: SpawnRequest) {
   const planned: Cell = {
     id: "wc_planned", machine_id: machine.id, name: "planned", goal: settled.goals[0], unix_user: "its own Unix user", uid: 0, proxy_token: "",
     workspace: settled.repo ? { repo_path: settled.repo, repo_name: repoName, path: "its own clone", branch: "a new shellfiend/… branch", base_commit: "", base_branch: "" } as Cell["workspace"] : null,
+    more_workspaces: settled.more_repos.map((path) => ({ repo_path: path, repo_name: basename(path), path: "its own clone", branch: "a new shellfiend/… branch", base_commit: "", base_branch: "" })),
     model: settled.model, capabilities: settled.capabilities, credentials: settled.credentials, task_grants: [],
     who_decides: settled.who_decides, who_decides_for_its_line: {}, group: settled.group, open_repositories: settled.open_repositories, memory: settled.memory,
-    limits: { max_turns: 0, max_minutes: 60, max_tokens: 4_000_000, max_workcells_stood_up: DEFAULT_MAX_WORKCELLS_STOOD_UP, ...settled.limits }, state: "created", status_line: "", waiting_on: null,
+    limits: { max_turns: 0, max_minutes: 0, max_tokens: tokenLimitWhenNoneIsGiven(settled.model), max_workcells_stood_up: DEFAULT_MAX_WORKCELLS_STOOD_UP, ...settled.limits }, state: "created", status_line: "", waiting_on: null,
     usage: { turns: 0, prompt_tokens: 0, completion_tokens: 0, upload_bytes: 0, download_bytes: 0, requests: 0 },
     tests: null, result: null, created_at: "", started_at: null, ended_at: null, parent_cell: null, stood_up_by: null,
   };
@@ -216,14 +246,17 @@ export async function planSpawn(request: SpawnRequest) {
   return {
     request,
     workcells: settled.goals.map((goal, n) => ({ goal, name: settled.names[n] ?? null })),
-    repo: settled.repo ?? null, model: settled.model,
-    machines: settled.existing ? `on the running machine ${settled.existing.name}` : machineCount === 1 ? (settled.goals.length > 1 ? "one new machine for all of them" : "one new machine") : `${machineCount} new machines, one for each workcell`,
+    repo: settled.repo ?? null, more_repos: settled.more_repos, model: settled.model,
+    machines: settled.existing ? `on the running machine ${settled.existing.name}` : machineCount === 1 ? (settled.goals.length > 1 ? "one new machine for all of them" : "one new machine") : `${machineCount} new machines, one for each agent`,
     shared: (settled.existing ? 1 : 0) + settled.goals.length > 1 && settled.placement !== "machine_each",
     cells_have_root: settled.cells_have_root,
     network: machine.network, network_says: PROFILE_TEXT[machine.network.profile],
     credentials: settled.credentials, limits: planned.limits,
     may_stand_up_workcells: { in_its_workcell: settled.capabilities[START_A_HELPER] ?? null, beside_it: settled.capabilities[STAND_UP_BESIDE_ME] ?? null, on_their_own_machines: settled.capabilities[STAND_UP_ON_ITS_OWN_MACHINE] ?? null },
     who_decides: settled.who_decides, open_repositories: settled.open_repositories, memory: settled.memory,
+    persona: settled.persona ? findPersona(settled.persona).name : null, skills: settled.skills, stays: settled.stays,
+    /** Why a persistent agent gets no memory store of its own, when the engine for it is not there. Empty otherwise. */
+    no_own_memory: settled.no_own_memory,
     memory_stores: [
       ...(settled.memory.stores ?? []).map((a) => { const store = findStore(a.store); return { name: store.name, kind: store.kind as string, kind_name: kindName(store.kind), is_new: false, tools: a.tools as string, captures: a.captures, injects: a.injects }; }),
       ...(settled.new_store ? [{ name: settled.new_store.name, kind: settled.new_store.kind as string, kind_name: kindName(settled.new_store.kind), is_new: true, tools: (settled.new_store.attachment?.tools ?? "read_and_write") as string, captures: settled.new_store.attachment?.captures ?? false, injects: settled.new_store.attachment?.injects ?? false }] : []),
@@ -241,10 +274,8 @@ export async function spawn(request: SpawnRequest): Promise<{ cells: ReturnType<
     const recent = get<{ value: string[] }>("setting", "recent_repos")?.value ?? [];
     put("setting", "recent_repos", { value: [settled.repo, ...recent.filter((path) => path !== settled.repo)].slice(0, 12) });
   }
-  const stem = settled.repo ? basename(settled.repo) : "work";
-  const each = settled.placement === "machine_each" && settled.goals.length > 1;
-  const newMachine = (n: number) => createMachine({ name: each ? `${stem}-${n + 1}` : stem, network: settled.network, cells_have_root: settled.cells_have_root, limits: settled.machine_limits });
-  const shared = settled.existing ?? (settled.placement === "machine_each" ? undefined : await newMachine(0));
+  const newMachine = () => createMachine({ network: settled.network, cells_have_root: settled.cells_have_root, limits: settled.machine_limits });
+  const shared = settled.existing ?? (settled.placement === "machine_each" ? undefined : await newMachine());
   // A new memory store is made one time, before the workcells, and attached to each of them.
   if (settled.new_store) {
     const made = await createMemoryStore(settled.new_store, "user");
@@ -252,11 +283,13 @@ export async function spawn(request: SpawnRequest): Promise<{ cells: ReturnType<
   }
   const created: Cell[] = [];
   for (const [n, goal] of settled.goals.entries()) {
-    const machine = shared ?? await newMachine(n);
-    const cell = await createCell({ machine_id: machine.id, goal, name: settled.names[n], repo_path: settled.repo, model: settled.model, credentials: settled.credentials, limits: settled.limits, capabilities: settled.capabilities, exactly_these_capabilities: true,
-      who_decides: settled.who_decides, group: settled.group, open_repositories: settled.open_repositories, memory: settled.memory });
+    const machine = shared ?? await newMachine();
+    const cell = await createCell({ machine_id: machine.id, goal, name: settled.names[n], repo_path: settled.repo, more_repo_paths: settled.more_repos, model: settled.model, credentials: settled.credentials, limits: settled.limits, capabilities: settled.capabilities, exactly_these_capabilities: true,
+      who_decides: settled.who_decides, group: settled.group, persona: settled.persona, skills: settled.skills, stays: settled.stays, open_repositories: settled.open_repositories, memory: settled.memory });
     created.push(cell);
     if (settled.start) startAgent(cell.id);
   }
   return { cells: created.map(publicCell) };
 }
+
+const memoryStoreNames = (): string[] => memoryStores.all().map((store) => store.name.toLowerCase());

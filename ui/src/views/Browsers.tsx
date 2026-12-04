@@ -12,7 +12,7 @@ function trustOf(url: string | undefined): { tone: string; label: string; says: 
   try {
     const at = new URL(url);
     if (at.protocol === "file:") return { tone: "good", label: "local file", says: "A file inside the machine." };
-    if (/^(localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(at.hostname)) return { tone: "good", label: "local preview", says: "A server in this machine sends this page. The workcells on the machine wrote what it shows." };
+    if (/^(localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(at.hostname)) return { tone: "good", label: "local preview", says: "A server in this machine sends this page. The agents that use the machine wrote what it shows." };
     return { tone: "wait", label: "untrusted public web", says: `${at.hostname} is on the public web. Text on this page can try to give instructions to the agent.` };
   } catch {
     return { tone: "wait", label: "untrusted", says: "The Demiurge cannot read the address." };
@@ -97,9 +97,13 @@ function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machi
   };
   const onClick = (event: React.MouseEvent<HTMLImageElement>) => {
     if (!driving || !frame) { onDrive(true); return; }
+    // The picture keeps its shape inside the element, so there can be empty bands at its sides or above and below it.
     const rect = event.currentTarget.getBoundingClientRect();
-    const x = Math.round(((event.clientX - rect.left) / rect.width) * (frame.width || 1280));
-    const y = Math.round(((event.clientY - rect.top) / rect.height) * (frame.height || 800));
+    const wide = frame.width || event.currentTarget.naturalWidth || 1280, high = frame.height || event.currentTarget.naturalHeight || 800;
+    const scale = Math.min(rect.width / wide, rect.height / high);
+    const left = rect.left + (rect.width - wide * scale) / 2, top = rect.top + (rect.height - high * scale) / 2;
+    const x = Math.round((event.clientX - left) / scale), y = Math.round((event.clientY - top) / scale);
+    if (x < 0 || y < 0 || x > wide || y > high) return;
     (event.currentTarget.parentElement as HTMLElement | null)?.focus();
     send("click_at", [x, y], "clicking");
   };
@@ -112,14 +116,14 @@ function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machi
 
   const url = frame?.url ?? cell.browser?.url;
   const title = frame?.title ?? cell.browser?.title;
-  const trust = frame?.running || cell.browser ? trustOf(url) : { tone: "", label: "no browser", says: "This workcell has no browser open." };
+  const trust = frame?.running || cell.browser ? trustOf(url) : { tone: "", label: "no browser", says: "This agent has no browser open." };
   const showing = frame?.running && frame.jpeg;
   return (
     <article ref={box} className={`tile ${driving ? "driving" : ""} trust-${trust.tone || "none"}`}>
       <div className="tile-head">
         <Seal legs={legsOfCell(cell)} level={cell.posture_level} size={22} />
-        <button type="button" className="card-name linklike" onClick={() => go("workcell", cell.id)} title="Open this workcell">{cell.name}</button>
-        <StateMark state={cell.state} />
+        <button type="button" className="card-name linklike" onClick={() => go("workcell", cell.id)} title="Open the page of this agent">{cell.name}</button>
+        <StateMark state={cell.state} stays={cell.stays} />
         <span className="grow" />
         {busy && <span className="working small-text">{busy}</span>}
         {showing && !driving && <Button small icon="terminal" onClick={() => onDrive(true)} title="Take the mouse and keyboard of this browser">Drive</Button>}
@@ -135,7 +139,7 @@ function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machi
           <input className="input small mono" value={address} spellCheck={false} placeholder="https://… or http://localhost:8000/" onChange={(event) => { setAddress(event.target.value); setEdited(true); }} />
           <button type="submit" className="button small" disabled={!address.trim() || !!busy}>{showing ? "Go" : "Open a browser"}</button>
           {driving && <Button small icon="refresh" onClick={() => void read()} title="Look again" />}
-          {driving && <Sure small icon="x" sure="Close the browser" onConfirm={() => { onDrive(false); send("close", [], "closing"); }} title="Close the browser of this workcell" />}
+          {driving && <Sure small icon="x" sure="Close the browser" onConfirm={() => { onDrive(false); send("close", [], "closing"); }} title="Close the browser of this agent" />}
         </form>
       )}
       <div className={`tile-stage ${showing ? "" : "empty"}`} tabIndex={driving ? 0 : -1} onKeyDown={onKey} onWheel={onWheel}>
@@ -145,8 +149,8 @@ function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machi
               <Icon name="globe" size={22} />
               <span>{!reachable ? "The machine is not running. Thus the Demiurge cannot show its browser."
                 : cell.browser && !frame ? "Waiting for the picture"
-                : cell.browser ? "The browser that this workcell opened is closed."
-                : "No browser is open in this workcell."}</span>
+                : cell.browser ? "The browser that this agent opened is closed."
+                : "This agent has no browser open."}</span>
             </div>}
       </div>
       {driving && <div className="tile-driving-note"><span>Clicks, the wheel and keys go to this page. The timeline records them as yours.</span>
@@ -176,15 +180,15 @@ export function BrowsersView() {
     <div className="view">
       <div className="view-head">
         <h1>Browser wall</h1>
-        <span className="sub">The browser of each workcell runs in its machine. Its traffic goes through the proxy of the machine.</span>
+        <span className="sub">The browser of each agent runs in the machine of its workcell. Its traffic goes through the proxy of the machine.</span>
         <span className="grow" />
         {withBrowser.length > 0 && without.length > 0 && (
-          <div className="segmented"><button type="button" className={all ? "" : "on"} onClick={() => setAll(false)}>With a browser · {withBrowser.length}</button><button type="button" className={all ? "on" : ""} onClick={() => setAll(true)}>All workcells · {cells.length}</button></div>
+          <div className="segmented"><button type="button" className={all ? "" : "on"} onClick={() => setAll(false)}>With a browser · {withBrowser.length}</button><button type="button" className={all ? "on" : ""} onClick={() => setAll(true)}>All agents · {cells.length}</button></div>
         )}
       </div>
-      {cells.length === 0 && <div className="panel"><Empty title="No workcells, so no browsers">Spawn a workcell. When its agent opens a page, the page shows here.
-        <div><Button kind="primary" onClick={() => go("spawn")}>Spawn workcells</Button></div></Empty></div>}
-      {cells.length > 0 && withBrowser.length === 0 && <div className="note" style={{ marginBottom: 12 }}>No workcell has a browser open. An agent opens one with the <span className="mono">browser</span> command. You can also open one on a tile below.</div>}
+      {cells.length === 0 && <div className="panel"><Empty title="No agents, so no browsers">Spawn an agent. When the agent opens a page, the page shows here.
+        <div><Button kind="primary" onClick={() => go("spawn")}>Spawn agents</Button></div></Empty></div>}
+      {cells.length > 0 && withBrowser.length === 0 && <div className="note" style={{ marginBottom: 12 }}>No agent has a browser open. An agent opens one with the <span className="mono">browser</span> command. You can also open one on a tile below.</div>}
       <div className="wall">
         {shown.map((cell) => <Tile key={cell.id} cell={cell} machine={machineOf(cell)} driving={driving === cell.id} onDrive={(on) => setDriving(on ? cell.id : "")} />)}
       </div>

@@ -21,6 +21,8 @@ export interface Machine {
 export interface Workspace { repo_path: string; repo_name: string; base_commit: string; base_branch: string; branch: string; path: string }
 export interface Cell {
   id: string; machine_id: string; name: string; goal: string; unix_user: string; workspace: Workspace | null; model: string;
+  /** Each other repository of the workcell, a clone in a folder of its own beside the first. `workspace` can be null when this is not empty. */
+  more_workspaces?: Workspace[];
   capabilities: Record<string, GateLevel>; credentials: string[]; task_grants: string[];
   /** Who decides a held request for this workcell: a crossing key or a prefix ending in *, to "me", "nobody" or a deciding agent's id. */
   who_decides: Record<string, string>;
@@ -31,11 +33,15 @@ export interface Cell {
   open_repositories: { credential: string; repository: string }[];
   memory: { reads: string[]; writes: string[]; stores?: StoreAttachment[] };
   /** max_workcells_stood_up counts for a whole line of workcells and is read from the one at the top of it. */
-  limits: { max_turns: number; max_minutes: number; max_tokens: number; max_workcells_stood_up: number; max_tokens_with_helpers?: number };
+  limits: { max_turns: number; max_minutes: number; max_tokens: number; max_workcells_stood_up: number; max_tokens_with_helpers?: number; /** For a persistent agent: the tokens of one day. */ max_tokens_per_day?: number };
   state: CellState; status_line: string; waiting_on: string | null;
-  usage: { turns: number; prompt_tokens: number; completion_tokens: number; upload_bytes: number; download_bytes: number; requests: number };
-  tests: { command: string; passed: boolean | null; summary: string; at: string } | null;
-  result: string | null; created_at: string; started_at: string | null; ended_at: string | null; parent_cell: string | null;
+  usage: { turns: number; prompt_tokens: number; cached_prompt_tokens?: number; completion_tokens: number; upload_bytes: number; download_bytes: number; requests: number };
+  /** `chosen_by`: who chose the command. `runs`: one entry for each repository, when the test commands of repositories ran. */
+  tests: { command: string; passed: boolean | null; summary: string; at: string; chosen_by?: "the agent" | "the user";
+    /** For a command that failed: did it fail also on the files as they were before the agent started? */
+    failed_at_the_start?: boolean; summary_at_the_start?: string;
+    runs?: { repository: string; command: string; passed: boolean | null; summary: string; failed_at_the_start?: boolean; summary_at_the_start?: string }[] } | null;
+  result: string | null; created_at: string; started_at: string | null; ended_at: string | null; minutes_worked?: number; parent_cell: string | null;
   /** The workcell that stood this one up and wrote its goal; null when the user made it. */
   stood_up_by: string | null;
   /** Set on a helper: the id of the agent whose workcell and files it works in. */
@@ -43,7 +49,42 @@ export interface Cell {
   extension_id?: string; browser?: { url: string; title: string; at: string } | null;
   agent_running: boolean; posture_level: PostureLevel;
   posture_legs?: { private_data: boolean; untrusted_input: boolean; ways_out: boolean };
+  /** The id of the persona of the agent, or none. */
+  persona?: string | null;
+  /** The ids of the skills that the agent has. */
+  skills?: string[];
+  /** A persistent agent: when its work is done it rests (the state is "finished"), and the next signal starts it again. */
+  stays?: boolean;
+  /** The tokens that it used on one day. `day` is `new Date().toDateString()`. */
+  tokens_of_the_day?: { day: string; tokens: number };
 }
+/** When a time signal is due. */
+export type Schedule = { kind: "every"; minutes: number } | { kind: "daily"; at: string } | { kind: "once"; at: string };
+/** A schedule, a text and the agent that gets it. When it is due, the text goes to the agent like a message. */
+export interface TimeSignal {
+  id: string; name: string; text: string;
+  /** The id of the agent that gets it. */
+  cell: string;
+  schedule: Schedule; next_at: string | null; last_at: string | null;
+  /** What occurred the last time, in words for the user. */
+  last_result: string;
+  /** "the user", or the id of the agent that set it. */
+  made_by: string;
+  on: boolean; created_at: string;
+  /** The schedule in words. */
+  when: string;
+  /** "the user", or the name of the agent that set it. */
+  set_by: string;
+}
+/** Who an agent is: a text that goes into its system prompt. `agents` are the ids of the cells that have it. */
+export interface Persona { id: string; name: string; description: string; text: string; agents: string[] }
+/** How to do one kind of work: a folder with a SKILL.md and other files. `text` is the full SKILL.md, given only for one skill. */
+export interface Skill { id: string; name: string; description: string; files: string[]; bytes: number; agents: string[]; text?: string }
+/** The personas and the skills: files in a folder on the user's computer. */
+/** A skill that an agent wrote and offers to the user. It is not in the library, and no agent has it, until the user accepts it. `source` is the text of each file, given only for one offer. */
+export interface OfferedSkill { id: string; skill_id: string; name: string; description: string; files: { path: string; bytes: number }[]; by_cell: string | null; by_name: string; at: string; checks: string[]; source?: Record<string, string> }
+/** The personas and the skills: files in a folder on the user's computer. `persona_of_the_demiurge` is the id of a persona, or null. */
+export interface Library { folder: string; personas: Persona[]; skills: Skill[]; skills_for_new_agents: string[]; persona_of_the_demiurge?: string | null; offered_skills?: OfferedSkill[] }
 export interface EventRecord { seq: number; time: string; machine_id: string | null; cell_id: string | null; type: string; summary: string; details: Record<string, any> }
 export interface Crossing { key: string; kind: string; title: string; explanation: string; risk: string; destination?: string; payload_sample?: string; details: Record<string, any> }
 export interface Approval {
@@ -54,7 +95,7 @@ export interface Approval {
   decided_by: string | null; note: string; created_at: string; decided_at: string | null;
 }
 export interface Credential { name: string; description: string; hosts: string[]; placeholder: string; gates: { read: GateLevel; write: GateLevel }; rules: any[]; created_at: string }
-export interface ModelConfig { id: string; provider: "openai_compatible" | "anthropic"; base_url: string; model: string; key_credential: string; context_tokens: number; extra_body: Record<string, unknown> }
+export interface ModelConfig { /** Zero is no limit: the endpoint is the user's own. */ tokens_when_no_limit_is_given?: number; id: string; provider: "openai_compatible" | "anthropic"; base_url: string; model: string; key_credential: string; context_tokens: number; extra_body: Record<string, unknown> }
 export interface MemoryScope { scope: string; in_words: string; notes: number }
 export interface MemoryNote { scope: string; name: string; text: string; written_by: string; updated_at: string }
 export interface MemoryChange {
@@ -108,7 +149,7 @@ export type Urgency = "now" | "soon" | "when_you_can";
 /** From which urgency on a way tells you. */
 export type Tell = "off" | Urgency;
 export interface ReasonForAttention {
-  key: string; kind: "waiting_for_your_decision" | "asks_for_you" | "failed" | "finished" | "quiet" | "repeating_itself" | "nearly_out" | "refused_at_the_boundary";
+  key: string; kind: "waiting_for_your_decision" | "asks_for_you" | "failed" | "finished" | "quiet" | "repeating_itself" | "only_reads" | "nearly_out" | "refused_at_the_boundary";
   urgency: Urgency; since: string;
   /** Written by the control plane; follows the workcell's name. */
   says: string;
@@ -128,18 +169,40 @@ export interface WaysToBeTold {
 export interface CapabilityInfo { name: string; description: string; arguments: Record<string, string>; risk: string; default_gate: GateLevel; extension_id: string | null }
 export interface SignalInfo { type: string; target: string; what: string; arguments: Record<string, string> }
 export interface Gateway { id: string; kind: "telegram"; credential: string; chat: string; state?: string }
-export interface ChannelPost { channel: string; n: number; at: string; from: { kind: "user" | "cell" | "gateway"; id: string; name: string }; text: string }
+export interface ChannelPost { channel: string; n: number; at: string; from: { kind: "user" | "cell" | "gateway" | "demiurge"; id: string; name: string }; text: string }
 /** A named place where agents, the user and a gateway post messages. `team_of` is set on the channel of an agent and its helpers. */
-export interface Channel { id: string; name: string; cells: string[]; gateways: Gateway[]; team_of?: string | null; made_by: string; created_at: string; posts: number; last_post: ChannelPost | null }
+/** Set while a channel waits for a Telegram chat to send its code. */
+export interface TelegramSignUp { credential: string; bot: string; code: string; link: string; expires_at: string; wrong: number }
+export interface Channel { id: string; name: string; cells: string[]; gateways: Gateway[]; telegram_sign_up?: TelegramSignUp; team_of?: string | null; made_by: string; created_at: string; posts: number; last_post: ChannelPost | null; /** The Demiurge answers what a person posts on it. */ demiurge?: boolean }
+
+export interface ToolOfAnMcpServer { name: string; description: string; input_schema: Record<string, unknown>; gate: GateLevel; changed_to?: { description: string; input_schema: Record<string, unknown> }; gone?: boolean }
+export interface McpServer { id: string; way: "command" | "http"; command?: string; environment?: Record<string, string>; url?: string; key_credential?: string; on: boolean; tools: ToolOfAnMcpServer[]; says_it_is?: string; fault?: string; connected?: boolean }
 
 export interface Snapshot {
   channels: Channel[];
+  time_signals?: TimeSignal[];
+  /** The test command that the user set for a repository, by the path of the repository. */
+  test_commands_of_repositories?: Record<string, string>;
+  requests_in_line?: RequestInLine[];
+  library?: Library;
   machines: Machine[]; cells: Cell[]; approvals: { pending: Approval[]; recent: Approval[] };
   credentials: Credential[]; models: ModelConfig[]; memory: { scopes: MemoryScope[]; head: string }; memory_stores: { kinds: KindOfStoreInfo[]; stores: MemoryStore[] }; deciding_agents: DecidingAgent[]; standing: Standing;
   groups: Group[]; questions: Question[];
   /** The gates a workcell created now would start with, and each "who decides" key in use said in words. */
   new_workcell_capabilities: Record<string, GateLevel>; who_decides_in_words: Record<string, string>; extensions: Extension[]; capabilities: CapabilityInfo[];
-  settings: { clearance_model: string; signal_model: string; stt_url: string; recent_repos: string[]; other_devices: OtherDevices };
+  /** The plugins that the Demiurge found in its folders, on or off. */
+  plugins?: Plugin[];
+  /** MCP servers that the user added. Each tool is a capability "mcp.<server>.<tool>" with the gate that is here. */
+  mcp_servers?: McpServer[];
+  settings: {
+    clearance_model: string; signal_model: string; stt_url: string; recent_repos: string[]; other_devices: OtherDevices;
+    /** The address of the server that speaks, and the voice ("" is the voice that the server uses by default). */
+    tts_url?: string; tts_voice?: string;
+    /** The search provider behind the tool web.search of the agents. null: none is set, and the agents have no web search. */
+    web_search?: { kind: string; url: string; on: boolean } | null; kinds_of_search_provider?: string[];
+    /** If each of the two speech servers answers now, and the voices that the server that speaks has. Not there on an older server. */
+    speech?: { listens: boolean; speaks: boolean; voices: string[] };
+  };
   /** Which workcells need you (by workcell id, the most urgent reason first) and how you are told. */
   attention: { by_workcell: Record<string, ReasonForAttention[]>; ways: WaysToBeTold; quiet_hours_now: boolean; urgencies: Urgency[]; urgency_in_words: Record<Urgency, string>; tell_in_words: Record<Tell, string>; formats_of_a_post: string[] };
   vocabulary: { gate_levels: GateLevel[]; network_profiles: Record<string, string>; signals: SignalInfo[] };
@@ -152,7 +215,7 @@ export interface Leg { present: boolean; what: string[] }
 export interface Posture { private_data: Leg; untrusted_input: Leg; ways_out: Leg; statement: string; level: PostureLevel }
 export interface CellDetail {
   cell: Cell; machine: Machine; posture: Posture; capability_map: CapabilityMap; approvals: Approval[];
-  checkpoints: { commit: string; label: string; time: string }[]; siblings: { id: string; name: string }[];
+  checkpoints: { commit: string; label: string; time: string; more?: { repo: string; folder: string; commit: string }[] }[]; siblings: { id: string; name: string }[];
   who_decides_from_above: RuleFromAbove[];
   standing_up: {
     may: boolean; beside: GateLevel | null; on_its_own_machine: GateLevel | null; stood_up: number; at_most: number;
@@ -160,6 +223,12 @@ export interface CellDetail {
     workcells: { id: string; name: string; state: CellState; machine: string; goal: string; stood_up_by: string }[];
   };
 }
+/** The repositories of a workcell: the first, then the others. */
+export const repositoriesOf = (cell: Cell): Workspace[] => [...(cell.workspace ? [cell.workspace] : []), ...(cell.more_workspaces ?? [])];
+/** The clone that a workcell has of one repository of the user, or none. */
+export const workspaceFor = (cell: Cell, repoPath: string): Workspace | undefined => repositoriesOf(cell).find((one) => one.repo_path === repoPath);
+/** The query that reads the diff of one repository of a workcell. The first repository has no query. */
+export const repositoryQuery = (cell: Cell, workspace: Workspace | undefined): string => (!workspace || workspace === cell.workspace ? "" : `repository=${encodeURIComponent(workspace.repo_path)}`);
 export interface DiffSummary { stat: string; files: { path: string; added: number; removed: number }[]; commits: string[]; truncated: boolean }
 export interface Diff extends DiffSummary { diff: string }
 export interface RepoInfo {
@@ -168,7 +237,7 @@ export interface RepoInfo {
 }
 export interface Signal { type: string; [argument: string]: any }
 export interface SpawnPlan {
-  request: Signal; workcells: { goal: string; name: string }[]; repo: string | null; model: string; machines: string; shared: boolean;
+  request: Signal; workcells: { goal: string; name: string }[]; repo: string | null; /** The other repositories of each workcell. */ more_repos?: string[]; model: string; machines: string; shared: boolean;
   cells_have_root: boolean; network: NetworkShape; network_says: string; credentials: string[];
   limits: { max_turns: number; max_minutes: number; max_tokens: number; max_workcells_stood_up: number }; capability_map: CapabilityMap; posture: Posture;
   /** Where these workcells may stand up workcells of their own, each with its gate; both null when they may not. */
@@ -179,9 +248,19 @@ export interface SpawnPlan {
   open_repositories: { credential: string; repository: string }[]; memory: { reads: string[]; writes: string[]; stores?: StoreAttachment[] };
   /** The memory stores these workcells get. One that is new is made when the workcells are made. */
   memory_stores?: { name: string; kind: KindOfStore; kind_name: string; is_new: boolean; tools: ToolsOfAStore; captures: boolean; injects: boolean }[];
+  /** The name of the persona that these agents get, and the ids of their skills with the ones that each new agent gets. */
+  persona?: string | null; skills?: string[];
+  /** These agents are persistent agents. */
+  stays?: boolean;
+  /** Not empty: a persistent agent gets no memory store of its own, and this sentence says why. */
+  no_own_memory?: string;
 }
 export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; plan?: SpawnPlan }
-export interface Compiled { heard: string; proposals: Proposal[]; unclear: string | null }
+export interface Compiled { heard: string; turn?: string; proposals: Proposal[]; reply?: string; unclear: string | null; seconds?: number }
+/** One request to a model endpoint: the one that the endpoint serves now (`served_since` is set), or one that waits in the line. */
+export interface RequestInLine { id: number; who: string; cell_id?: string; model: string; since: string; served_since: string | null; first: boolean }
+/** One sentence that the user said to the Demiurge at an earlier time, and what the Demiurge answered. */
+export interface TurnWithTheDemiurge { id: string; at: string; heard: string; reply: string; says: string[]; applied: string[]; seconds: number }
 export type ApplyResult = { ok: true; signal: Signal; did: string; result: unknown } | { ok: false; signal: Signal; error: string };
 export interface BrowserFrame { running: boolean; url?: string; title?: string; jpeg?: string; width: number; height: number }
 export interface TranscriptEntry {
@@ -254,7 +333,18 @@ export const get = <T = any>(path: string) => call<T>("GET", path);
 export const post = <T = any>(path: string, body: unknown = {}) => call<T>("POST", path, body);
 export const remove = <T = any>(path: string) => call<T>("DELETE", path);
 
+/** One folder of a workcell, read inside its machine as the Unix user of the workcell. */
+export interface FileEntry { name: string; kind: "folder" | "file" | "link" | "other"; size: number; changed_at: string; link_to?: string; to_a_folder?: boolean }
+export interface FolderOfAWorkcell { path: string; home: string; work_folder: string; entries: FileEntry[]; not_shown: number }
+export interface FileOfAWorkcell { path: string; size: number; changed_at: string; kind: "text" | "image" | "binary"; text?: string; cut?: boolean }
+
 export function socketUrl(path: string): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${scheme}//${window.location.host}${path}${path.includes("?") ? "&" : "?"}token=${token}`;
+}
+
+/** A plugin: code that adds to the Demiurge, to the cockpit, or to both. Only the user turns one on. */
+export interface Plugin {
+  id: string; name: string; description: string; version?: string; folder: string; shipped: boolean; on: boolean; problem?: string;
+  server?: string; cockpit?: string; rail?: { label: string; icon?: string }; dock?: boolean; capabilities: string[];
 }

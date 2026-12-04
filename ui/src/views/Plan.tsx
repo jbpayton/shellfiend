@@ -8,10 +8,12 @@ function planFacts(plan: SpawnPlan): [string, React.ReactNode][] {
   // The server also tells if they can start helpers in their own workcell.
   const may = plan.may_stand_up_workcells as (SpawnPlan["may_stand_up_workcells"] & { in_its_workcell?: GateLevel | null }) | undefined;
   const standsUp = may?.in_its_workcell || may?.beside_it || may?.on_their_own_machines ? may : null;
-  const separate = !standsUp ? "" : standsUp.beside_it && standsUp.on_their_own_machines ? "beside it or on machines of their own" : standsUp.beside_it ? "beside it on its machine" : standsUp.on_their_own_machines ? "on machines of their own" : "";
+  const separate = !standsUp ? "" : standsUp.beside_it && standsUp.on_their_own_machines ? "on the same machine or on machines of their own" : standsUp.beside_it ? "on the same machine" : standsUp.on_their_own_machines ? "on machines of their own" : "";
   return [
-    ["Workcells", <span>{plan.workcells.length} · <span className="mono">{plan.workcells.map((w, n) => w.name ?? `workcell ${n + 1}`).join(", ")}</span></span>],
+    ["Agents", <span>{plan.workcells.length} · <span className="mono">{plan.workcells.map((w, n) => w.name ?? `agent ${n + 1}`).join(", ")}</span></span>],
+    ...(plan.stays ? [["Persistent", <span>{plan.workcells.length === 1 ? "The agent stays" : "Each agent stays"} when its work is done. <span className="dim">The next signal starts it again. The limits are for one piece of work.</span></span>] as [string, React.ReactNode]] : []),
     ["Repository", plan.repo ? <span className="mono">{shortPath(plan.repo)}</span> : <span className="dim">none: an empty home directory</span>],
+    ...(plan.more_repos?.length ? [["More repositories", <span><span className="mono">{plan.more_repos.map(shortPath).join(", ")}</span> <span className="dim">· each is a clone in a folder of its own, on a branch of its own</span></span>] as [string, React.ReactNode]] : []),
     ["Machines", <span>{plan.machines}{plan.shared && <span className="dim"> · separate Unix users, not separate machines</span>}</span>],
     ["Root", plan.cells_have_root ? "root inside the machine" : "no root: an ordinary Unix user"],
     ["Network", <span><Profile profile={network.profile} /> <span className="dim">{plan.network_says}</span></span>],
@@ -25,9 +27,12 @@ function planFacts(plan: SpawnPlan): [string, React.ReactNode][] {
     ...(plan.memory_stores?.length ? [["Memory stores", <span>{plan.memory_stores.map((store, index) => (
       <span key={store.name}>{index ? ", " : ""}<b>{store.name}</b>{store.is_new && <span className="chip">new</span>} <span className="dim">{store.kind_name.toLowerCase()} · {store.tools === "none" ? "no tools" : store.tools === "read" ? "tools that read" : "tools that read and write"}{store.captures ? " · keeps their work" : ""}{store.injects ? " · gives them related lines" : ""}</span></span>
     ))}</span>] as [string, React.ReactNode]] : []),
+    ...(plan.no_own_memory ? [["Memory of the agent", <span>No memory store of its own. <span className="dim">{plan.no_own_memory}</span></span>] as [string, React.ReactNode]] : []),
+    ...(plan.persona ? [["Persona", <span>{plan.persona}</span>] as [string, React.ReactNode]] : []),
+    ...(plan.skills?.length ? [["Skills", <span className="mono">{plan.skills.join(", ")}</span>] as [string, React.ReactNode]] : []),
     ["Model", <span className="mono">{plan.model}</span>],
-    ["Limits", <span className="mono">{plan.limits.max_minutes} min · {count(plan.limits.max_tokens)} tokens</span>],
-    ...(standsUp ? [["Workcells of its own", <span>can make {plan.limits.max_workcells_stood_up} in all, {standsUp.in_its_workcell ? `as helpers in its workcell${separate ? `, and as workcells ${separate}` : ""}` : separate} <GateChip gate={(standsUp.in_its_workcell ?? standsUp.beside_it ?? standsUp.on_their_own_machines)!} /> <span className="dim">Each gets no more than its parent has. Together they can use many times these limits.</span></span>] as [string, React.ReactNode]] : []),
+    ["Limits", <span className="mono">{plan.limits.max_minutes > 0 ? `${plan.limits.max_minutes} min · ` : ""}{plan.limits.max_tokens > 0 ? `${count(plan.limits.max_tokens)} tokens` : plan.limits.max_minutes > 0 ? "no limit of tokens" : "none"}</span>],
+    ...(standsUp ? [["Agents that it starts", <span>can have {plan.limits.max_workcells_stood_up} at work at one time, {standsUp.in_its_workcell ? `as helpers in its workcell${separate ? `, and as agents with workcells of their own ${separate}` : ""}` : `as agents with workcells of their own ${separate}`} <GateChip gate={(standsUp.in_its_workcell ?? standsUp.beside_it ?? standsUp.on_their_own_machines)!} /> <span className="dim">Each gets no more than its parent has. Together they can use many times these limits.</span></span>] as [string, React.ReactNode]] : []),
   ];
 }
 
@@ -40,7 +45,7 @@ export function PlanView({ plan }: { plan: SpawnPlan }) {
       {plan.workcells.length > 1 && new Set(plan.workcells.map((w) => w.goal)).size > 1 && (
         <div className="panel">
           <table className="table compact"><tbody>
-            {plan.workcells.map((w, n) => <tr key={n}><td className="mono nowrap">{w.name ?? `workcell ${n + 1}`}</td><td>{w.goal}</td></tr>)}
+            {plan.workcells.map((w, n) => <tr key={n}><td className="mono nowrap">{w.name ?? `agent ${n + 1}`}</td><td>{w.goal}</td></tr>)}
           </tbody></table>
         </div>
       )}

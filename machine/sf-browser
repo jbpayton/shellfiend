@@ -11,6 +11,7 @@
 //   browser eval <javascript>     evaluate an expression in the page and print the result as JSON
 //   browser screenshot [file]     save a PNG (default: ./screenshot.png)
 //   browser back                  go back one page
+//   browser errors                the JavaScript errors of the page since it was opened, each different one once with its count
 //   browser status | close
 //
 // Pages on localhost load directly, so this is also how to look at a dev server running in this machine.
@@ -101,11 +102,39 @@ async function daemon() {
   let timer = null;
   const watch = (p) => p.on("framenavigated", (frame) => {
     if (frame !== p.mainFrame() || p !== page) return;
+    leaving = false;
     clearTimeout(timer);
     timer = setTimeout(() => report(upstream, p), 400);
   });
-  watch(page);
-  context.on("page", (opened) => { page = opened; watch(opened); opened.on("close", () => { page = context.pages().at(-1) || page; }); });
+  // The errors of the page: what a person sees in the JavaScript console. A page can give the same error on each frame,
+  // so each different error is kept one time with its count, and a command says only how many are new.
+  const errors = new Map();
+  let errorsInAll = 0, errorsTold = 0, differentTold = 0;
+  // From `browser open` until the new page is there, the old page can still give errors. They are not errors of the new page.
+  let leaving = false;
+  const forget = () => { errors.clear(); errorsInAll = 0; errorsTold = 0; differentTold = 0; };
+  const note = (text, where) => {
+    const message = String(text).replace(/\s+/g, " ").trim().slice(0, 300);
+    if (!message || leaving) return;
+    errorsInAll++;
+    const known = errors.get(message);
+    if (known) known.times++;
+    else if (errors.size < 200) errors.set(message, { message, times: 1, ...(where ? { at: where } : {}) });
+  };
+  const listen = (p) => {
+    p.on("pageerror", (error) => note(error && error.message || error, String(error && error.stack || "").split("\n").slice(1, 3).map((line) => line.trim()).join(" < ").slice(0, 300)));
+    p.on("console", (message) => { if (message.type() === "error") { const from = message.location(); note(message.text(), from && from.url ? `${from.url}:${from.lineNumber}` : ""); } });
+  };
+  /** What a command adds to its answer when the page gave errors since the last command. Not for the commands of the browser wall. */
+  const QUIET = new Set(["errors", "frame", "click_at", "keys", "scroll", "status", "close"]);
+  const newErrors = (command) => {
+    if (QUIET.has(command) || errorsInAll === errorsTold) return undefined;
+    const said = `the page gave ${errorsInAll - errorsTold} JavaScript ${errorsInAll - errorsTold === 1 ? "error" : "errors"} since the last command (${errors.size - differentTold} new, ${errors.size} different in all). "browser errors" shows each one once.`;
+    errorsTold = errorsInAll; differentTold = errors.size;
+    return said;
+  };
+  watch(page); listen(page);
+  context.on("page", (opened) => { page = opened; watch(opened); listen(opened); opened.on("close", () => { page = context.pages().at(-1) || page; }); });
 
   let idle = setTimeout(shutdown, IDLE_MS);
   async function shutdown() {
@@ -120,7 +149,9 @@ async function daemon() {
     async open([url]) {
       if (!url) throw new Error("browser open: which URL?");
       if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = "http://" + url;
-      const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
+      forget();
+      leaving = true;
+      const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 }).finally(() => { leaving = false; });
       await settle();
       const text = await page.innerText("body", { timeout: 5000 }).catch(() => "");
       return brief({ status: response ? response.status() : null, text_start: text.slice(0, 600), more: text.length > 600 ? "browser text" : undefined });
@@ -148,6 +179,11 @@ async function daemon() {
       return { saved: target };
     },
     async back() { await page.goBack({ timeout: 30000 }).catch(() => {}); return brief(); },
+    async errors() {
+      errorsTold = errorsInAll; differentTold = errors.size;
+      const all = [...errors.values()].sort((a, b) => b.times - a.times);
+      return { errors_in_all: errorsInAll, different: all.length, errors: all.slice(0, 30), ...(all.length > 30 ? { not_shown: all.length - 30 } : {}) };
+    },
     async status() { return brief({ running: true }); },
     // The next four are what the browser wall uses: a picture of the page, and the user's hands on it.
     async frame() { return brief({ jpeg: (await page.screenshot({ type: "jpeg", quality: 55 })).toString("base64"), width: 1280, height: 800 }); },
@@ -169,6 +205,8 @@ async function daemon() {
         const { command, args } = JSON.parse(received);
         if (!commands[command]) throw new Error(`unknown command "${command}"; run: browser help`);
         answer = { ok: true, result: await commands[command](args || []) };
+        const said = newErrors(command);
+        if (said) answer.errors_of_the_page = said;
       } catch (error) {
         answer = { ok: false, error: String(error && error.message || error).split("\n")[0].slice(0, 600) };
       }
@@ -196,7 +234,7 @@ async function main() {
   const [command, ...args] = process.argv.slice(2);
   if (command === "--daemon") return daemon();
   if (!command || command === "help" || command === "--help") {
-    process.stdout.write(fs.readFileSync(__filename, "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 17).map((l) => l.slice(3)).join("\n") + "\n");
+    process.stdout.write(fs.readFileSync(__filename, "utf8").split("\n").filter((l) => l.startsWith("//")).slice(0, 18).map((l) => l.slice(3)).join("\n") + "\n");
     return;
   }
   const name = command.replace(/-/g, "_");
@@ -217,6 +255,8 @@ async function main() {
   }
   if (!answer.ok) { console.error(`browser: ${answer.error}`); process.exit(1); }
   console.log(typeof answer.result === "string" ? answer.result : JSON.stringify(answer.result, null, name === "frame" ? 0 : 2));
+  // On the error stream, so that the answer on the output stream stays what a program can read.
+  if (answer.errors_of_the_page) console.error(`browser: ${answer.errors_of_the_page}`);
 }
 
 main().catch((error) => { console.error(`browser: ${error.message}`); process.exit(1); });

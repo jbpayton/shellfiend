@@ -1,7 +1,7 @@
 // The microphone button, wherever something can be said instead of typed.
 import { useEffect, useRef, useState } from "react";
 import { call } from "../api.ts";
-import { say, toast } from "../store.ts";
+import { say, toast, useStore } from "../store.ts";
 import { Icon } from "../bits.tsx";
 
 /**
@@ -15,6 +15,8 @@ export function Talk({ onHeard, label = "Talk", bare, title }: { onHeard: (text:
   const recorder = useRef<MediaRecorder | null>(null);
   const startedAt = useRef(0);
   const wanted = useRef(false);
+  // An older Demiurge does not say if the server answers: then the button is as before.
+  const deaf = useStore((s) => s.snapshot?.settings.speech?.listens) === false && phase === "idle";
   useEffect(() => () => { recorder.current?.stream.getTracks().forEach((track) => track.stop()); }, []);
   // Alone, the button has no room beside it for what went wrong.
   useEffect(() => { if (bare && problem) toast("bad", problem); }, [bare, problem]);
@@ -63,7 +65,8 @@ export function Talk({ onHeard, label = "Talk", bare, title }: { onHeard: (text:
   const release = () => { if (phase === "recording" && Date.now() - startedAt.current > 600) stop(); };
   return (
     <>
-      <button type="button" className={`button talk talk-${phase} ${bare ? "icon-only" : ""}`} title={`${title ? `${title}. ` : ""}Hold the button to talk, or push it one time to start and again to stop`}
+      <button type="button" className={`button talk talk-${phase} ${bare ? "icon-only" : ""}`} disabled={deaf}
+        title={deaf ? "The speech-to-text server does not answer. Set its address in Demiurge settings, in Models and speech." : `${title ? `${title}. ` : ""}Hold the button to talk, or push it one time to start and again to stop`}
         onPointerDown={(e) => { e.preventDefault(); if (phase === "recording") stop(); else void start(); }} onPointerUp={release} onPointerLeave={release}
         onKeyDown={(e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); if (phase === "recording") stop(); else void start(); } }}>
         <Icon name="mic" size={13} />{bare ? "" : phase === "recording" ? "Listening" : phase === "sending" ? "Hearing it" : phase === "asking" ? "Microphone…" : label}

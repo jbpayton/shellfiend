@@ -125,10 +125,10 @@ export function deciderInWords(decider: Decider): string {
 /** Where the rule that named the decider was set, in words; empty when no rule did. */
 export function whereItWasSet(decider: Decider, cell: Cell | null): string {
   switch (decider.set_by) {
-    case "workcell": return "set for this workcell";
-    case "line": return decider.set_on === cell?.name ? "set for this workcell and the workcells that it makes" : `set for ${decider.set_on} and the workcells that it makes`;
+    case "workcell": return "set for this agent";
+    case "line": return decider.set_on === cell?.name ? "set for this agent and the agents that it starts" : `set for ${decider.set_on} and the agents that it starts`;
     case "group": return `set for the group ${decider.set_on}`;
-    case "standing": return "set for every workcell";
+    case "standing": return "set for every agent";
     default: return "";
   }
 }

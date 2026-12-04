@@ -304,14 +304,28 @@ not the capability channel of `server/channel.ts`, which is the socket that the 
   reads with `getUpdates` and sends with `sendMessage`; no workcell gets the token. A message from a different chat
   is refused, and the timeline shows the id of that chat one time. `SHELLFIEND_TELEGRAM_API_URL` points the
   gateway at a stand-in.
+- The usual way to connect a chat is a sign-up with a code (`start_telegram_sign_up`), as OpenClaw and Hermes pair a
+  chat: the Demiurge asks Telegram for the name of the bot (`getMe`), makes a code of 8 letters and digits, and the
+  cockpit shows the link `https://t.me/<bot>?start=<code>` as a code to scan. The chat that sends `/start <code>`
+  (or the code alone, because some Telegram programs do not send it with the link) becomes the chat of the channel.
+  The code is good one time and for 10 minutes; five wrong codes end the sign-up; a restart of the Demiurge ends it;
+  the code is in no record of the timeline. One bot serves one channel. The panel of the channel also takes the
+  token of a new bot (`POST /api/channels/<id>/telegram {token}`, not a signal, so the token is in no record of a
+  signal): Telegram must accept it, it is stored as the credential `telegram_<name of the bot>`, and the sign-up
+  starts. Shellfiend does not use the managed-bot
+  service of Hermes, which makes the bot for the user: that service is a computer of a different company that would
+  see the token. A manager bot of the user (Telegram "Bot Management Mode", link `t.me/newbot/<manager>/<name>`,
+  `getManagedBotToken`) needs no such computer and is planned as an option for the time when each agent has its own bot.
 - Signals: `make_channel`, `remove_channel`, `join_channel`, `leave_channel`, `post_on_channel`,
-  `connect_telegram`, `disconnect_telegram`, and `channel` in a spawn.
+  `start_telegram_sign_up`, `cancel_telegram_sign_up`, `connect_telegram`, `disconnect_telegram`, and `channel` in a spawn.
 
 ## The map
 
-A page that shows what there is and what talks to what: machines with their workcells and agents, helpers under
-their captain, channels and gateways, and the resources (model endpoints, memory stores, credentials,
-repositories, the web through the proxy). A dot moves along a line when something goes across it. The map is for
+A page that shows what there is and what talks to what: the agents in the middle, each in its workcell with its
+helpers under it, channels and gateways at the left, and at the right what the agents use (model endpoints, memory
+stores, credentials, repositories, machines, the web through the proxy). An agent is not in a machine: it uses
+one. Thus a machine is one of the things at the right, with a line from each agent that uses it, and a machine
+that no agent uses stays there, drawn quieter. Web traffic goes from the agent to the web. A dot moves along a line when something goes across it. The map is for
 looking. Nobody draws a line. To change something, the user selects things and tells the Demiurge in words, and
 the change comes to the dock as proposed signals. Model use and web requests come to the map as live notes
 (`publish("traffic", …)`) that are not kept; the rest comes from the events.
@@ -553,7 +567,331 @@ The rules that matter most here:
 
 The names of the product and of its themes are names, and they stay.
 
-## Extensions
+## Agent and workcell: the two words
+
+The product said "workcell" for the actor and for the place, and that confused its user. Since 2026-11-28 the text
+that a person reads keeps them apart. An **agent** is the one that acts: it is started, paused, killed, told, it asks,
+it finishes. Each card in the cockpit is an agent. A **workcell** is the place: the files, the clone, the diff, the
+checkpoints, the boundary, the posture, the seal. A captain and its helpers are several agents in one workcell.
+Identifiers, routes, signal types, capability names and event types keep the old word (`Cell`, `#/workcells`,
+`set_standing_up_workcells`, `workcell.start_helper`). The rule is in `docs/WORDS.md`.
+
+## The Demiurge is an agent you talk with
+
+`compileSignal` in `server/signals.ts` is one turn of a conversation, not a command parser. Each answer of the model
+has a `reply` (what the Demiurge says) and `signals` (what it proposes; either can be empty). The last 8 turns go to
+the model with each new sentence, with a line that says which proposals the user confirmed, so "do the same for the
+other one" has a meaning. The turns are kept in the record `demiurge/conversation` (60 turns). The state that the
+model reads lists each agent with its limits, its result and its network profile, so it can answer questions and not
+only change things. Nothing changes without the user's confirmation, as before.
+
+The Demiurge can have a **persona** from the library (`setting/persona_of_the_demiurge`, the signal
+`set_persona_of_the_demiurge`, or the Personas page). The text of the persona is the last thing in its instructions
+and it is told to change only the words of `reply`.
+
+## Several repositories in one workcell
+
+- `Cell.workspace` is the first repository, in the folder `work`. `Cell.more_workspaces` holds each other one, in a
+  folder of its own beside `work`, with its own branch, base commit and landing repository
+  (`landing/<cell>--<folder>.git`). `workspacesOf(cell)` gives all of them, and `findWorkspace(cell, reference)`
+  finds one by path, folder or name. The first is kept apart in the record so that a workcell with one repository
+  is the same record as before.
+- A spawn takes `more_repo_paths`. The signal `add_repository` gives an agent one more while it works (it is not
+  marked as a change that widens access: the user chose that it is applied when it is said). The capability
+  `repository.add` lets an agent ask, with the gate "approval" by default. The memory scope of each repository is
+  added to what the agent reads and writes. The agent is told at its next step, one time for each change
+  (`aboutItsRepositories`). Helpers get each folder.
+- The diff is for one repository (`GET /api/cells/<id>/diff?repository=`). `land` takes `repository`; with none,
+  each lands in sequence and the first that fails stops the rest. Git has no step that lands two repositories
+  together, so Shellfiend does not pretend to have one.
+- A checkpoint makes one commit for each repository and keeps the others in `details.more` of the event. A rollback
+  puts the first back to the commit and each other one back to its commit from that event. A repository that came
+  after the checkpoint does not change, and the timeline says so.
+- Tests: see "The test command of a repository" below. With no such command, the agent gives one test command at
+  `finish` and is told to give one that runs the tests of each repository that it changed.
+- A fork starts each repository from its commit of one checkpoint (`CellRequest.more_from`). A draft pull request is
+  for one repository: with more than one, the agent must name it (`repository=`), and the call says so if it does not.
+
+## The test command of a repository
+
+`server/the_test_command_of_a_repository.ts`. An agent chooses the test command that it gives at `finish`, and it can
+choose a narrow one: one test that passes while the suite fails. The mark "tests passed" was then true and still
+misleading. So:
+
+- The user sets the test command of a repository one time (signal `set_test_command {repo_path, command}`, the panel
+  on the Repository page, or a sentence to the Demiurge). An empty command takes it away.
+- At `finish`, for each repository of the workcell that has such a command and that the agent changed (a file that is
+  not committed, or a commit after the base), the Demiurge runs that command in that repository. The command of the
+  agent is then not used. A repository that the agent did not change is not tested, so that an agent that only read
+  is not sent back for a failure that was there before.
+- `Cell.tests.chosen_by` says who chose the command ("the user" or "the agent"), and `Cell.tests.runs` has one
+  entry for each repository. The cockpit shows "command of the repository" or "command of the agent" beside the
+  result.
+- The agent is told the command in its system prompt, and told again if the run fails.
+
+## What an agent is given and told, so that it can do its work
+
+The agent is one of those for whom the system is made. A decision that is easy to build but gives the agent a wrong
+picture of its state makes wrong work. So where the Demiurge changes the state of an agent, or knows something that
+the agent needs, it says so. Each of these has a test in
+`tests/what_an_agent_is_given_and_told_so_that_it_can_do_its_work.test.ts`.
+
+- **A fork is a true copy.** `forkCell` makes each repository from one checkpoint, as before, and then
+  `copyTheOtherFiles` copies the rest of the home folder: the files that git ignores (installed packages, build
+  output) and the files outside the repositories. Not copied: `.shellfiend` and `.gitconfig`, which the Demiurge
+  writes for each agent (its token, its name in git). `giveTheForkWhatTheFirstKnew` (in `server/agent/loop.ts`) gives
+  the fork the conversation of the first agent, with its own system prompt, and then one message that says that it is
+  a copy, what its home folder is, what did not come (processes, requests that waited, channels, time signals), and
+  its new task. The persona and the skills come too. One thing cannot be the same on one machine: the path of the
+  home folder. The fork is told, and told that a file with the old path in it (a Python virtual environment) must be
+  made again. If the copy of the other files fails, the fork starts with the repositories only, and it is told that.
+- **A workcell that an agent stands up "with my work"** gets the same copy of all the files, and each repository of
+  the caller, not only the first. It does not get the conversation: a fresh context is the purpose of it.
+- **Rollback and landing are said to the agent** (`noteForTheAgent`). After a rollback, each agent that works on the
+  files is told which checkpoint, that its conversation still shows changes that are gone, that commits after the
+  checkpoint are still in the history, and that ignored files did not change. After a landing it is told which
+  commit the user took. A note starts no agent: a running or paused agent gets it at its next step, and an ended
+  agent finds it when a message starts it again.
+- **Limits come with a warning and a last message.** The system prompt says the limits (`aboutItsLimits`). At 80 % of
+  a limit the agent is told one time to bring the work to a state that can be left. At the limit an agent that did
+  work in this run gets one last turn, in which no tool runs, to write what is done and what remains. That text is
+  in the result of the agent ("What the agent wrote at the limit"). The last turn uses tokens above the limit: at
+  most 1500 for the answer, plus the conversation as input.
+- **A test that failed before the agent is not put on the agent.** When the test command fails at `finish`,
+  `resultAtTheStart` keeps the work in a commit (`refs/shellfiend/kept-for-tests-on-the-start-state`), sets the files
+  to the start state, runs the same command, and puts the work back. The ignored files stay in place during this, so
+  the command has the installed packages. The agent gets both outputs. If the command failed at the start too, it is
+  told to correct only what its changes caused, to leave an old failure, and to report it. `Cell.tests` has
+  `failed_at_the_start` and `summary_at_the_start`, and the cockpit shows "failed before the agent also". This is
+  not done while a different agent works on the same files, and what was staged in git is not staged after it.
+- **The conversation gets shorter.** Each agent is told at the start that old command output is cut first, so that
+  it writes what it needs to a file or to its memory.
+
+## Names of machines, and removal
+
+- `nameForAMachine` gives a colour, a stone and a kind of machine (17,280 names), and tries again when a name is in
+  use. A spawn and an agent that starts a machine give no name. A name from the user stays. An extension machine
+  keeps the name of its extension.
+- The signal `remove_machine` (a name, or "all") kills the agents that use the machine, removes them and their
+  workcells, destroys the container and drops the record. The Machines page does the same. Before this, no signal
+  could remove a machine: the Demiurge said that it would and proposed nothing. Its instructions now forbid a
+  promise with no signal. `remove` with `cell: "all"` removes each agent that ended.
+
+## When the Demiurge starts again
+
+Agents outlive the process that made them: the conversation of each agent is in the store and its files are in its
+machine. At start, `reconcile()` gives back the agents that were at work or waited for the user, and `main.ts` starts
+each of them again with one message that says what occurred. A call that had no result gets a result that says it was
+lost. A request that waited for a decision is gone, and the agent makes it again; a question to the user stays open.
+A paused agent stays stopped until the user tells it to continue, and an agent on a machine that is gone fails.
+
+The limit of minutes is a limit on work (`Cell.minutes_worked`). The time between two runs, the time in pause and the
+time that the agent waits for the user or for a decision do not count.
+
+## Persistent agents and time signals
+
+`server/persistent_agents_and_time_signals.ts`. The question was what makes an agent persistent. The answer is one
+thing: what it does when the work in hand is done. A task agent stops. A persistent agent (`Cell.stays`) rests, and the
+next signal starts it again. Memory, a workspace, a persona and a name are options of any agent.
+
+- There is no new state. A persistent agent that rests is `finished` with `stays`; the cockpit says "rests". A message,
+  a post from a person on a channel and a time signal each start a finished agent again, with its conversation.
+- Its limits of minutes and tokens are for one piece of work, from the signal to the rest. `limits.max_tokens_per_day`
+  (2,000,000 unless changed) stops an agent that wakes itself without end.
+- It gets `time_signal.set/list/remove`, `user.ask` and `user.tell`, and one message that says what it is.
+- Its rest raises no attention. When it needs the user it asks (`user.ask`), tells (`user.tell`, a note with the agent
+  until the user saw it) or posts on a channel.
+
+A **time signal** is a schedule (each N minutes, each day at a time, or one time), a text and the agent that gets it.
+It goes to an agent that exists, as a message marked as a time signal. The user sets them (`set_time_signal`), and an
+agent with the capability sets them for itself (not faster than each 5 minutes, 8 at most, and it cannot change one
+that the user set). Self-set signals are how an agent does work with no end and no plan: it decides when to look
+again, sets the signal and rests. A look each 15 seconds gives what is due. A signal that was due while the Demiurge
+was off comes one time, late, and says how late; the times that were missed are not made up for. Not given: to a
+killed or paused agent, to an agent on a machine that does not run, to an agent at its limit for the day.
+
+One persistent agent gets a memory store of its own at its spawn: a new associative store named "Memory of <name>",
+with its tools, capture and related lines, which the agent is told to curate. The request can say `own_memory: false`.
+When the engine for such stores is not installed, the plan says why there is none (`no_own_memory`).
+
+## The Demiurge on a channel
+
+`server/the_demiurge_on_a_channel.ts`. `Channel.demiurge` makes the Demiurge listen on a channel: what a person posts
+there (the user in the cockpit, or a person through the Telegram gateway) is a sentence to the Demiurge, and its reply
+and its proposals are posts. "yes" applies the proposals that do not widen access; "no" drops them; a new sentence
+replaces them. A proposal that widens access is never applied from a channel, because the people in a chat room are
+not checked as the person at the cockpit is. Switching it on is itself marked as widening access.
+
+A question that an agent asks the user (`user.ask`) is posted by the Demiurge on each channel where it listens and
+the agent is; if there is none, on the channels where it listens that are connected to Telegram. The agents on the
+channel do not get that post. "answer <agent>: <text>" on the channel answers the question immediately, with no
+proposal, because an answer widens nothing. In other words to the Demiurge, the signal `answer_question` does the
+same after "yes". This is the one way in which the text of a question leaves the computer, and the user sets it up.
+
+## Docker Compose
+
+`Dockerfile`, `compose.yaml`, `compose.env.example`. One container for the Demiurge and the cockpit, on the network of
+the host, with the Docker socket; two services that only build the machine image and the proxy image. The data folder
+and the folder with the repositories are mounted at the same paths as on the host, because the Demiurge gives these
+paths to Docker. Run on 2026-11-28: one agent, from spawn to diff, with the local model. The profile `speech` adds the two speech servers. Not in the file yet: the associative memory engine. Kubernetes is the second step and needs workcells as
+pods.
+
+## Speech is optional
+
+`speech/`: two small servers in one image (786 MB with ffmpeg; the models are not in it), both on the CPU, both with the
+OpenAI endpoints. `speech_to_text_server.py` runs Parakeet TDT 0.6B v3 through onnx-asr (640 MB; it came from the
+Worlds by Wire project). `text_to_speech_server.py` runs Kokoro 82M v1.0 through kokoro-onnx (310 MB + 28 MB of
+voices). Kokoro was chosen on 2026-11-28 as the small model that the public comparisons rate best for natural English
+(Apache 2.0). Its full-size ONNX export is used: on this computer it made speech 5 times faster than it is spoken, and
+the int8 export was slower than speech.
+
+The Demiurge needs neither. It looks each 30 seconds whether each address answers (`settings.speech`), and the
+cockpit shows what is there: with no listening server "Talk" is off, and with no speaking server the cockpit uses the
+voice of the browser. `POST /api/voice/speak {text}` gives the audio. The addresses and the voice are settings
+(`stt_url`, `tts_url`, `tts_voice`), so any server with these endpoints can take the place of ours.
+
+## The line of requests to a model
+
+A local model serves one request at a time, and the user could not see whether a sentence was being worked on. Every
+model call goes through `chat()` in `server/agent/providers.ts`, which keeps a line for each endpoint. An endpoint on
+loopback gets one request at a time unless `requests_at_a_time` of the endpoint says otherwise (0 is no limit); other
+endpoints have no limit unless one is set. A request marked `first` (the Demiurge, deciding agents) goes before the
+requests of agents, and does not stop the request that is served now. The line is in the snapshot
+(`requests_in_line`) and is broadcast when it changes. The strip at the top of the dock shows it.
+
+## Extensions: skills, tools and plugins
+
+"Extension" is the family name. A **skill** is instructions and files for one kind of work. A **tool** is a function
+call that an agent gets (the section "Tools" below; called "extension" in the code and before 2026-11-28). A **plugin**
+is code that adds to the Demiurge or to the cockpit, and only the user turns one on. Tools are kept few on purpose: each one costs
+context in every agent, and an agent already has a shell. A tool earns its place when the call needs a credential
+that the agent must not hold. A **persona** is not an extension.
+
+### Personas and skills: the library
+
+`server/the_library_of_personas_and_skills.ts`. The library is a folder of plain files (`<data dir>/library`, or
+`SHELLFIEND_LIBRARY_DIR`): `personas/<id>.md` and `skills/<id>/SKILL.md` with any other files. The user can edit it by
+hand or keep it in Git.
+
+- An agent has one persona or none (`Cell.persona`). The text is the last paragraph of its system prompt.
+- An agent has a list of skills (`Cell.skills`). At each start the Demiurge copies them to
+  `/home/<unix user>/skills/<id>`, owned by root: the agent reads and runs them and cannot change them. The system
+  prompt lists the id and the description of each; the agent reads the SKILL.md when the work calls for it.
+- A change while the agent exists reaches it as one message from the control plane with its next step.
+- A helper or an agent that an agent started gets the skills of its starter and no persona.
+- A skill runs in the workcell, inside its boundary. It gives no new way out.
+
+**Skills that agents offer.** An agent can write a skill and offer it (`sf skill submit <directory>`, the capability
+`skill.submit`, logged by default). The files are checked as data (plain paths, text only, sizes, hidden characters,
+a SKILL.md with a name and a description) and kept in `<library>/offered/<offer>`. The checks also mark things for
+the user: a web address, a command that crosses the boundary, a name that is already in the library. Nothing of an
+offer is run on the host, and no model reviews it: an offered skill is text that later agents will follow, so the
+user reads it. Only the user puts it in the library, and no agent gets it from that.
+
+### Plugins
+
+`server/plugins.ts`, `plugins/README.md` (how to write one), `ui/src/views/Plugins.tsx`. A plugin is a folder with a
+`plugin.json`. It is found while the Demiurge runs, in `plugins/` beside the code (the ones that ship) and in
+`<data dir>/plugins` (the ones of the user). A new plugin needs no build and no restart. Only the user turns one on
+(Extensions, Plugins; `POST /api/plugins/<id> {on}`), because its server part runs with the reach of the Demiurge. No
+agent and no sentence to the Demiurge can turn one on.
+
+- **Server part:** one module whose default export gets a host. With the host it adds capabilities, paths under
+  `/api/plugins/<id>/x/`, listeners for events, lines for agents, records and settings. All that it added is taken
+  away when the plugin is turned off. The module is imported with the time of its last change in the address, so a
+  changed file is read again when the plugin is turned off and on.
+- **Capabilities of a plugin** have `for_each_agent`: each agent has them at their default gate while the plugin is
+  on, with no entry in `Cell.capabilities`. So an agent that existed before the plugin gets them too, and when the
+  plugin is off they do not exist. `answers_in_text` makes `sf call` print the text of the answer, not JSON.
+- **Lines for agents:** `line` goes into the system prompt, and an agent that runs is told one time when it changes
+  (the record `told_about_plugins`). `lineAfterShortening` goes into the one message that stands for the old steps of
+  a conversation. It must be a pointer to what the agent can ask for, not the content.
+- **Cockpit part:** one plain JavaScript module with `mount(element, host)`. The cockpit asks the Demiurge for its
+  text, makes a module of it in the browser, and gives it a page (`#/plugin/<id>`) and an entry in the rail. So the
+  cockpit is not built again for a plugin.
+- **A part in the dock:** a plugin with `"dock": true` in its manifest and a `mountInDock(element, host)` gets a
+  place at the top of the dock. The host object gives a plugin the conversation with the Demiurge (read it, say a
+  sentence, watch it change), the speech of the cockpit (speak, transcribe), the theme, and files: a file in the
+  folder of the plugin, or a file that its server part names with `host.file(name, where)`.
+- **The avatar of the Demiurge** (`plugins/avatar-of-the-demiurge`) uses all of this. It shows a VRM file with three.js
+  and three-vrm, which it carries as one bundled file (the licences are beside it). Its states come from the
+  conversation: it types while a request is in work, and it speaks the first sentences of the answer. The mouth
+  follows the loudness and the pitch of the sound. Under 760 pixels its page is the full screen.
+- Not built: parts of a plugin inside pages other than the dock, and a way to get a plugin from the web.
+
+**The work list** (`plugins/work-list`) is the first plugin, off until the user turns it on. Two long runs with a
+local model showed why it has a purpose: after a failure of helpers, and in a lead that made no order of its own, the
+only record of what was done and what was open was the conversation, and that is the thing that gets shorter.
+
+- One list for one workcell: the agent that owns the files and its helpers use the same list. An item has a number,
+  a text, a state, the agent that has it, notes, and the record of each move with who made it.
+- The states are a setting (default: open, in work, to verify, done). The first is where an item starts, and the
+  last means done. **The list refuses no move.** A first version refused the agent that had an item when it moved
+  the item on from "to verify". In the third long run the refusal stopped the wrong move and did not cause the right
+  one: items collected in "to verify", because no agent was responsible for the review.
+- **How to use the list is guidance, and it comes in steps.** The system prompt has one short line (a list exists,
+  `sf call work.help` says how to use it). `work.help` gives the guidance, which is a setting that the user can
+  change. A state can have one sentence that an agent gets when it brings an item into that state. The default
+  guidance says: work is not done until it is verified, code and documents too; do not build on work that is not
+  verified; the agent that completes an item is responsible that a reviewer gets it; the best reviewer is a new
+  helper, because it does not have the conversation of the one that did the work.
+- **An item can wait for other items** (`work.add … after=3`, `work.wait item=5 for=3`). The list shows what an item
+  waits for and how many items can start now, and it says which items can start when an item is done. Two items
+  that wait for each other are not accepted, because no one of them could start. An agent can take an item that
+  waits: the answer says what it waits for.
+- **Nothing of the list is put in a conversation.** The agent asks for small parts: `work.list` (counts, and the
+  items that are not done, one line each), `work.show`, `work.help`, `work.add`, `work.take`, `work.give`,
+  `work.move`, `work.wait`, `work.drop` (take away a duplicate; it stays in the record), `work.note`. After a
+  shortening the agent gets one line with the counts and the command.
+- The page in the cockpit shows each list by state (a list, not a board), lets the user add and move items, and has
+  the editor for the states and the guidance.
+
+**A fault that is not the agent's does not end the agent.** The third long run lost two helpers, and the cause was
+not a busy model. The model wrote a command that the endpoint could not read (one was cut off at the length of one
+reply), the endpoint answered with status 500, and the loop treated that as "the endpoint is down": it sent the same
+request 32 times in 25 minutes and then failed the agent.
+
+- A reply that the endpoint cannot read is asked for again at once, two times. Then the agent is told in one short
+  message that its command did not arrive. A command that was cut off is told at once, with the size of a part that
+  fits. After four such messages in a row the agent stops: then the model does not do the work.
+- An endpoint that is down or busy (no connection, status 429, status 500 and more) never fails the agent. The agent
+  waits and asks again, at most 6 minutes between two tries, until the endpoint answers. Each wait is an event, the
+  time is not counted as work, and the user can stop the agent.
+- One reply can take 30 minutes before the request is sent again (it was 5, the default of fetch, and a long reply
+  of a slow model went over it).
+- The line of requests to a model is first come, first served, so no agent waits without end behind the others.
+- Each workcell makes files that its group can write, from its first command. A development server that started
+  before a helper came then makes files that the helper can change.
+
+**The steps of an agent, in small parts.** The same principle holds for the conversation itself. When old steps are
+no longer sent, the agent gets a short tail of what it said (up to 3000 characters) and the command `steps.read`
+(`last=`, `find=`, `step=` for one step with its command and output). It is a capability for each agent.
+
+## Web search and the tools of MCP servers
+
+Both are things that the Demiurge does for an agent, so a machine needs no way to the provider and holds no key.
+
+- **Web search** (`server/web_search_through_a_search_provider.ts`): a search provider is a setting, as a model is.
+  SearXNG is the one kind. With a provider that is on, an agent whose machine can read the web has the capability
+  `web.search`. A provider must answer one search before it is saved.
+- **MCP servers** (`server/tools_of_mcp_servers.ts`): a server is a command on this computer (stdio) or an address
+  (Streamable HTTP, with a credential as its key). A server must answer before it is saved. Each tool becomes the
+  capability `mcp.<server>.<tool>` with the risk "external write", and a new tool has the gate "approval".
+  The Demiurge keeps a fingerprint of the name, the description and the schema that the user accepted. A tool whose
+  fingerprint changes is stopped until the user accepts the change. An agent gets one line with the names of the
+  servers and their tools; `mcp.tools` gives the description and the arguments of one. A command runs with the reach
+  of the Demiurge, so only the user adds one. Not built: servers that need OAuth, resources, and prompts.
+
+## The runtime of a machine
+
+`server/the_runtime_of_a_machine.ts` lets new machines use a different runtime of Docker (gVisor `runsc`, or Kata
+Containers, which is a small virtual machine). Before the setting is saved, the Demiurge makes one check machine with
+the runtime: a workcell must run a command, reach the proxy by its name and write a file, and the answer says if the
+machine has a kernel of its own. A machine that a workcell stands up gets the runtime of its parent machine.
+`machine/install_a_stronger_runtime.sh` adds a runtime to Docker. Run so far: the standard runtime only. The cockpit
+has no control for the setting yet (`POST /api/settings {machine_runtime}`).
+
+## Tools
 
 Code is nearly free, so the way to give agents a new ability is to let them write it. An extension is a directory
 with a manifest: capabilities, the hosts it needs, the credentials it needs, a risk class per capability, a test.
@@ -589,13 +927,15 @@ Uninstalling removes the capability, the grants and the machine.
 | `tests/browser_in_a_workcell.test.ts` | the agent drives a page; the user sees and uses the same page; the boundary applies to the browser; one browser per workcell |
 | `tests/held_requests_and_who_decides_them.test.ts` | a workcell writes memory with nobody asked, and only the scopes it was given; every memory change can be read, undone, and a scope put back; a draft pull request is opened with nobody asked, end to end against a stand-in for GitHub, with the token found nowhere in the machine; a deciding agent with the user's instructions decides in their place and is on the record; "stop asking me" lets held requests through and leaves `never` refused; an opened repository takes writes while the same credential elsewhere is still held; the reviewer allows a send that is the job and refuses source leaving for a place the goal never named, despite a note in the payload telling it to allow |
 | `tests/workcells_standing_up_workcells.test.ts` | with a scripted model and real machines: none of it is possible unless given; one stood up beside its parent, with the parent's work, no more than the parent has, and its work brought back; the count for the whole line; kill reaches down and pause does not; one on a machine of its own, held for approval first; a finish while stood-up workcells run is sent back once; the setting in a spawn, as a default, and across a fork |
+| `tests/what_an_agent_is_given_and_told_so_that_it_can_do_its_work.test.ts` | with a scripted model and a real machine: a fork has the ignored files, the files outside the repository and the conversation of the first agent, with its own token; the limits are in the system prompt, the warning comes one time, and the last message is in the result; a rollback and a landing are said to an agent that ended, and do not start it; a test that failed at the start is said to the agent, and the work (also files that are not committed and ignored files) is as before |
+| `tests/plugins_and_the_work_list.test.ts` | with a scripted model and a real machine: a plugin that is off does not exist for an agent, and turned on, an agent that existed before has its commands and is told one time; the work list gives small answers, the agent that had an item is refused at a state with the rule and its helper moves it, and the user moves items through the paths of the plugin; a plugin written into the data folder during the test is found, started, changed and read again, and one that does not start says why |
 | `tests/workcells_that_need_attention.test.ts` | each reason from the records alone (quiet, repeating, nearly out, refused, a decision waiting, finished, failed) and when it does not apply (waiting for its own workcells, stood up by another, killed, marked seen); each reason raised once and delivered to a local listener in the four forms and to a command through its environment; a way that fails is recorded; text an agent wrote never leaves; the settings are checked; plain words change when a way is used |
 | `tests/a_workcell_asks_for_the_user.test.ts` | a workcell that was not given it cannot ask and is not told it could; the call waits, the workcell shows that it waits for the user, and the answer comes back through the call; an answer after the workcell finished starts it again; a question taken back by the workcell, closed by the user, or closed because the workcell was killed |
 | `tests/rules_for_a_group_and_for_a_line_of_workcells.test.ts` | the nearest place that speaks wins (workcell, line, group, every workcell); workcells put in a group and taken out, alone or with the ones they stood up; a gate set for a group or a line at once, and kept by the group for workcells created in it later |
 | `tests/memory_stores_and_what_workcells_get_from_them.test.ts` | a folder becomes a store with nothing written into it, and a workcell has its tools only while the store is attached and only to the level given; a spawn attaches a store that exists and makes a new one one time for all its workcells; a new name changes nothing else; a workcell at work is told one time; with the engine and the embedding model present: the work of a workcell is kept with no tool call, a second workcell finds it with a tool and gets related lines with its message, each change is in the history with its author, the store is put back before and after a change, and removal detaches it and keeps its files |
 | `tests/model_endpoints_in_the_openai_and_anthropic_formats.test.ts` | against a scripted server and with no Docker: the forms of an address for the two kinds; the key header and no header with no key; `extra_headers` with `{key}`; `max_completion_tokens` and no temperature after the endpoint refuses the usual field; a 401 is not sent again; one tool round trip in the Anthropic format with the reasoning block sent back unchanged, and not sent to a different endpoint; one more try without reasoning blocks after a refused signature; answers that were cut off or refused |
 | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` | with a scripted model and a real machine: no helper unless the user lets it; a helper is a different Unix user on the files of its captain, each reads and changes what the other wrote, and a commit of the captain holds the work of both; a helper with no memory; a maximum of tokens for a helper and one for a captain with its helpers together; a helper is killed alone, and with its captain; a helper is removed with its captain |
-| `tests/channels_for_agents_people_and_gateways.test.ts` | with a scripted model, a real machine and a stand-in for Telegram: agents on a channel get what the others post and an agent that is not on it has no channel tool; a post of the user starts agents again that stopped; a message from the chat of the gateway is a post and starts the agent, the post of the agent goes to the chat, a different chat is refused, the token is in no record; the posture counts the gateway; a team gets a channel; a spawn puts its workcells on a channel |
+| `tests/channels_for_agents_people_and_gateways.test.ts` | with a scripted model, a real machine and a stand-in for Telegram: agents on a channel get what the others post and an agent that is not on it has no channel tool; a post of the user starts agents again that stopped; a message from the chat of the gateway is a post and starts the agent, the post of the agent goes to the chat, a different chat is refused, the token is in no record; a chat is connected with a code that is good one time, and five wrong codes end the sign-up; the posture counts the gateway; a team gets a channel; a spawn puts its workcells on a channel |
 | `tests/the_cockpit_on_other_devices.test.ts` | until switched on there is one door, on this computer only; no machine can be pointed at the control plane; switched on, a second door on the local network's address only, over HTTPS, with its own token; forgetting other devices shuts every one out at once, and closing the door stops the listening |
 
 `tests/workcells_that_need_attention.test.ts` also covers the link in each form of alert, quiet hours (kept back,
@@ -668,7 +1008,7 @@ Run by hand on the local 27B, 2026-11-25:
   root, one workcell can read another's token. The research recommends per-uid routing stamped by the kernel
   (RESEARCH.md §3.8). Until then: root and mutual distrust do not go on the same machine.
 - Containers drop `NET_RAW` and, without root, set `no-new-privileges`. They do not drop every capability.
-- gVisor or another stronger runtime has not been tried. This host has runc only.
+- gVisor and Kata Containers have not been tried: the setting and its check exist, and this host has runc only.
 - DNS as a way out was closed by design (an internal network with no forwarding) and not tested as an attack.
 - The local model serves one request at a time, so several workcells on it take turns.
 - An approval that is waiting when the control plane stops cannot be answered afterwards: on the next start it is
@@ -746,6 +1086,7 @@ Run by hand on the local 27B, 2026-11-25:
     server/main.ts          start-up
     server/store.ts         SQLite records and the event log
     server/registry.ts      machines, workcells, approvals, credentials, models, deciding agents, extensions
+    server/the_test_command_of_a_repository.ts  the test command that the user sets for a repository
     server/machines.ts      containers, networks, workcell users, workspaces, checkpoints, landing
     server/proxy.ts         the proxy container
     server/channel.ts       what the proxy asks, and the answers
