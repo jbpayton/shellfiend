@@ -180,8 +180,8 @@ The Demiurge can listen on a channel. It answers what you post, and "yes" confir
 channel to Telegram and the Demiurge is on your phone. One hard rule: a change that widens access is never applied
 from a channel. You confirm those in the cockpit.
 
-When an agent has a question for you, the Demiurge posts it on the channel. Answer with "answer deadreckoner: the core of
-the galaxy" and the agent has it.
+When an agent has a question for you, the Demiurge posts it on the channel. Answer with "answer deadreckoner: the
+core of the galaxy" and the agent has it.
 
 You never type a chat id. The steps are in the "Telegram" panel of the channel:
 
