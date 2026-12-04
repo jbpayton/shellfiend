@@ -9,7 +9,7 @@ Yes, that is the name. The software is more serious than the name. Mostly.
 
 ![The agents. One request waits for a decision.](docs/pictures/the_grid_with_a_request_that_waits_for_you.png)
 
-*A real run on a local model. One agent leads a team of four helpers. A second agent wants to send data out with a
+*A real run. One agent leads a team of four helpers. A second agent wants to send data out with a
 stored credential, and that request is going nowhere until you say so. A third has a question for you.*
 
 ## The idea
@@ -68,16 +68,28 @@ The cockpit is one push away.
 
 <img src="docs/pictures/the_avatar_on_a_phone_at_work_and_speaking.png" width="560" alt="Two phone screens. Left: the figure types while the Demiurge works. Right: the figure speaks the answer.">
 
-*A typed question, a local model, and the answer the figure spoke. The figure is "Demiurge Sophia" by SeraphiusNoctis
+*A typed question, and the answer the figure spoke. The figure is "Demiurge Sophia" by SeraphiusNoctis
 (CC BY). It is not in the repository. Bring your own VRM.*
 
 The voice is whatever speech server you point it at. A small one for
 [tiny-voca](https://huggingface.co/n4ze3m/tiny-voca) is in `speech/`: 21 MB, runs on the CPU, and made 6.6 seconds
 of speech in 0.13 seconds here.
 
+### Plug in anything
+
+Shellfiend has no favourite model. It does not care whose logo is on the model, or where the model lives.
+
+- **Any model service.** A hosted service, a gateway in front of many models, or a server under your desk. An
+  endpoint speaks the OpenAI format or the Anthropic format. Add as many as you want.
+- **The key stays with the Demiurge.** It is a stored credential like any other. No agent ever sees it.
+- **Different models for different work.** The agents on one endpoint, the Demiurge on a faster one, the deciding
+  agents on a third.
+- **The same goes for the rest.** Tools come from any MCP server. The voice is any speech server. Channels reach
+  Telegram. Plugins add what is not here yet.
+
 ### See who has the model
 
-A local model serves a few requests at a time, and a swarm wants more. The strip at the top of the dock shows who is
+No model service answers everyone at once, and a swarm wants more. The strip at the top of the dock shows who is
 being served and who waits. The Demiurge cuts the line, so your sentence never sits behind twelve agents.
 
 <img src="docs/pictures/the_line_of_requests_to_the_model.png" width="371" alt="The line of requests to the model: one agent is served, the others wait.">
@@ -246,7 +258,7 @@ other way out:
 
 ![The tools of one MCP server. Two have the gate "logged", the others wait for approval.](docs/pictures/the_tools_of_an_mcp_server_with_their_gates.png)
 
-*The public reference server "everything". A local model used `get-sum` and `echo`, and its call of `get-tiny-image`
+*The public reference server "everything". The agent used `get-sum` and `echo`, and its call of `get-tiny-image`
 waited for approval.*
 
 ### Agents that forge their own tools
@@ -274,8 +286,7 @@ Each command, each request at the boundary, each signal and each decision is an 
 - **Deciding agents.** A model with your instructions decides the requests you do not want to see. Every decision is
   on the record.
 - **A browser for each agent,** which you can watch and drive on the browser wall.
-- **Any model.** Endpoints in the OpenAI format or the Anthropic format, local or hosted, with or without a key.
-  Prompt caching where the service has it, with no library added.
+- **Prompt caching** where the model service has it, with no library added.
 - **Web search.** Set a search provider (SearXNG for now) and every agent whose machine can read the web gets one
   tool, `web.search`. The Demiurge makes the request, so the provider can sit on your private network.
 - **The files of a workcell.** A file manager and a shell for each workcell, from its card, its machine or the map.
@@ -345,7 +356,7 @@ To run one file:
 node --disable-warning=ExperimentalWarning --test tests/boundary.test.ts
 ```
 
-Most tests use a scripted model, so the result does not depend on a model's mood. Some use a local model endpoint.
+Most tests use a scripted model, so the result does not depend on a model's mood. Some use a real model endpoint.
 
 ## Start it
 
@@ -372,9 +383,10 @@ docker compose logs demiurge
 The Demiurge makes the agents' machines with the Docker of your computer, so its container gets the Docker socket.
 The data folder and the folder with your repositories have the same paths inside the container as outside.
 
-Shellfiend prints an address with a token. Open it in a browser. By default it looks for a model at
-`http://127.0.0.1:8090/v1`. Set `SHELLFIEND_MODEL_URL` and `SHELLFIEND_MODEL` to change that, or add an endpoint in
-"Demiurge settings".
+Shellfiend prints an address with a token. Open it in a browser. Then give it a model: add an endpoint in
+"Demiurge settings" (the address, the format, the name of the model and the key), or set `SHELLFIEND_MODEL_URL` and
+`SHELLFIEND_MODEL` before you start. With nothing set, it looks for a server in the OpenAI format at
+`http://127.0.0.1:8090/v1`.
 
 ## What this is not
 
@@ -387,7 +399,9 @@ Shellfiend prints an address with a token. Open it in a browser. By default it l
 
 Early software. The loud voice stops here, because this part has to be exact:
 
-- It ran on one Linux computer, with a local model. Other systems are not tested.
+- It ran on one Linux computer. Other systems are not tested.
+- All real runs used a model server on that computer. The OpenAI format and the Anthropic format are tested against
+  stand-in servers, with keys, gateways and prompt caching. A run against a hosted service is not done yet.
 - The Telegram gateway is tested against a stand-in server only, not against Telegram.
 - With Docker Compose, one agent did one piece of work from start to diff. The two speech servers ran from their
   image. The associative memory store is not in the Compose file.
