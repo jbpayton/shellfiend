@@ -14,7 +14,7 @@ process.env.SHELLFIEND_NAME_PREFIX ??= "sft";
 process.env.SHELLFIEND_PROXY_NAME ??= "sft-proxy";
 const MODEL_SERVER = "http://127.0.0.1:8090";
 process.env.SHELLFIEND_ASSOCIATIVE_MEMORY_SETTINGS ??= JSON.stringify({ server_url: MODEL_SERVER, lmstudio_url: MODEL_SERVER, embed_model: "nomic-embed", decider_model: "qwen35-9b",
-  sleep_model: "qwen/qwen3.8-27b", embed_api: "openai", decider_api: "openai", sleep_api: "openai", lms_cli: "" });
+  sleep_model: "qwen/qwen4-35b-a3b", embed_api: "openai", decider_api: "openai", sleep_api: "openai", lms_cli: "" });
 
 const { startChannel } = await import("../server/channel.ts");
 const { createMachine, destroyMachine, createCell, cellShell } = await import("../server/machines.ts");

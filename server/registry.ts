@@ -84,8 +84,8 @@ export function ensureDefaults(): void {
   if (models.all().length === 0) {
     models.save({
       id: "local", provider: "openai_compatible", base_url: process.env.SHELLFIEND_MODEL_URL || "http://127.0.0.1:8090/v1",
-      model: process.env.SHELLFIEND_MODEL || "qwen/qwen3.8-27b", key_credential: "", context_tokens: 0,
-      extra_body: { chat_template_kwargs: { enable_thinking: false } },
+      model: process.env.SHELLFIEND_MODEL || "qwen/qwen4-35b-a3b", key_credential: "", context_tokens: 0,
+      extra_body: { reasoning_effort: "low" },
     });
   }
   // Workcells kept from before these fields existed.
