@@ -42,6 +42,22 @@ so "do the same for the other one" works.
 *The sentence was: "Write a changelog for tide-clock from the git history. Use two agents, one writes it and one checks
 it against the commits. No network. At most 400 thousand tokens for both together."*
 
+### The map: see the whole operation
+
+Twelve agents, four models, six repositories, and you want to know who touches what. Look at the map.
+
+Agents and their helpers in the middle. On the right, what they use: models, memory stores, credentials,
+repositories, machines, the web. On the left, you and the channels. An agent is not inside a machine. It uses one,
+and a line shows which. A line lights up when something crosses it. Pan it, zoom it. It is not a flow editor and you
+cannot drag a line.
+
+![The map.](docs/pictures/the_map.png)
+
+What you can do is select things on the map and tell the Demiurge what to change. The proposal comes back to the
+dock for you to confirm.
+
+![One agent selected on the map, and a change told in words.](docs/pictures/the_map_with_a_change_told_in_words.png)
+
 ### One repository, or all of them
 
 A workcell holds as many repositories as the work needs. Say "spawn an agent that works in tide-clock and in
@@ -188,20 +204,6 @@ and put it in the library yourself.
 
 ![A skill that an agent wrote and offers, with its files and the checks on them.](docs/pictures/a_skill_that_an_agent_offers.png)
 
-### A map of what talks to what
-
-Agents and their helpers in the middle. On the right, what they use: models, memory stores, credentials,
-repositories, machines, the web. On the left, you and the channels. An agent is not inside a machine. It uses one,
-and a line shows which. A line lights up when something crosses it. Pan it, zoom it. It is not a flow editor and you
-cannot drag a line.
-
-![The map.](docs/pictures/the_map.png)
-
-What you can do is select things on the map and tell the Demiurge what to change. The proposal comes back to the
-dock for you to confirm.
-
-![One agent selected on the map, and a change told in words.](docs/pictures/the_map_with_a_change_told_in_words.png)
-
 ### Work comes back as a diff, not a surprise
 
 An agent works on a clone. Your checkout does not move until you land the branch. You get the diff, the test result
@@ -313,7 +315,7 @@ Do not take our word for it. The tests start real containers, put real processes
 npm test
 ```
 
-145 tests in 23 files. Some of the claims they prove:
+146 tests in 23 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -400,8 +402,10 @@ Shellfiend prints an address with a token. Open it in a browser. Then give it a 
 Early software. The loud voice stops here, because this part has to be exact:
 
 - It ran on one Linux computer. Other systems are not tested.
-- All real runs used a model server on that computer. The OpenAI format and the Anthropic format are tested against
-  stand-in servers, with keys, gateways and prompt caching. A run against a hosted service is not done yet.
+- Most real runs used a model server on that computer. On the hosted services of OpenAI and Anthropic, an agent
+  with four helpers on each did a small piece of work from start to diff, with prompt caching, and the Demiurge
+  answered on both. Work of many hours on a hosted service is not tried. Gateways are tested against stand-in
+  servers only.
 - The Telegram gateway is tested against a stand-in server only, not against Telegram.
 - With Docker Compose, one agent did one piece of work from start to diff. The two speech servers ran from their
   image. The associative memory store is not in the Compose file.

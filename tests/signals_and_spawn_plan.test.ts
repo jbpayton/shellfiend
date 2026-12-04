@@ -18,7 +18,7 @@ const { standing, saveStanding } = await import("../server/deciders.ts");
 const { registerBuiltInCapabilities } = await import("../server/capabilities.ts");
 const { registerExtensionCapabilities } = await import("../server/extensions.ts");
 const { registerBrowserCapability } = await import("../server/browser.ts");
-const { applySignal, describeSignal, loosens, compileSignal, SIGNALS } = await import("../server/signals.ts");
+const { applySignal, describeSignal, loosens, compileSignal, SIGNALS, forgetTheConversationWithTheDemiurge } = await import("../server/signals.ts");
 const { planSpawn } = await import("../server/spawn.ts");
 const { eventsFor } = await import("../server/store.ts");
 const { docker } = await import("../server/docker.ts");
@@ -41,6 +41,8 @@ before(async () => {
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
   writeFileSync(join(repo, "sum.py"), "def add(a, b):\n    return a - b\n");
   git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "first");
+  // The Demiurge reads the turns before. Turns from an earlier run of these tests must not be among them.
+  forgetTheConversationWithTheDemiurge();
   registerBuiltInCapabilities();
   registerExtensionCapabilities();
   registerBrowserCapability();
@@ -201,6 +203,7 @@ test("a spoken sentence becomes a proposed spawn with its plan, and nothing is c
 
 test("for large work with a model that costs money and no limit of tokens given, the Demiurge asks one question before it proposes the spawn", { skip: !modelAnswers && "no model server answers", timeout: 600_000 }, async () => {
   models.save({ id: "costs-money", provider: "openai_compatible", base_url: "https://api.example.com/v1", model: "m", key_credential: "", context_tokens: 200000, extra_body: {} });
+  forgetTheConversationWithTheDemiurge();
   try {
     const small = (await compileSignal("Use the model costs-money to correct the spelling in the README of this repository.", repo)).proposals.find((proposal) => proposal.signal.type === "spawn");
     assert.equal(small?.plan?.limits.max_tokens, 4_000_000, `small work gets the limit of a model that costs money with no question: ${JSON.stringify(small?.signal)}`);

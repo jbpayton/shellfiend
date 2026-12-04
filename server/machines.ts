@@ -67,7 +67,8 @@ export async function createMachine(request: MachineRequest = {}): Promise<Machi
   // No two machines have the same name, so that the user and the Demiurge can say which one they mean. A machine
   // gets a random name unless the one that makes it gives a name.
   const taken = new Set(machines.all().map((other) => other.name));
-  const wanted = request.name ? slug(request.name) : "";
+  // A given name can be as long as the longest random name, so that the name of one machine can be given to the next.
+  const wanted = request.name ? slug(request.name, 40) : "";
   let name = wanted || nameForAMachine(taken);
   for (let n = 2; taken.has(name); n++) name = `${wanted}-${n}`;
   const machine: Machine = {

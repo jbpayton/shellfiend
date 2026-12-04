@@ -40,3 +40,12 @@ test("an answer that is valid is not asked for again, and a second answer with a
   answers = ['{"reply": "a" "b"}', '{"reply": "a" "b"}'];
   await assert.rejects(chatJson(model, [{ role: "user", content: "x" }]), /The model "stand-in" did not give a JSON object that can be read \(/);
 });
+
+// Seen with a large hosted model on 2026-12-04: the answer was correct, but in plain words with no object.
+test("an answer in plain words with no JSON object is asked for one more time", async () => {
+  asked.length = 0;
+  answers = ["No agent is running right now; all 13 have finished.", '{"reply": "No agent is running right now; all 13 have finished.", "signals": []}'];
+  assert.deepEqual(await chatJson(model, [{ role: "user", content: "what are the agents doing?" }]), { reply: "No agent is running right now; all 13 have finished.", signals: [] });
+  assert.equal(asked.length, 2);
+  assert.match(asked[1].messages.at(-1).content, /^Your answer is not valid JSON \(it has no JSON object\)/);
+});

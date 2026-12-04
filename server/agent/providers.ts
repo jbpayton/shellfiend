@@ -379,8 +379,9 @@ export async function chatJson(model: ModelConfig, messages: ChatMessage[], opti
   };
   let text = result.message.content, object = read(text);
   // A small model at times writes an object with a fault in it (a quote that is not escaped, a comma that is missing).
-  // The same request gives the same answer, so it is shown its answer and the fault, and asked one more time.
-  if (typeof object === "string" && result.finish !== "refusal" && text.includes("{")) {
+  // A large model at times answers in plain words with no object at all. The same request gives the same answer, so
+  // it is shown its answer and the fault, and asked one more time.
+  if (typeof object === "string" && result.finish !== "refusal" && text.trim()) {
     result = await chat(model, [...messages, { role: "assistant", content: text }, { role: "user", content: `Your answer is not valid JSON (${object}), so nothing could be read from it. Give the same answer again as one valid JSON object and nothing else. In a string, write a quote as \\" and a new line as \\n.` }], [], { ...asked, max_tokens: Math.max(8000, asked.max_tokens * 4) });
     text = result.message.content; object = read(text);
   }
