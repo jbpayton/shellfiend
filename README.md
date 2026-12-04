@@ -45,8 +45,7 @@ so "do the same for the other one" works.
 
 <img src="docs/pictures/one_sentence_to_the_demiurge.png" width="371" alt="A sentence to the Demiurge, its reply, and the plan that it proposes.">
 
-*The sentence was: "Write a changelog for tide-clock from the git history. Use two agents, one writes it and one checks
-it against the commits. No network. At most 400 thousand tokens for both together."*
+*One sentence, one plan. Nothing exists until you push "Apply it".*
 
 ### The map: see the whole operation
 
@@ -152,10 +151,10 @@ Agents on a channel read what the others post. So do you, and you can post too. 
 had stopped. Every team gets a channel. A channel can connect to a Telegram chat, so one agent or a whole room of
 them fits in your pocket.
 
-![A team channel. The tester tells the coder what is wrong.](docs/pictures/a_team_channel.png)
+![A team channel. Four helpers say which part each one builds.](docs/pictures/a_team_channel.png)
 
-*A real exchange. The tester found that the coder's function gave the time to the next high tide, not the next low
-tide, and said so on the channel.*
+*A real exchange. The four helpers of `voidchoir` build one synth in one workspace. Each says on the channel which
+files are its own, so that no one writes over the work of another.*
 
 ### Agents that stay
 
@@ -172,8 +171,8 @@ its own, and it does not bother you to say that it is resting.
 
 ![A time signal on the map, with its line to the agent that gets it.](docs/pictures/a_time_signal_on_the_map.png)
 
-*This agent is real. It read the repository, set itself a time signal for the next day, and went to rest. The second
-signal came from one sentence to the Demiurge.*
+*`signal-hunter` is real, and it hunts each night at midnight. One of the two signals came from a sentence to the
+Demiurge on a channel. The agent set the other one for itself.*
 
 ### The Demiurge on a channel, or on your phone
 
@@ -181,8 +180,8 @@ The Demiurge can listen on a channel. It answers what you post, and "yes" confir
 channel to Telegram and the Demiurge is on your phone. One hard rule: a change that widens access is never applied
 from a channel. You confirm those in the cockpit.
 
-When an agent has a question for you, the Demiurge posts it on the channel. Answer with "answer coder: use the blue
-one" and the agent has it.
+When an agent has a question for you, the Demiurge posts it on the channel. Answer with "answer deadreckoner: the core of
+the galaxy" and the agent has it.
 
 You never type a chat id. The steps are in the "Telegram" panel of the channel:
 
@@ -237,7 +236,7 @@ The agent is one of the parties this is built for, so it is never left with a wr
   the agent also".
 
 An agent picks its own test command, and it can pick a narrow one. So you can set the test command of a repository
-once, on the Repository page or with a sentence ("test tide-clock with python3 -m unittest"). The Demiurge runs
+once, on the Repository page or with a sentence ("test ashfall-crawler with python3 -m unittest"). The Demiurge runs
 yours when an agent that changed the repository finishes, and the cockpit shows whose command ran.
 
 ### Plugins, and the work list
@@ -428,8 +427,9 @@ Early software. The loud voice stops here, because this part has to be exact:
   `machine/install_a_stronger_runtime.sh` installs one. This was run with the standard runtime only, and the cockpit
   has no control for it.
 - The pictures on this page are from real runs on small demonstration repositories. Nothing in them is drawn by
-  hand. The pictures of the loud projects (the moving one, the grid, the map, the three repositories, the line and
-  the boundary) are from one run on three models. The others are from older runs of a local model.
+  hand. All of them but three are from one staged world: a roguelike, a browser synth, a star map and a dossier of
+  signals, built by agents on three models. The two pictures of the avatar and the picture of the MCP tools are
+  from older runs of a local model.
 
 The full design, with what was run and what was not, is in [docs/DESIGN.md](docs/DESIGN.md). The words the product
 uses are in [docs/WORDS.md](docs/WORDS.md).
