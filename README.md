@@ -7,10 +7,11 @@ crosses the wall unless the Demiurge lets it through. The Demiurge answers to yo
 
 Yes, that is the name. The software is more serious than the name. Mostly.
 
-![The agents. One request waits for a decision.](docs/pictures/the_grid_with_a_request_that_waits_for_you.png)
+![The map fills: thirteen agents on three models start their work, one asks a question, and the Demiurge says what each one does.](docs/pictures/thirteen_agents_on_three_models_fill_the_map.gif)
 
-*A real run. One agent leads a team of four helpers. A second agent wants to send data out with a
-stored credential, and that request is going nowhere until you say so. A third has a question for you.*
+*A real run, at about sixteen times the speed. Thirteen agents build a roguelike, a browser synth, a star map and
+a dossier of unexplained signals from space, on Claude, GPT and a model on this computer, all at once. One of them
+stops to ask you a question. The Demiurge tells you what everyone is doing.*
 
 ## The idea
 
@@ -24,6 +25,11 @@ of approved toys. Shellfiend does none of that. It builds a wall and lets the ag
   boundary goes through it, and it writes every crossing down.
 - **You own the boundary.** Each workcell shows what it can reach, what can leave, and what stops first. Flip a
   switch or say a sentence to change it.
+
+![The agents. One of them waits for an answer from you.](docs/pictures/the_grid_with_a_request_that_waits_for_you.png)
+
+*The same run as cards. `ashfall-crawler` and `voidchoir` each lead four helpers. `deadreckoner` does nothing until
+you answer it. `signal-hunter` stays on and rests until someone calls.*
 
 Nothing an agent writes is trusted because an agent wrote it. The network, the proxy and Unix permissions do the
 work. Not a regex with opinions about `rm`.
@@ -51,7 +57,9 @@ repositories, machines, the web. On the left, you and the channels. An agent is 
 and a line shows which. A line lights up when something crosses it. Pan it, zoom it. It is not a flow editor and you
 cannot drag a line.
 
-![The map.](docs/pictures/the_map.png)
+![The map, with thirteen agents, three models, four repositories and five machines.](docs/pictures/the_map.png)
+
+*Two minutes into the run. The model is serving eight requests. The lit line is `cryptverb` talking to GPT.*
 
 What you can do is select things on the map and tell the Demiurge what to change. The proposal comes back to the
 dock for you to confirm.
@@ -60,16 +68,17 @@ dock for you to confirm.
 
 ### One repository, or all of them
 
-A workcell holds as many repositories as the work needs. Say "spawn an agent that works in tide-clock and in
-tide-tables" and one workcell gets a clone of each, on branches of its own. Hand an agent one more repository while
-it works. An agent can ask for one too, and you approve it or you do not.
+A workcell holds as many repositories as the work needs. Say "spawn an agent that works in ashfall-crawler
+and in deadreckoner" and one workcell gets a clone of each, on branches of its own. Hand an agent one more
+repository while it works. An agent can ask for one too, and you approve it or you do not.
 
 Git cannot land two repositories as one step, so each repository has its own diff and lands by itself. "Land all"
 lands them in order and stops at the first that fails. Checkpoints, rollbacks and forks cover the whole workcell.
 
 ![One agent with three repositories. Each has its own diff and its own "land" button.](docs/pictures/several_repositories_in_one_workcell.png)
 
-*One agent, three repositories, one sentence. It changed two of them and each waits to be landed on its own.*
+*`loremaster` got three repositories and one goal. It wrote the lore in two of them, was told to leave the third
+alone, and did. Each change waits to be landed on its own.*
 
 ### The Demiurge, with a face
 
@@ -108,7 +117,7 @@ Shellfiend has no favourite model. It does not care whose logo is on the model, 
 No model service answers everyone at once, and a swarm wants more. The strip at the top of the dock shows who is
 being served and who waits. The Demiurge cuts the line, so your sentence never sits behind twelve agents.
 
-<img src="docs/pictures/the_line_of_requests_to_the_model.png" width="371" alt="The line of requests to the model: one agent is served, the others wait.">
+<img src="docs/pictures/the_line_of_requests_to_the_model.png" width="371" alt="The line of requests to the models: five agents are served on three models, and three wait for the local model.">
 
 ### A posture you can read, a seal you can check
 
@@ -418,8 +427,9 @@ Early software. The loud voice stops here, because this part has to be exact:
 - A machine can get a stronger runtime of Docker (gVisor or Kata Containers), and
   `machine/install_a_stronger_runtime.sh` installs one. This was run with the standard runtime only, and the cockpit
   has no control for it.
-- The pictures on this page are from real runs of a local model on small demonstration repositories. Nothing in
-  them is drawn by hand.
+- The pictures on this page are from real runs on small demonstration repositories. Nothing in them is drawn by
+  hand. The pictures of the loud projects (the moving one, the grid, the map, the three repositories, the line and
+  the boundary) are from one run on three models. The others are from older runs of a local model.
 
 The full design, with what was run and what was not, is in [docs/DESIGN.md](docs/DESIGN.md). The words the product
 uses are in [docs/WORDS.md](docs/WORDS.md).
