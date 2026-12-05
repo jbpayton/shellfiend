@@ -915,7 +915,9 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-11-27 all 90 tests in 16 files pass (the earlier full run with one failure is described under "Why a minimal harness").
+2026-12-05 all 146 tests in 23 files pass. One of them, "a spoken sentence becomes a proposed spawn", depends on the
+answer of the local model and failed in one run of four on 2026-12-04: the model read "three agents" as one agent
+with helpers. (An earlier full run with one failure is described under "Why a minimal harness".)
 
 | file | what it shows |
 |---|---|
@@ -937,6 +939,11 @@ Uninstalling removes the capability, the grants and the machine.
 | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` | with a scripted model and a real machine: no helper unless the user lets it; a helper is a different Unix user on the files of its captain, each reads and changes what the other wrote, and a commit of the captain holds the work of both; a helper with no memory; a maximum of tokens for a helper and one for a captain with its helpers together; a helper is killed alone, and with its captain; a helper is removed with its captain |
 | `tests/channels_for_agents_people_and_gateways.test.ts` | with a scripted model, a real machine and a stand-in for Telegram: agents on a channel get what the others post and an agent that is not on it has no channel tool; a post of the user starts agents again that stopped; a message from the chat of the gateway is a post and starts the agent, the post of the agent goes to the chat, a different chat is refused, the token is in no record; a chat is connected with a code that is good one time, and five wrong codes end the sign-up; the posture counts the gateway; a team gets a channel; a spawn puts its workcells on a channel |
 | `tests/the_cockpit_on_other_devices.test.ts` | until switched on there is one door, on this computer only; no machine can be pointed at the control plane; switched on, a second door on the local network's address only, over HTTPS, with its own token; forgetting other devices shuts every one out at once, and closing the door stops the listening |
+| `tests/persistent_agents_and_time_signals.test.ts` | with a scripted model and a real machine: a persistent agent rests and a signal starts it again with its conversation; a time signal that was due while nothing could give it comes late, one time, and says so; an agent sets time signals for itself within limits and cannot touch one that the user set; the limit of tokens for one day; the Demiurge on a channel, where a change that widens access is not applied; ended agents and machines are removed; a machine gets a random name of three words |
+| `tests/personas_and_skills_from_the_library.test.ts` | a persona and a skill are files in the library; an agent has both in its system prompt, and reads and runs the skill but cannot change it; both are given and taken away with a signal; a persona of the Demiurge changes its reply and not its signals; a skill that an agent offers is in no agent until the user accepts it |
+| `tests/the_conversation_with_the_demiurge.test.ts` | the Demiurge answers in words and proposes, nothing changes until the user confirms, and the next sentence carries what was said and confirmed; a signal that cannot be done comes back with the reason; the conversation can be forgotten |
+| `tests/the_demiurge_reads_an_answer_of_the_model_that_has_a_fault_in_its_json.test.ts` | an answer with a fault in its JSON, or in plain words with no JSON object, is asked for one more time with the fault shown to the model; a valid answer is not asked for again |
+| `tests/the_line_of_requests_to_a_model.test.ts` | an endpoint on this computer gets one request at a time unless the user sets a different limit; the request that the user waits for goes before the requests of agents; a request that is stopped while it waits never reaches the endpoint |
 
 `tests/workcells_that_need_attention.test.ts` also covers the link in each form of alert, quiet hours (kept back,
 let through, the one alert at their end) and repeating.
