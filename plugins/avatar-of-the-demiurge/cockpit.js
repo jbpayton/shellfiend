@@ -75,16 +75,35 @@ function start(element, host, full) {
   const problem = (text) => { stage.append(make("div", "avatar-problem", text)); stateLine.textContent = ""; };
 
   // ---- sound: the answer is played here, so that the mouth can follow it ---------------------------------------------------
-  let audio = null, analyser = null, source = null, loudness = new Uint8Array(0), spectrum = new Uint8Array(0), mouthWithNoSound = 0;
+  // The sound itself comes out of an audio element. A phone lets an element play after one touch, also after the page used
+  // the microphone and also with its ring switch on silent; sound made in an AudioContext is lost in those cases. The
+  // AudioContext gets the same sound with no way out to the speaker: it is only looked at, for the mouth.
+  let audio = null, analyser = null, source = null, player = null, loudness = new Uint8Array(0), spectrum = new Uint8Array(0), mouthWithNoSound = 0, playerIsFree = false, playerSpeaks = false, silence = null, clock = 0;
+  const aMomentOfSilence = () => {
+    const bytes = new Uint8Array(44 + 800), view = new DataView(bytes.buffer), text = (at, word) => { for (let n = 0; n < word.length; n++) bytes[at + n] = word.charCodeAt(n); };
+    text(0, "RIFF"); view.setUint32(4, 36 + 800, true); text(8, "WAVEfmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, 8000, true); view.setUint32(28, 8000, true); view.setUint16(32, 1, true); view.setUint16(34, 8, true); text(36, "data"); view.setUint32(40, 800, true);
+    bytes.fill(128, 44);
+    return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+  };
+  /** Call this when the user touches or types: only then does a phone let the page make sound later. */
   const soundOf = () => {
-    audio ??= new (window.AudioContext || window.webkitAudioContext)();
-    if (audio.state === "suspended") void audio.resume();
-    if (!analyser) { analyser = audio.createAnalyser(); analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.5; analyser.connect(audio.destination); loudness = new Uint8Array(analyser.fftSize); spectrum = new Uint8Array(analyser.frequencyBinCount); }
+    // A touch that plays a moment of silence makes the element free to play later. It is done again on each touch until it
+    // worked one time, and it is not stopped: a play that is stopped at once does not count for the phone.
+    if (!player) { player = new Audio(); player.preload = "auto"; player.setAttribute("playsinline", ""); }
+    if (!playerIsFree && !playerSpeaks) { player.src = silence ??= aMomentOfSilence(); void player.play().then(() => { playerIsFree = true; }).catch(() => { /* the next touch tries again */ }); }
+    try {
+      audio ??= new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state !== "running") void audio.resume().catch(() => { /* the mouth then moves by the clock */ });
+      if (!analyser) { analyser = audio.createAnalyser(); analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.5; loudness = new Uint8Array(analyser.fftSize); spectrum = new Uint8Array(analyser.frequencyBinCount); }
+    } catch { /* the mouth then moves by the clock */ }
     return audio;
   };
   function stopSpeaking() {
     try { source?.stop(); } catch { /* it ended already */ }
     source = null; mouthWithNoSound = 0;
+    clearTimeout(clock);
+    if (player && playerSpeaks) { player.onplaying = player.onended = player.onerror = null; player.pause(); playerSpeaks = false; }
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     if (state === "speaks") setState(theDemiurgeWorks() ? "works" : "idle");
   }
@@ -94,26 +113,48 @@ function start(element, host, full) {
     if (!speaks || !text.trim() || closed || anotherHasTheScreen()) return;
     // A long answer is not read out in full: the first sentences are, and the text is on the screen.
     const short = text.replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/).slice(0, 4).join(" ").slice(0, 600);
-    try {
-      if (!host.speech.canSpeak()) throw new Error("no server speaks");
-      const sound = await host.speech.speak(short, settings.voice || undefined);
-      const decoded = await soundOf().decodeAudioData(await sound.arrayBuffer());
-      if (closed || !speaks) return;
-      const playing = audio.createBufferSource();
-      playing.buffer = decoded;
-      playing.connect(analyser);
-      playing.onended = () => { if (source === playing) { source = null; setState(theDemiurgeWorks() ? "works" : "idle"); } };
-      source = playing;
-      setState("speaks");
-      playing.start();
-    } catch {
+    const end = () => { clearTimeout(clock); try { source?.stop(); } catch { /* it ended already */ } source = null; mouthWithNoSound = 0; playerSpeaks = false; if (state === "speaks") setState(theDemiurgeWorks() ? "works" : "idle"); };
+    // With no sound to look at, the mouth moves for as long as the text needs, and then the figure is ready again.
+    const byTheClock = () => { const time = Math.min(40_000, 1500 + short.length * 70); mouthWithNoSound = performance.now() + time; clearTimeout(clock); clock = setTimeout(end, time); };
+    const theBrowserSpeaks = () => {
       if (!("speechSynthesis" in window) || closed) return;
       const sentence = new SpeechSynthesisUtterance(short);
-      const end = () => { mouthWithNoSound = 0; if (state === "speaks") setState(theDemiurgeWorks() ? "works" : "idle"); };
       sentence.onend = sentence.onerror = end;
-      mouthWithNoSound = performance.now() + Math.min(40_000, 1500 + short.length * 70);
+      byTheClock();
       setState("speaks");
       window.speechSynthesis.speak(sentence);
+    };
+    if (!host.speech.canSpeak()) { theBrowserSpeaks(); return; }
+    let sound;
+    try { sound = await host.speech.speak(short, settings.voice || undefined); } catch { theBrowserSpeaks(); return; }
+    if (closed || !speaks) return;
+    soundOf();
+    // The same sound for the AudioContext: for the mouth, and to play it there when the element does not play.
+    let decoded = null;
+    try { if (audio && audio.state !== "running") await Promise.race([audio.resume(), new Promise((go) => setTimeout(go, 400))]); if (audio?.state === "running") decoded = await audio.decodeAudioData(await sound.arrayBuffer()); } catch { /* the mouth moves by the clock */ }
+    if (closed || !speaks) return;
+    const startInTheContext = (heard) => {
+      const made = audio.createBufferSource();
+      made.buffer = decoded;
+      made.connect(analyser);
+      if (heard) { made.connect(audio.destination); made.onended = () => { if (source === made) end(); }; }
+      source = made;
+      made.start();
+    };
+    setState("speaks");
+    try {
+      player.onended = end;
+      player.onplaying = () => { if (decoded) startInTheContext(false); else byTheClock(); };
+      if (player.src && player.src !== silence) URL.revokeObjectURL(player.src);
+      player.src = URL.createObjectURL(sound);
+      playerSpeaks = true;
+      // A phone at times neither plays nor refuses. The page does not wait for it without end.
+      await Promise.race([player.play(), new Promise((_, refuse) => setTimeout(() => refuse({ name: "it did not start" }), 3000))]);
+    } catch (error) {
+      player.pause(); playerSpeaks = false; player.onplaying = player.onended = null;
+      if (decoded) { startInTheContext(true); return; }
+      end();
+      host.toast("bad", `The browser did not play the sound of the answer (${error?.name || error}). Touch the page and ask again.`);
     }
   }
   /** How open the mouth is and which shape it has, from the sound that plays now: 0 to 1 for each of "aa", "ih", "ou". */
@@ -175,6 +216,12 @@ function start(element, host, full) {
     hold.type = "button";
     hold.title = "Hold the button to talk, or push it one time to start and again to stop";
     let recorder = null, startedAt = 0, wanted = false;
+    // Safari on a phone has one setting for all sound of the page. While the microphone is in use the sound goes the way of a
+    // telephone call, and it can stay quiet for some time after. The page says which use it has now.
+    const soundIsFor = (use) => { try { if (navigator.audioSession) navigator.audioSession.type = use; } catch { /* the browser decides */ } };
+    // The browser asks the user for the microphone when this page opens, not at the first push of the button: the question
+    // then does not come in the middle of the first sentence. The microphone is let go at once.
+    if (navigator.mediaDevices?.getUserMedia) void navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => stream.getTracks().forEach((track) => track.stop())).catch(() => { /* the push of the button tells the user */ }).finally(() => { if (!recorder) soundIsFor("playback"); });
     const stopRecording = () => { wanted = false; if (recorder?.state === "recording") recorder.stop(); };
     const startRecording = async () => {
       soundOf();
@@ -182,13 +229,15 @@ function start(element, host, full) {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { host.toast("bad", "This browser cannot record here. Type the text."); return; }
       wanted = true;
       let stream;
+      soundIsFor("play-and-record");
       try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-      catch { host.toast("bad", "The browser does not let this page use the microphone. Type the text."); return; }
+      catch { soundIsFor("playback"); host.toast("bad", "The browser does not let this page use the microphone. Type the text."); return; }
       const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((one) => MediaRecorder.isTypeSupported(one)) ?? "";
       const made = new MediaRecorder(stream, type ? { mimeType: type } : undefined), chunks = [];
       made.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
       made.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop());
+        soundIsFor("playback");
         recorder = null;
         hold.classList.remove("hears"); hold.textContent = "talk";
         const recording = new Blob(chunks, { type: made.mimeType || "audio/webm" });
