@@ -1,0 +1,33 @@
+# Status
+
+[← Shellfiend](../README.md) · [The tour](tour/README.md) · [The security model](SECURITY_MODEL.md) · [Proof](PROOF.md) · [Status](STATUS.md) · [Design](DESIGN.md)
+
+
+Early software. No loud voice on this page, because this part has to be exact:
+
+- It ran on one Linux computer. Other systems are not tested.
+- Most real runs used a model server on that computer. On the hosted services of OpenAI and Anthropic, an agent
+  with four helpers on each did a small piece of work from start to diff, with prompt caching, and the Demiurge
+  answered on both. Work of many hours on a hosted service is not tried. Gateways are tested against stand-in
+  servers only.
+- The Telegram gateway is tested against a stand-in server only, not against Telegram.
+- With Docker Compose, one agent did one piece of work from start to diff. The two speech servers ran from their
+  image. The associative memory store is not in the Compose file.
+- The associative memory store installs its engine from a different repository.
+- The avatar was checked in a test browser with still pictures, and its speech was read back by the speech-to-text
+  server. On one phone with Safari, speech was recorded and understood, and the spoken answer was heard after a
+  correction to the page. Other phones and browsers are not tried. Its mouth follows the loudness of the sound, not
+  the words.
+- The tiny-voca server is not in the Compose file. Start it with the command at the top of
+  `speech/text_to_speech_server_with_tiny_voca.py`.
+- MCP servers that need a login in a browser (OAuth) are not supported. Tools only: no resources and no prompts.
+- A machine can get a stronger runtime of Docker (gVisor or Kata Containers), and
+  `machine/install_a_stronger_runtime.sh` installs one. This was run with the standard runtime only, and the cockpit
+  has no control for it.
+- The pictures in the README and the tour are from real runs on small demonstration repositories. Nothing in them is drawn by
+  hand. All of them but three are from one staged world: a roguelike, a browser synth, a star map and a dossier of
+  signals, built by agents on three models. The two pictures of the avatar and the picture of the MCP tools are
+  from older runs of a local model.
+
+The full design, with what was run and what was not, is in [docs/DESIGN.md](DESIGN.md). The words the product
+uses are in [docs/WORDS.md](WORDS.md).

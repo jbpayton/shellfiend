@@ -1,0 +1,57 @@
+# Does it do what the switches say?
+
+[← Shellfiend](../README.md) · [The tour](tour/README.md) · [The security model](SECURITY_MODEL.md) · [Proof](PROOF.md) · [Status](STATUS.md) · [Design](DESIGN.md)
+
+
+Do not take our word for it. The tests start real containers, put real processes inside them, and try to break out.
+
+```sh
+npm test
+```
+
+146 tests in 23 files. Some of the claims they prove:
+
+| The claim | Where it is tested |
+| --- | --- |
+| A machine has no route to anything but the proxy | `tests/boundary.test.ts` |
+| The proxy refuses the host, the local network and cloud metadata addresses | `tests/boundary.test.ts` |
+| A machine with the profile "none" reaches nothing | `tests/boundary.test.ts` |
+| A credential is a placeholder inside the workcell, and the real secret exists only past the proxy | `tests/boundary.test.ts` |
+| A large send waits for a decision, and small sends are counted against a budget | `tests/boundary.test.ts` |
+| Workcells on one machine cannot read the home directories of each other | `tests/boundary.test.ts` |
+| Your checkout is not touched until you land the work | `tests/boundary.test.ts` |
+| No machine can be pointed at the Demiurge, whatever its lists say | `tests/the_cockpit_on_other_devices.test.ts` |
+| The boundary applies to the browser in a workcell too | `tests/browser_in_a_workcell.test.ts` |
+| A signal that widens access is marked by the code, not by the model | `tests/signals_and_spawn_plan.test.ts` |
+| A sentence makes a proposal, and nothing is created until you apply it | `tests/signals_and_spawn_plan.test.ts` |
+| An agent cannot start a helper or a different agent unless you permit it | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts`, `tests/workcells_standing_up_workcells.test.ts` |
+| An agent that an agent started has no more than that agent has | `tests/workcells_standing_up_workcells.test.ts` |
+| When you kill a captain, its helpers stop | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` |
+| An agent that is not on a channel has no channel tool | `tests/channels_for_agents_people_and_gateways.test.ts` |
+| A tool that reaches for a host it did not declare cannot pass, whatever the reviewer says | `tests/extension_from_submission_to_call.test.ts` |
+| A deciding agent does not let source leave for a place that the goal did not name | `tests/held_requests_and_who_decides_them.test.ts` |
+| A finish that claims passing tests is checked | `tests/agent_loop_with_a_scripted_model.test.ts` |
+| An alert that leaves the cockpit carries no token and nothing that an agent wrote | `tests/workcells_that_need_attention.test.ts` |
+| An agent can read and run its skills and cannot change them | `tests/personas_and_skills_from_the_library.test.ts` |
+| A skill that an agent offers is in no agent until you accept it | `tests/personas_and_skills_from_the_library.test.ts` |
+| A persona of the Demiurge changes its words and not its signals | `tests/personas_and_skills_from_the_library.test.ts` |
+| A request that you wait for goes before the requests of agents | `tests/the_line_of_requests_to_a_model.test.ts` |
+| The Demiurge proposes, and nothing changes until you confirm | `tests/the_conversation_with_the_demiurge.test.ts` |
+| An agent that was at work when the Demiurge stopped continues when it starts again | `tests/agent_loop_with_a_scripted_model.test.ts` |
+| The limit of minutes counts work, not the time that an agent waits or is paused | `tests/agent_loop_with_a_scripted_model.test.ts` |
+| A time signal that was due while the Demiurge was off comes late, one time, and says so | `tests/persistent_agents_and_time_signals.test.ts` |
+| An agent cannot change a time signal that you set, or set one that repeats faster than each 5 minutes | `tests/persistent_agents_and_time_signals.test.ts` |
+| A persistent agent stops at its limit of tokens for one day | `tests/persistent_agents_and_time_signals.test.ts` |
+| A change that widens access is not applied from a channel | `tests/persistent_agents_and_time_signals.test.ts` |
+| A new tool of an MCP server waits for your approval, and a tool whose description changed stops | `tests/what_an_agent_is_given_and_told_so_that_it_can_do_its_work.test.ts` |
+| An agent has nothing of a plugin that is off | `tests/plugins_and_the_work_list.test.ts` |
+
+To run one file:
+
+```sh
+node --disable-warning=ExperimentalWarning --test tests/boundary.test.ts
+```
+
+Most tests use a scripted model, so the result does not depend on a model's mood. Some use a real model endpoint.
+
+What each of these claims means, and what is not claimed, is in [the security model](SECURITY_MODEL.md).
