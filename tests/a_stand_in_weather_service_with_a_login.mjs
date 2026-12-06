@@ -10,8 +10,8 @@ import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 
 const TOOLS = [
-  { name: "forecast", description: "Give the weather forecast for a city for the next days. The weather is invented: this is a stand-in service.", inputSchema: { type: "object", properties: { city: { type: "string", description: "the name of the city" }, days: { type: "integer", description: "how many days, 1 to 5" } }, required: ["city"] } },
-  { name: "wind", description: "Give the wind in a city now: its speed and where it comes from. The wind is invented.", inputSchema: { type: "object", properties: { city: { type: "string", description: "the name of the city" } }, required: ["city"] } },
+  { name: "forecast", description: "Give the weather forecast for a city for the next days. The weather is invented: this is a stand-in service.", inputSchema: { type: "object", properties: { city: { type: "string", description: "the name of the city" }, days: { type: "integer", description: "how many days, 1 to 5" } }, required: ["city"] }, annotations: { readOnlyHint: true } },
+  { name: "wind", description: "Give the wind in a city now: its speed and where it comes from. The wind is invented.", inputSchema: { type: "object", properties: { city: { type: "string", description: "the name of the city" } }, required: ["city"] }, annotations: { readOnlyHint: true } },
 ];
 const SKIES = ["clear", "some clouds", "rain", "fog", "a storm", "snow"], FROM = ["north", "east", "south", "west"];
 const numberOf = (text) => [...createHash("sha256").update(text.toLowerCase()).digest()];

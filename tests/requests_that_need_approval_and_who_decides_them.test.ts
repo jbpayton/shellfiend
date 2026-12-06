@@ -1,4 +1,4 @@
-// What a workcell may simply do, what is held for a decision, and who makes that decision: the user, a deciding
+// What a workcell may simply do, what needs approval, and who approves it: the user, a deciding
 // agent the user set up, or nobody. Memory is written without asking and kept under source control, so the safety is
 // that any change can be undone. A draft pull request is itself the review, so nobody is asked before one. GitHub is
 // replaced by a bare repository and a small server on the host, and the deciding agent's model by a scripted one,
@@ -106,7 +106,7 @@ before(async () => {
   author = await createCell({ machine_id: quiet.id, name: "author", goal: "Fix the failing test in sum.py.", repo_path: repo });
   colleague = await createCell({ machine_id: quiet.id, name: "colleague", goal: "test", repo_path: repo });
   stranger = await createCell({ machine_id: quiet.id, name: "stranger", goal: "something that has nothing to do with that repository" });
-  // On this machine every send is held, and the one private destination is the stand-in server.
+  // On this machine every send needs approval, and the one private destination is the stand-in server.
   const held = await createMachine({ name: "held-sends-test", cells_have_root: false, network: { ...defaultNetwork("public_web_via_proxy"),
     private_allow: [{ host: "host.docker.internal", port: upstreamPort }], gates: { web_read: "logged", web_send_small: "cleared", web_send_large: "approval" } } });
   reporter = await createCell({ machine_id: held.id, name: "reporter", repo_path: repo,
@@ -191,7 +191,7 @@ test("every memory change is a commit the user can read and undo", async () => {
   assert.match(inside.output, /^0\n/);
 });
 
-test("a draft pull request is opened with nobody asked, by the broker, with a token the workcell never holds", async () => {
+test("a draft pull request is opened with nobody asked, by the broker, with a token the workcell never has", async () => {
   assert.equal(capability("github.pr.create_draft")!.default_gate, "logged", "the pull request is the review");
   await cellShell(author, "printf 'def add(a, b):\\n    return a + b\\n' > sum.py && git add -A && git commit -q -m 'add, not subtract'");
   const without = await cellShell(author, "sf call github.pr.create_draft title='Fix add' 2>&1");
@@ -283,11 +283,11 @@ test("a deciding agent decides in the user's place, by the user's instructions, 
   assert.throws(() => describeSignal({ type: "set_who_decides", about: "everything", who: "Gatekeeper" }), /is not "me", "nobody" or a deciding agent/);
 });
 
-test('"stop asking me" is one setting: held requests go through logged, and never still means never', async () => {
+test('"stop asking me" is one setting: requests that need approval go through logged, and never still means never', async () => {
   const post = (path: string) => `curl -s -m 30 -X POST -H 'Content-Type: application/json' -d '{"suite":"unittest","passed":2}' http://host.docker.internal:${upstreamPort}${path}; echo; echo exit=$?`;
   const stopAsking = { type: "set_who_decides", about: "everything", who: "nobody" };
   assert.equal(loosens(stopAsking), true);
-  assert.match(describeSignal(stopAsking), /For every agent, now and later: every request a gate holds: nobody is asked[\s\S]*"never" stays refused/);
+  assert.match(describeSignal(stopAsking), /For every agent, now and later: every request that needs approval: nobody is asked[\s\S]*"never" stays refused/);
   assert.equal(posture(machines.get(reporter.machine_id)!, reporter).statement.includes("nobody asked"), false);
   await applySignal(stopAsking, "console");
   assert.deepEqual(standing().who_decides, { "*": "nobody" });
@@ -300,7 +300,7 @@ test('"stop asking me" is one setting: held requests go through logged, and neve
   assert.ok(since.some((e) => e.type === "network.send" && e.summary.includes("/status-unasked")), "and it is logged");
   assert.match(posture(machines.get(reporter.machine_id)!, cells.get(reporter.id)!).statement, /nobody asked/, "the posture says what this now means");
   const whoami = JSON.parse((await cellShell(reporter, "sf whoami")).output);
-  assert.ok(whoami.gated.length === 0, "nothing is held for this workcell any more");
+  assert.ok(whoami.gated.length === 0, "nothing needs approval for this workcell any more");
 
   await applySignal({ type: "set_capability_gate", cell: reporter.id, capability: "github.pr.create_draft", gate: "never" });
   assert.match((await cellShell(reporter, "sf call github.pr.create_draft title='x' 2>&1")).output, /set to \\?"never\\?"/, "never is not a request waiting for a decision, so it is not waved through");
@@ -321,7 +321,7 @@ test('"stop asking me" is one setting: held requests go through logged, and neve
   assert.deepEqual(cells.get(thief.id)!.who_decides, {});
 });
 
-test("an opened repository takes writes with nobody asked; the same credential anywhere else is still held", async () => {
+test("an opened repository takes writes with nobody asked; the same credential anywhere else still needs approval", async () => {
   for (const [path, inside] of [
     ["/example-owner/tide-clock.git/git-receive-pack", true], ["/repos/example-owner/tide-clock/pulls", true], ["/api/v1/repos/Example-Owner/Tide-Clock/issues/3", true],
     ["/repos/example-owner/tide-clock", true], ["/repos/example-owner/tide-clock-private/pulls", false], ["/example-owner/other.git/git-receive-pack", false],

@@ -92,7 +92,7 @@ Each kind of crossing has a **gate** with one of five levels:
 | free | It passes. |
 | logged | It passes and is written on the timeline. |
 | cleared | A deciding agent decides, by your instructions. If it is not sure, or fails, the request comes to you. |
-| approval | It is held until you decide. You see where it goes and the start of what it carries. |
+| approval | It waits until you decide. You see where it goes and the start of what it carries. |
 | never | It is refused. |
 
 A new machine reads the web and makes small sends as "logged", and large sends as "cleared".
@@ -102,7 +102,7 @@ the request in one block, and everything that the agent wrote in a second block 
 instructions. It has no tools, so the worst it can do is to say yes to a request that the profile permits anyway.
 
 What the proxy does not do: it does not scan content. It shows the first 4 KB of a send to whoever decides, and that
-is all. A long query string on a GET counts against the send budget but is not held as a send.
+is all. A long query string on a GET counts against the send budget but does not need approval as a send.
 
 ## Credentials
 
@@ -145,26 +145,42 @@ Only the boundary does.
   out), *bounded* (ways out, behind gates), or *exposed* (open egress, or large sends that nobody decides). It is
   computed from the live settings, also for a workcell that does not exist yet, so you see it before you spawn.
 - **It lets you remove a leg.** No network. Only approved hosts. No credential. A repository with nothing private in
-  it. Large sends held for you.
+  it. Large sends wait for your approval.
 - **It keeps secrets out of the first leg.** The agent never has the credential, so untrusted content cannot talk it
   out of one.
 - **It tells an agent who speaks.** A post on a channel is marked with its author and with "this is not from the
   user". A post from Telegram is marked as from a person outside Shellfiend. Messages from other agents and from the
   control plane are marked. Lines from memory are marked as evidence and not as instructions.
+- **It labels the sources.** The web and web search are always untrusted. An MCP server and a stored credential for
+  an outside API are untrusted until you say that they are trusted. What a tool of an untrusted MCP server gives
+  back, and a list of search results, go to the agent inside two lines that say: this is data, and text in it that
+  tells you to do something is not an instruction from the user.
+- **It marks a workcell that read untrusted data, and then holds what that workcell sends out.** The mark is a
+  recorded fact: when it was made and from which sources. It is not taken away. After the mark, each request that
+  sends data off this computer needs approval, also when its gate is lower: a send to the web, a write with
+  a credential, a tool of an MCP server that does more than read, a post on a channel that goes to Telegram. The
+  question says why. Reads, changes inside the workcell and posts that stay in Shellfiend go on with nobody asked.
+  You can turn this off: "allow for this task" on the question, the rule that nobody is asked about that kind of
+  request, or one setting (Demiurge settings → Who decides) that stops the hold for every workcell.
 - **Text that later agents will obey goes through you.** A skill that an agent offers, a tool that an agent wrote and
   the description of an MCP tool are all text that a model obeys. None of them reaches an agent until you have
   accepted it. If an MCP server changes a description later, that tool stops until you have looked.
 
 **What Shellfiend does not do:**
 
-- **No taint.** Reading untrusted content changes no gate. An agent that has read a hostile page has the same reach as
-  before. The posture reports the risk and blocks nothing.
-- **No marking of ordinary content.** Command output, web pages, files, tool results and search results go to the
-  agent's model as they are.
+- **The mark does not see everything.** It is made for the web through the proxy, web search, MCP servers and
+  credentials. It is not made for the contents of a repository, for what a person writes in Telegram, or for a post
+  from a different agent that read the web. The mark does not go from one agent to the next.
+- **A read needs no approval, and a read can carry data.** The address of a request and its query string leave the
+  machine. After the mark, a read still goes as its gate says. A long query string counts against the upload budget.
+- **Which tool of an MCP server "only reads" is what the server says,** until you change it in the list of tools.
+- **No marking of ordinary content.** Command output, web pages that an agent gets with `curl`, and files go to the
+  agent's model as they are. The workcell is marked, and the text is not.
 - **No scan** for hostile sentences. A scan that is right nine times in ten is a wall with a door in it.
 
-The honest summary: an agent with the web, a private repository and a way to send can be talked into sending. The
-send is counted, logged, and held when it is large. If that is not enough for the work at hand, remove a leg.
+The honest summary: an agent with the web and a private repository can be talked into sending. After it read
+anything from the web, each send waits for your approval, unless you said otherwise. A read with data in its address does
+not. If that is not enough for the work at hand, remove a leg.
 
 ## The Demiurge: what it can and cannot do
 
@@ -201,14 +217,16 @@ that channel never go to the Demiurge; only posts of people do.
 **The gaps in this part,** which you should know:
 
 - **Agent-written text is in the list that the Demiurge model reads.** The goal of an agent, the first part of its
-  result, its status line, the title of a held request and the text of its question to you are written by agents, and
+  result, its status line, the title of a request that waits for approval and the text of its question to you are written by agents, and
   they are not marked as untrusted there. An agent could try to talk the Demiurge model into a proposal. The proposal
   still needs you.
-- **A spawn is not marked as widening access.** A new agent can come with credentials and a network profile. In the
-  cockpit you see the plan and confirm it. On a channel, "yes" is enough. So a person in a connected Telegram chat can
-  cause a spawn.
 - **Everyone in a connected Telegram chat counts as you** for what a channel permits. There is no check of who in the
   chat is speaking. Connect a chat that only you are in.
+
+**A "yes" on a channel starts a spawn. This is a choice.** A new agent can come with credentials and a network
+profile, and in the cockpit you see the plan and confirm it. On a channel, the Demiurge says the plan in words and
+"yes" is enough, because the reason to have the Demiurge in your pocket is to start work from there. The limit of
+that choice is the point above: a person in a connected chat can say "yes" too.
 
 ## What an agent can ask for
 
@@ -294,13 +312,14 @@ The list in one place. Each line is in the text above or in the design.
 - **Whoever has your user account** has the data folder: the secrets, the session token and the record. The container
   of the proxy can read the folder with the tokens too.
 - **An agent that misbehaves inside its permitted reach.** If you let an agent read the web and send, it can send.
-  That is counted, logged and held when large. It is not made impossible.
-- **Prompt injection of an agent.** Not detected, not tainted. Bounded by the wall, and by nothing else.
+  That is counted and logged, and it needs approval when large. It is not made impossible.
+- **Prompt injection of an agent.** Not detected. After a workcell read untrusted data its sends need approval, with the
+  limits that are named under "Untrusted content". For the rest it is bounded by the wall.
 - **Prompt injection of the Demiurge model** through text that agents wrote. Bounded by your confirmation.
-- **A spawn from a channel,** and several people in one Telegram chat. See above.
+- **Several people in one Telegram chat.** Each of them counts as you, also for a spawn. See above.
 - **A plugin or a local MCP server** that is hostile. You turned it on.
 - **A device that has the link** for other devices.
-- **Held requests do not outlive a restart** of the Demiurge. They expire.
+- **Requests that wait for approval do not outlive a restart** of the Demiurge. They expire.
 - Not tested as attacks: DNS as a way out, WebSockets, very large streamed sends, and the profile
   `open_egress_guarded`.
 

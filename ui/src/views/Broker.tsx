@@ -1,5 +1,5 @@
 // Broker settings: what the broker holds on behalf of the workcells and never hands over. Credentials (the secret is
-// written once and not shown again), the models and which of them compiles, speech, who decides a held request (you,
+// written once and not shown again), the models and which of them compiles, speech, who approves a request (you,
 // an agent you instructed, or nobody), durable memory with its history, and how you are told that a workcell needs you.
 import { useEffect, useState } from "react";
 import qrcode from "qrcode-generator";
@@ -84,7 +84,7 @@ function CredentialsTab({ snapshot }: { snapshot: Snapshot }) {
         {credentials.length === 0
           ? <Empty title="No credential is stored">Store a credential below. Then grant it by name when you spawn, or with a signal. A workcell does not see the secret.</Empty>
           : <div className="scroll-x"><table className="table credentials">
-              <thead><tr><th>Name</th><th>Sent only to</th><th>Read</th><th>Write</th><th>Held by</th><th /></tr></thead>
+              <thead><tr><th>Name</th><th>Sent only to</th><th>Read</th><th>Write</th><th title="Data that comes back from these hosts. A workcell that read untrusted data is marked, and its sends off this computer need approval after that.">Data that comes back</th><th>Given to</th><th /></tr></thead>
               <tbody>
                 {credentials.map((credential) => (
                   <tr key={credential.name} className={editing === credential.name ? "on" : ""}>
@@ -93,6 +93,7 @@ function CredentialsTab({ snapshot }: { snapshot: Snapshot }) {
                     <td className="mono">{credential.hosts.join(", ")}{credential.rules.length > 0 && <div className="faint small-text">{credential.rules.length} more specific {credential.rules.length === 1 ? "rule" : "rules"} for write requests</div>}</td>
                     <td><GateSelect value={credential.gates.read} levels={snapshot.vocabulary.gate_levels} onChange={(gate) => setGate(credential, "read", gate)} /></td>
                     <td><GateSelect value={credential.gates.write} levels={snapshot.vocabulary.gate_levels} onChange={(gate) => setGate(credential, "write", gate)} /></td>
+                    <td><TrustSelect trusted={!!credential.trusted} onChange={(trusted) => void change(() => post(`/api/credentials/${credential.name}/trusted`, { trusted }), trusted ? `The data that comes back with ${credential.name} is trusted` : `The data that comes back with ${credential.name} is untrusted`)} /></td>
                     <td>{holders(credential.name).length
                       ? holders(credential.name).map((cell) => <button key={cell.id} type="button" className="linkish mono" onClick={() => go("workcell", cell.id, "boundary")}>{cell.name} </button>)
                       : <span className="dim">no workcell</span>}</td>
@@ -214,7 +215,7 @@ function McpServers({ snapshot }: { snapshot: Snapshot }) {
   return (
     <Panel title={`MCP servers · ${servers.length}`} aside={<span className="dim">Programs that give tools to the agents. The Demiurge speaks with them. A machine does not.</span>}>
       <div className="pad stack">
-        <div className="dim">A tool of a server is a capability with a gate, like each other way out of a workcell. A new tool has the gate "approval": you see each call before it goes. An agent sees only the description that you accepted. If the server gives a different description later, the tool stops until you look at the change. A server that is a command runs on this computer with all that the Demiurge can reach, so add only a program that you trust.</div>
+        <div className="dim">A tool of a server is a capability with a gate, like each other way out of a workcell. A new tool has the gate "approval": you see each call before it goes. An agent sees only the description that you accepted. If the server gives a different description later, the tool stops until you look at the change. A server that is a command runs on this computer with all that the Demiurge can reach, so add only a program that you trust. What a tool gives back is untrusted data until you say that the server is trusted: the agent gets it marked as data, and the workcell is marked.</div>
         {servers.map((server) => {
           const changed = server.tools.filter((one) => one.changed_to).length, shown = open === server.id;
           return (
@@ -223,6 +224,7 @@ function McpServers({ snapshot }: { snapshot: Snapshot }) {
                 <b className="mono">{server.id}</b>
                 <span className={`chip ${server.login?.wanted ? "wait" : server.fault ? "bad" : server.on ? "good" : ""}`}>{server.login?.wanted ? "wants a login" : server.fault ? "does not answer" : server.on ? "on" : "off"}</span>
                 {changed > 0 && <span className="chip bad">{changed} {changed === 1 ? "tool" : "tools"} changed</span>}
+                <TrustSelect trusted={!!server.trusted} onChange={(trusted) => void change(() => post(`/api/mcp-servers/${server.id}/trusted`, { trusted }), trusted ? `The data from the MCP server ${server.id} is trusted` : `The data from the MCP server ${server.id} is untrusted`)} />
                 <span className="mono dim grow" title={server.says_it_is ? `It says that it is: ${server.says_it_is}` : undefined}>{server.way === "http" ? server.url : server.command}</span>
                 <button type="button" className="button small" onClick={() => setOpen(shown ? "" : server.id)}>{shown ? "Hide the tools" : `Show the ${server.tools.length} ${server.tools.length === 1 ? "tool" : "tools"}`}</button>
                 {server.on && <button type="button" className="button small" onClick={() => void change(() => post(`/api/mcp-servers/${server.id}/read-the-tools-again`, {}), `The MCP server ${server.id} gave its tools again`)}>Read the tools again</button>}
@@ -237,7 +239,7 @@ function McpServers({ snapshot }: { snapshot: Snapshot }) {
                 </div>
                 : server.fault && <div className="small-text result-bad">{server.fault}</div>}
               {shown && <div className="scroll-x"><table className="table">
-                <thead><tr><th>Tool</th><th>What the server says that it does</th><th>Gate</th></tr></thead>
+                <thead><tr><th>Tool</th><th>What the server says that it does</th><th>Gate</th><th title="A tool that can change something or send data on needs approval after the workcell read untrusted data. A tool that only reads does not. The server says which it is, and you can change it.">After untrusted data</th></tr></thead>
                 <tbody>
                   {server.tools.map((one) => (
                     <tr key={one.name}>
@@ -255,6 +257,8 @@ function McpServers({ snapshot }: { snapshot: Snapshot }) {
                       <td className="nowrap">{one.gone
                         ? <button type="button" className="button small" onClick={() => void tool(server, one.name, { remove: true }, `The tool ${one.name} is taken off the list`)}>Take it off the list</button>
                         : <GateSelect value={one.gate} levels={snapshot.vocabulary.gate_levels} onChange={(gate) => void tool(server, one.name, { gate }, `The tool ${one.name} of ${server.id} now has the gate "${gate}" for each agent that has no gate of its own for it`)} />}</td>
+                      <td className="nowrap">{!one.gone && <select className="input small" style={{ width: "auto" }} value={one.only_reads ? "reads" : "sends"} onChange={(e) => void tool(server, one.name, { only_reads: e.target.value === "reads" }, e.target.value === "reads" ? `The tool ${one.name} only reads. It does not ask after untrusted data` : `The tool ${one.name} can send data out. It asks first after untrusted data`)}>
+                        <option value="reads">only reads: does not ask</option><option value="sends">can send data: asks first</option></select>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -475,21 +479,32 @@ function DecidingTab({ snapshot }: { snapshot: Snapshot }) {
   const taken = agents.some((agent) => agent.name.toLowerCase() === fresh.name.trim().toLowerCase());
   return (
     <div className="stack">
-      <div className="note">A gate says <b>if</b> a request is held. This page says <b>who answers</b> a held request: you, an agent that has your instructions, or nobody. If nobody answers, the request goes through and is logged.
+      <div className="note">A gate says <b>if</b> a request needs approval. This page says <b>who approves</b> it: you, an agent that has your instructions, or nobody. If nobody approves, the request goes through and is logged.
         You can also say it to the Demiurge: “stop asking me”, “let the reviewer handle the web”, “ask me again”. The Demiurge refuses what is set to “never”, whoever decides. These rules do not change network profiles.</div>
+      <Panel title="After a workcell read untrusted data" aside={snapshot.ask_before_sends_after_untrusted_data === false ? <span className="chip wait">does not ask</span> : undefined}>
+        <div className="pad stack">
+          <div className="dim">Untrusted data is data that a person or program other than you can write: a web page, a list of search results, what an MCP server or an outside API gives back, unless you said that the source is trusted. Such data can have text in it that tells an agent to send something out. A workcell that read such data is marked.</div>
+          <div className="choices">
+            <button type="button" className={snapshot.ask_before_sends_after_untrusted_data !== false ? "on" : ""} onClick={() => void change(() => post("/api/settings", { ask_before_sends_after_untrusted_data: true }), "After untrusted data, the sends of a workcell off this computer need approval")}>
+              <b>Ask before it sends data out</b><span>After the mark, each request that sends data off this computer needs approval, also when its gate is lower. Reads, changes in the workcell and posts that stay in Shellfiend go on. “Allow for this task” on the question stops the questions for that workcell.</span></button>
+            <button type="button" className={snapshot.ask_before_sends_after_untrusted_data === false ? "on" : ""} onClick={() => void change(() => post("/api/settings", { ask_before_sends_after_untrusted_data: false }), "Untrusted data no longer changes a gate")}>
+              <b>Do not ask</b><span>The mark is made and shown, and it changes no gate. Each request goes as its gate says.</span></button>
+          </div>
+        </div>
+      </Panel>
       <Panel title="For every agent, now and later" aside={mode === "nobody" ? <span className="chip wait">nobody is asked</span> : undefined}>
         <div className="pad stack">
           <div className="choices">
             <button type="button" className={mode === "usual" ? "on" : ""} onClick={() => void usual()}>
               <b>The usual</b><span>The reviewer decides requests with the gate “cleared”. You decide requests with the gate “approval”.</span></button>
             <button type="button" className={mode === "agent" ? "on" : ""} onClick={() => void everything("reviewer")}>
-              <b>An agent decides everything</b><span>The reviewer answers each held request as your instructions say. It passes on to you only the requests that it cannot decide.</span></button>
+              <b>An agent decides everything</b><span>The reviewer approves or refuses each request as your instructions say. It passes on to you only the requests that it cannot decide.</span></button>
             <button type="button" className={mode === "nobody" ? "on" : ""} onClick={() => void everything("nobody")}>
-              <b>Nobody is asked</b><span>Each request that a gate usually holds goes through and is logged. Nobody reads it first.</span></button>
+              <b>Nobody is asked</b><span>Each request that usually needs approval goes through and is logged. Nobody reads it first.</span></button>
           </div>
           {rules.length > 0 && (
             <table className="table compact">
-              <thead><tr><th>When this is held</th><th>Who decides</th></tr></thead>
+              <thead><tr><th>When this needs approval</th><th>Who decides</th></tr></thead>
               <tbody>
                 {rules.map(([key, to]) => (
                   <tr key={key}>
@@ -515,7 +530,7 @@ function DecidingTab({ snapshot }: { snapshot: Snapshot }) {
         {groups.length === 0 && <Empty title="No groups">You can put an agent in a group from its Boundary tab. You can give the name of a group when you spawn. You can also say it: “put attempt-1 and attempt-2 in the group nightly”. Then “let the reviewer decide everything for the nightly group” applies to those agents and to each agent that joins later.</Empty>}
         {groups.map((group) => <GroupBlock key={group.name} group={group} snapshot={snapshot} />)}
       </Panel>
-      <Panel title={`Deciding agents · ${agents.length}`} aside={<span className="dim">A deciding agent is a model with your instructions. It decides held requests for you.</span>}>
+      <Panel title={`Deciding agents · ${agents.length}`} aside={<span className="dim">A deciding agent is a model with your instructions. It approves or refuses requests for you.</span>}>
         {agents.map((agent) => <AgentBlock key={agent.id} agent={agent} snapshot={snapshot} />)}
         <form className="agent" autoComplete="off" onSubmit={(e) => { e.preventDefault(); if (fresh.name.trim() && fresh.instructions.trim() && !taken) void addAgent(); }}>
           <div className="row">
@@ -801,7 +816,7 @@ export function BrokerView({ tab }: { tab?: string }) {
     <div className="view">
       <div className="view-head">
         <h1>Demiurge settings</h1>
-        <span className="sub">Here you set what the Demiurge keeps for the workcells and does not give to them. You also set who answers a held request, and how the Demiurge tells you that an agent needs you.</span>
+        <span className="sub">Here you set what the Demiurge keeps for the workcells and does not give to them. You also set who approves requests, and how the Demiurge tells you that an agent needs you.</span>
       </div>
       <div className="tabs" style={{ marginBottom: 12 }}>
         {tabs.map(([key, label, tally]) => <button key={key} type="button" className={here === key ? "on" : ""} onClick={() => go("broker", key)}>{label} <span className="count">{tally}</span></button>)}
@@ -812,5 +827,14 @@ export function BrokerView({ tab }: { tab?: string }) {
       {here === "alerts" && <AlertsTab snapshot={snapshot} />}
       {here === "devices" && <OtherDevicesTab snapshot={snapshot} />}
     </div>
+  );
+}
+
+/** The label of a source: is the data that comes back from it trusted. */
+function TrustSelect({ trusted, onChange }: { trusted: boolean; onChange: (trusted: boolean) => void }) {
+  return (
+    <select className="input small" style={{ width: "auto" }} value={trusted ? "trusted" : "untrusted"} title="Untrusted: the agent gets the data marked as data, and the workcell is marked. Trusted: the data goes to the agent as it is." onChange={(e) => onChange(e.target.value === "trusted")}>
+      <option value="untrusted">untrusted data</option><option value="trusted">trusted data</option>
+    </select>
   );
 }

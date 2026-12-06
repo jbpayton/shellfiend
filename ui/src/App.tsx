@@ -182,7 +182,7 @@ export function App() {
         {!narrow && !dockOpen && waiting > 0 && (
           <button type="button" className="waiting-bar" onClick={() => setDock(true)}>
             <Icon name="bell" />{[
-              pending.length === 1 ? "One held request waits for you" : pending.length ? `${pending.length} held requests wait for you` : "",
+              pending.length === 1 ? "One request waits for your approval" : pending.length ? `${pending.length} requests wait for your approval` : "",
               questions.length === 1 ? "one question waits for your answer" : questions.length ? `${questions.length} questions wait for your answer` : "",
             ].filter(Boolean).join(", ").replace(/^o/, "O")}
             <span className="mono">{pending[0]?.crossing.title ?? questions[0].question}</span>

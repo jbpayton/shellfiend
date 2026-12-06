@@ -37,7 +37,7 @@ function record(name: string, more: Partial<Cell> = {}): Cell {
   return cells.save(cell);
 }
 const fresh = (cell: Cell) => cells.get(cell.id)!;
-/** Who decides a held send from this workcell, and where that was said. */
+/** Who approves a send from this workcell that needs approval, and where that was said. */
 const asked = (cell: Cell, key = SEND) => { const decider = whoDecides(fresh(cell), key, "approval"); return [decider.who, whereItWasSet(decider, fresh(cell))]; };
 
 before(() => {
@@ -64,7 +64,7 @@ test("the nearest place that speaks wins: the workcell, then its line, then its 
   const helpersHelper = record("helper-of-the-helper", { group: "night-shift", stood_up_by: helper.id });
   const alone = record("stands-alone");
 
-  assert.deepEqual(asked(helpersHelper), ["me", ""], "with nothing said, a held request waits for the user");
+  assert.deepEqual(asked(helpersHelper), ["me", ""], "with nothing said, a request that needs approval waits for the user");
 
   await applySignal({ type: "set_who_decides", about: "everything", who: "nobody" }, "test");
   assert.deepEqual(asked(helpersHelper), ["nobody", "set for every agent"]);
@@ -172,10 +172,10 @@ test("a gate is set for a group or a line at once, and a group keeps it for the 
   // A workcell planned into the group starts with the group's gate; one planned outside it does not.
   const inGroup = await planSpawn({ goal: "anything", network: "none", group: "Gated Crew" });
   assert.equal(inGroup.group, "gated-crew");
-  assert.ok(inGroup.capability_map.gated.some((entry) => entry.label === "github.pr.create_draft"), "held for a decision in the group");
+  assert.ok(inGroup.capability_map.gated.some((entry) => entry.label === "github.pr.create_draft"), "needs approval in the group");
   const elsewhere = await planSpawn({ goal: "anything", network: "none" });
   assert.equal(elsewhere.group, null);
-  assert.ok(elsewhere.capability_map.allowed.some((entry) => entry.label === "github.pr.create_draft"), "and not held anywhere else");
+  assert.ok(elsewhere.capability_map.allowed.some((entry) => entry.label === "github.pr.create_draft"), "and needs none anywhere else");
   // What the request itself says still comes last.
   const overridden = await planSpawn({ goal: "anything", network: "none", group: "gated-crew", capabilities: { "github.pr.create_draft": "denied" } });
   assert.ok(overridden.capability_map.denied.some((entry) => entry.label === "github.pr.create_draft"));

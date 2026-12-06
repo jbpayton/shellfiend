@@ -4,6 +4,7 @@
 import { emit } from "./store.ts";
 import { passGate } from "./gates.ts";
 import { machines } from "./registry.ts";
+import { changesSomethingOutside, gateAfterUntrustedData, markedAsData, theWorkcellReadUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
 import type { Cell, Crossing, RiskClass, GateLevel } from "./types.ts";
 
 export interface Capability {
@@ -28,6 +29,19 @@ export interface Capability {
   takes_arguments_that_it_does_not_name?: boolean;
   /** `sf caps` does not list it: the capability with this name lists it when the agent asks. */
   shown_by?: string;
+  /**
+   * Does this call send data off this computer? Without this, the risk class says: a capability that changes
+   * something outside does. A capability whose data stays in Shellfiend says no here.
+   */
+  sends_data_out?(cell: Cell, args: Record<string, unknown>): boolean;
+  /** The source of what the call gives back, when that source is not trusted. See a_workcell_that_read_untrusted_data.ts. */
+  untrusted_data_from?(cell: Cell, args: Record<string, unknown>): string | null;
+}
+
+/** Does this call send data off this computer? With no arguments: can a call of this capability do that. */
+export function sendsDataOut(definition: Capability, cell: Cell, args: Record<string, unknown> = {}): boolean {
+  try { return definition.sends_data_out ? definition.sends_data_out(cell, args) : changesSomethingOutside(definition.risk); }
+  catch { return changesSomethingOutside(definition.risk); }
 }
 
 const registry = new Map<string, Capability>();
@@ -42,6 +56,12 @@ export function capability(name: string): Capability | undefined {
 }
 export function allCapabilities(): Capability[] {
   return [...registry.values()];
+}
+
+/** The gate that is set for a capability, as it is after untrusted data: for a list that tells an agent or the user how a call is gated now. */
+export function gateAsSetNow(name: string, cell: Cell, configured: GateLevel): GateLevel {
+  const definition = registry.get(name);
+  return definition ? gateAfterUntrustedData(configured, { explanation: "" } as Crossing, cell, sendsDataOut(definition, cell)).level : configured;
 }
 
 export interface CallResult { status: "ok" | "denied" | "error"; capability: string; result?: unknown; reason?: string; gate?: GateLevel; decided_by?: string }
@@ -67,19 +87,25 @@ export async function callCapability(cell: Cell, name: string, args: Record<stri
   } catch (error) {
     return { status: "error", capability: name, reason: String((error as Error).message || error) };
   }
-  const crossing: Crossing = {
+  const asDescribed: Crossing = {
     key: `capability:${name}`, kind: name.startsWith("memory.") ? "memory" : name.startsWith("extension.") ? "extension" : "capability",
     title: described.title, explanation: described.explanation, risk: definition.risk, destination: described.destination,
     payload_sample: described.payload_sample, details: { capability: name, arguments: redactLong(args) },
   };
   if (configured !== "free") emit("capability.request", `${cell.name} requests ${name}: ${described.title}`, where, { capability: name, gate: configured, arguments: redactLong(args) });
-  const outcome = await passGate(configured, crossing, cell, machines.get(cell.machine_id) ?? null);
+  const { level, crossing } = gateAfterUntrustedData(configured, asDescribed, cell, sendsDataOut(definition, cell, args));
+  const outcome = await passGate(level, crossing, cell, machines.get(cell.machine_id) ?? null);
   if (!outcome.allowed) {
     emit("capability.denied", `${name} was denied for ${cell.name}: ${outcome.reason}`, where, { capability: name, by: outcome.by });
     return { status: "denied", capability: name, reason: outcome.reason, gate: outcome.level, decided_by: outcome.by };
   }
   try {
-    const result = await definition.handle(cell, args);
+    let result = await definition.handle(cell, args);
+    const from = definition.untrusted_data_from?.(cell, args);
+    if (from) {
+      theWorkcellReadUntrustedData(cell.id, from);
+      if (typeof result === "string") result = markedAsData(from, result);
+    }
     if (configured !== "free") emit("capability.done", `The Demiurge completed ${name} for ${cell.name}`, where, { capability: name, by: outcome.by, result: redactLong(result) });
     return { status: "ok", capability: name, result, gate: outcome.level, decided_by: outcome.by };
   } catch (error) {

@@ -24,7 +24,7 @@ export interface Cell {
   /** Each other repository of the workcell, a clone in a folder of its own beside the first. `workspace` can be null when this is not empty. */
   more_workspaces?: Workspace[];
   capabilities: Record<string, GateLevel>; credentials: string[]; task_grants: string[];
-  /** Who decides a held request for this workcell: a crossing key or a prefix ending in *, to "me", "nobody" or a deciding agent's id. */
+  /** Who approves a request of this workcell: a crossing key or a prefix ending in *, to "me", "nobody" or a deciding agent's id. */
   who_decides: Record<string, string>;
   /** The same, for this workcell and every workcell it stands up. */
   who_decides_for_its_line: Record<string, string>;
@@ -94,7 +94,7 @@ export interface Approval {
   /** "user", "policy", or the id of the deciding agent that decided it. */
   decided_by: string | null; note: string; created_at: string; decided_at: string | null;
 }
-export interface Credential { name: string; description: string; hosts: string[]; placeholder: string; gates: { read: GateLevel; write: GateLevel }; rules: any[]; created_at: string }
+export interface Credential { name: string; description: string; hosts: string[]; placeholder: string; gates: { read: GateLevel; write: GateLevel }; rules: any[]; created_at: string; /** You said that the data that comes back with this credential is trusted. */ trusted?: boolean }
 export interface ModelConfig { /** Zero is no limit: the endpoint is the user's own. */ tokens_when_no_limit_is_given?: number; id: string; provider: "openai_compatible" | "anthropic"; base_url: string; model: string; key_credential: string; context_tokens: number; extra_body: Record<string, unknown> }
 export interface MemoryScope { scope: string; in_words: string; notes: number }
 export interface MemoryNote { scope: string; name: string; text: string; written_by: string; updated_at: string }
@@ -175,8 +175,8 @@ export interface ChannelPost { channel: string; n: number; at: string; from: { k
 export interface TelegramSignUp { credential: string; bot: string; code: string; link: string; expires_at: string; wrong: number }
 export interface Channel { id: string; name: string; cells: string[]; gateways: Gateway[]; telegram_sign_up?: TelegramSignUp; team_of?: string | null; made_by: string; created_at: string; posts: number; last_post: ChannelPost | null; /** The Demiurge answers what a person posts on it. */ demiurge?: boolean }
 
-export interface ToolOfAnMcpServer { name: string; description: string; input_schema: Record<string, unknown>; gate: GateLevel; changed_to?: { description: string; input_schema: Record<string, unknown> }; gone?: boolean }
-export interface McpServer { id: string; way: "command" | "http"; command?: string; environment?: Record<string, string>; url?: string; key_credential?: string; on: boolean; tools: ToolOfAnMcpServer[]; says_it_is?: string; fault?: string; connected?: boolean;
+export interface ToolOfAnMcpServer { name: string; description: string; input_schema: Record<string, unknown>; gate: GateLevel; changed_to?: { description: string; input_schema: Record<string, unknown> }; gone?: boolean; /** The tool only reads. A tool that does more needs approval after the workcell read untrusted data. */ only_reads?: boolean }
+export interface McpServer { id: string; way: "command" | "http"; command?: string; environment?: Record<string, string>; url?: string; key_credential?: string; on: boolean; tools: ToolOfAnMcpServer[]; says_it_is?: string; fault?: string; connected?: boolean; /** You said that the data from the tools of this server is trusted. */ trusted?: boolean;
   /** There when the server wants a login in a browser. "wanted" says that nobody is logged in now. */
   login?: { wanted: boolean; service: { authorization_endpoint: string; registration_endpoint?: string }; client_id?: string; client_id_is_from_the_user?: boolean; logged_in_at?: string } }
 
@@ -196,6 +196,8 @@ export interface Snapshot {
   plugins?: Plugin[];
   /** MCP servers that the user added. Each tool is a capability "mcp.<server>.<tool>" with the gate that is here. */
   mcp_servers?: McpServer[];
+  /** After a workcell read untrusted data, its sends off this computer need approval. Absent is yes. */
+  ask_before_sends_after_untrusted_data?: boolean;
   settings: {
     clearance_model: string; signal_model: string; stt_url: string; recent_repos: string[]; other_devices: OtherDevices;
     /** The address of the server that speaks, and the voice ("" is the voice that the server uses by default). */
@@ -214,7 +216,9 @@ export interface MapEntry { label: string; gate: Gate; detail: string; source: s
 export interface RuleFromAbove { set_by: "line" | "group"; set_on: string; set_on_id: string | null; key: string; in_words: string; who: string }
 export interface CapabilityMap { allowed: MapEntry[]; gated: MapEntry[]; denied: MapEntry[] }
 export interface Leg { present: boolean; what: string[] }
-export interface Posture { private_data: Leg; untrusted_input: Leg; ways_out: Leg; statement: string; level: PostureLevel }
+export interface Posture { private_data: Leg; untrusted_input: Leg; ways_out: Leg; statement: string; level: PostureLevel;
+  /** A fact: untrusted data went into this workcell, from these sources. */
+  read_untrusted_data?: { since: string; from: string[]; sends_need_approval: boolean } }
 export interface CellDetail {
   cell: Cell; machine: Machine; posture: Posture; capability_map: CapabilityMap; approvals: Approval[];
   checkpoints: { commit: string; label: string; time: string; more?: { repo: string; folder: string; commit: string }[] }[]; siblings: { id: string; name: string }[];

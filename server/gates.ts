@@ -1,6 +1,6 @@
 // The five gates. Every boundary crossing, whether it arrives at the proxy or at the capability broker, is
 // described as a Crossing and passed through here. "free" and "logged" let it through, "never" refuses it, and
-// "cleared" and "approval" hold it for a decision: by a deciding agent, by the user, or, if the user said so, by nobody.
+// "cleared" and "approval" stop it until it is approved: by a deciding agent, by the user, or, if the user said so, by nobody.
 import { approvals, cells, setCellState } from "./registry.ts";
 import { emit, newId, now } from "./store.ts";
 import { clear } from "./clearance.ts";

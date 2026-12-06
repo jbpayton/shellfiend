@@ -471,6 +471,10 @@ export function registerCapabilitiesForChannels(): void {
     description: "Post a message on a channel that you are on. All the agents on the channel get it, the user can read it, and it goes out through a gateway if the channel has one.",
     arguments: { text: "the message", channel: "the name of the channel. Optional when you are on only one channel" },
     risk: "write_external", default_gate: "logged",
+    // A post stays in Shellfiend unless the channel has a gateway. With no channel named: can a post of this agent go out.
+    sends_data_out: (cell, args) => args.channel === undefined && args.text === undefined
+      ? channels.all().some((one) => one.cells.includes(cell.id) && one.gateways.length > 0)
+      : channelOfCaller(cell, args.channel).gateways.length > 0,
     describe: (cell, args) => {
       const channel = channelOfCaller(cell, args.channel), text = requireString(args, "text", 8000);
       const others = channel.cells.filter((id) => id !== cell.id).map((id) => cells.get(id)?.name).filter(Boolean);

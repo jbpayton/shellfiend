@@ -84,7 +84,7 @@ function lineAbove(cell: Cell): Cell[] {
 }
 
 /**
- * Who decides a request with this key that a gate at this level holds. The nearest place that speaks of it wins: the
+ * Who approves a request with this key that needs approval at this level. The nearest place that speaks of it wins: the
  * workcell itself, then its line (the nearest workcell above first), then its group, then the standing settings;
  * within one place, the most specific key. With nothing said, a "cleared" request goes to the default deciding agent
  * and an "approval" request to the user. An agent that no longer exists means the user.
@@ -191,7 +191,7 @@ export function checkWho(who: string): string {
 
 /** A sentence for a "who decides" key, for showing it to the user. */
 export function keyInWords(key: string): string {
-  if (key === EVERYTHING) return "every request a gate holds";
+  if (key === EVERYTHING) return "every request that needs approval";
   if (key === "web.*") return "everything sent to or opened on the web";
   const [kind, ...rest] = key.split(":");
   const what = rest.join(":").replace(/\*$/, "");

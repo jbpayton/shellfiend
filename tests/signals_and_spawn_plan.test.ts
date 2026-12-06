@@ -230,7 +230,7 @@ test("how much to be asked is set in plain words, and nothing changes until the 
   assert.equal(stop[0].signal.type, "set_who_decides");
   assert.equal(stop[0].signal.cell, undefined, "it is for every workcell");
   assert.equal(stop[0].error, undefined);
-  assert.match(stop[0].says, /^For every agent, now and later: every request a gate holds: nobody is asked/);
+  assert.match(stop[0].says, /^For every agent, now and later: every request that needs approval: nobody is asked/);
   assert.equal(stop[0].loosens, true, "and the interface will say that it widens access before it is applied");
   assert.deepEqual(standing().who_decides, {}, "compiling applies nothing");
 

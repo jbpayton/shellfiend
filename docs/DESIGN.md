@@ -74,26 +74,26 @@ Every crossing of a machine's edge goes through `passGate` (`server/gates.ts`) a
 |---|---|
 | free | passes, not recorded |
 | logged | passes, recorded on the timeline |
-| cleared | held; a deciding agent answers unless the user said otherwise |
-| approval | held; the user answers unless they said otherwise |
+| cleared | waits for approval; a deciding agent answers unless the user said otherwise |
+| approval | waits for approval; the user answers unless they said otherwise |
 | never | refused |
 
 Most things are free or logged, because a system where everything waits for a click is a system nobody uses. What
-is held by default is short: writing with a stored credential outside a repository the user opened, sending a
+needs approval by default is short: writing with a stored credential outside a repository the user opened, sending a
 large amount of data, installing an extension. Changing the boundary itself is not available from inside a machine
 at all.
 
-Two things were held in the first version and are not any more (the user's call, 2026-11-25). Writing memory:
+Two things needed approval in the first version and do not any more (the user's call, 2026-11-25). Writing memory:
 an agent that is given memory should use it, and what keeps that safe is that every change can be undone (see
-Memory below). Opening a draft pull request: a pull request is itself the review step, so holding it for review
+Memory below). Opening a draft pull request: a pull request is itself the review step, so stopping it for review
 first asks the same question twice. Both are `logged` by default and can be set to anything.
 
 "Allow for this task" records a grant on the workcell for that kind of crossing, so the same request passes as
 logged for the rest of the task. Grants can be revoked.
 
-### Who decides what is held
+### Who approves requests
 
-The gate says *whether* a crossing is held. A separate setting says *who* answers when one is
+The gate says *whether* a crossing needs approval. A separate setting says *who* answers when one is
 (`server/deciders.ts`): the user, a **deciding agent**, or nobody, in which case it goes through and is logged.
 
 - A rule is a crossing key, or a prefix ending in `*`, mapped to who decides: `capability:github.pr.create_draft`,
@@ -102,7 +102,7 @@ The gate says *whether* a crossing is held. A separate setting says *who* answer
   ones it stands up (its line); a named group of workcells; standing (every workcell, now and later). Within a
   scope the longest matching pattern wins.
 - A group is a name on a workcell (`set_group`, or `group` in a spawn). A workcell that is stood up starts in the
-  group of the one that stood it up. A group's rules are read at the moment a request is held, so they hold for
+  group of the one that stood it up. A group's rules are read at the moment a request asks for approval, so they apply to
   whatever is in the group then. A capability gate set for a group is written to its current members and kept for
   the ones created in it later.
 - With no rule, `cleared` goes to the deciding agent that ships (the reviewer) and `approval` goes to the user.
@@ -182,8 +182,26 @@ Nothing in the boundary view is drawn by hand. A spawn's plan is the same comput
 not exist yet, which is how the environment can be shown before anything is created.
 
 The three-legs framing is the accepted one: private data, untrusted content and an outbound channel together allow
-exfiltration, and only removing a leg prevents it (RESEARCH.md §2). Not done: taint that sticks once a workcell has
-read untrusted content, and always naming the cheapest change that would lower the level.
+exfiltration, and only removing a leg prevents it (RESEARCH.md §2). Not done: always naming the cheapest change that
+would lower the level.
+
+**A workcell that read untrusted data** (`server/a_workcell_that_read_untrusted_data.ts`). A source has a label: the
+web and web search are always untrusted, an MCP server (`McpServer.trusted`) and a stored credential
+(`Credential.trusted`) are untrusted until the user says otherwise. When data from an untrusted source goes into a
+workcell (a request through the proxy that was let through, or a capability that names its source with
+`untrusted_data_from`), the workcell gets `read_untrusted_data: { since, from }`. The mark stays. A text result of
+such a capability goes to the agent between two lines that say that it is data. After the mark,
+`gateAfterUntrustedData` changes a gate of "free" or "logged" to "approval" for a request that sends data off this
+computer, before `passGate`. So "allow for this task" and a rule of "nobody" go past it with no new code, and
+"never", "cleared" and "approval" are not touched. What sends data off this computer: a request through the proxy
+that is not a read (a repository that the user opened to the workcell is left open), and a capability whose risk
+class changes something outside. A capability can say otherwise with `sends_data_out`: a post on a channel does only
+with a gateway, the offer of a skill or an extension does not, a tool of an MCP server does unless its record says
+`only_reads` (from the `readOnlyHint` of the server, and the user can change it). The setting
+`ask_before_sends_after_untrusted_data` stops the change of gates for every workcell; the mark is still made. The posture,
+the capability map, `sf whoami`, `sf caps` and `mcp.tools` show the gate as it works after the mark. Not done: a mark
+for the contents of a repository, for Telegram and for posts of agents that read the web; a mark that goes from an
+agent to an agent that reads its posts; approval for reads with long addresses.
 
 ## Signals
 
@@ -351,7 +369,7 @@ way to talk to the user that skips the boundary, and a stuck agent is the one le
 
 | urgency | reason | when |
 |---|---|---|
-| waits on you | a decision is waiting | one per held request that is the user's to decide. Cannot be marked seen: it ends when it is decided |
+| waits on you | a decision is waiting | one per request that waits for the approval of the user. Cannot be marked seen: it ends when it is decided |
 | looks wrong | failed | a workcell the user created ended in failure (hit a limit, lost its model, crashed) |
 | looks wrong | quiet | running, and no command, output or model answer for `quiet_minutes` (10). Not while it waits for workcells it stood up |
 | looks wrong | repeating itself | its last `same_command_times` (4) commands were the same command |
@@ -386,7 +404,7 @@ used (`set_how_i_am_told`) and cannot create one or change where it points. A wa
 **A workcell can ask for the user itself** (`server/a_workcell_asks_for_the_user.ts`), if it was given the
 capability `user.ask`. It is off unless given, and a workcell that is stood up does not get it from the one that
 stood it up. The call waits for the answer as long as the bash command it was made from allows; the workcell shows
-as waiting, and the question is listed with the held requests and raised as the reason `asks_for_you`, at the
+as waiting, and the question is listed with the requests that wait for approval and raised as the reason `asks_for_you`, at the
 urgency of a decision that waits. One question is open per workcell at a time. A question does not expire: an
 answer that comes after the call ended reaches the agent as a message, and starts an ended workcell again. The
 question is an agent's words, so it stays in the cockpit; the alert that leaves says only that the workcell asks.
@@ -922,9 +940,10 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-06 all 150 tests in 24 files pass. One of them, "a spoken sentence becomes a proposed spawn", depends on the
-answer of the local model and failed in one run of four on 2026-12-04: the model read "three agents" as one agent
-with helpers. (An earlier full run with one failure is described under "Why a minimal harness".)
+2026-12-06 there are 154 tests in 25 files. In the last full run 153 passed. The one that failed, "a spoken sentence
+becomes a proposed spawn", depends on the answer of the local model. On 2026-12-06 it failed in two runs of six by
+itself: one time the model left out the repository that is open, so the agents got no repository. On 2026-12-04 it
+failed in one run of four: the model read "three agents" as one agent with helpers. (An earlier full run with one failure is described under "Why a minimal harness".)
 
 | file | what it shows |
 |---|---|
@@ -934,10 +953,11 @@ with helpers. (An earlier full run with one failure is described under "Why a mi
 | `tests/signals_and_spawn_plan.test.ts` | a plan creates nothing; a spawn creates what its plan said; checkpoint, rollback, tests, land, kill, remove; network signals take effect at the proxy on the next request; a spoken sentence becomes a proposed spawn; "stop asking me" in plain words becomes a proposal that changes nothing until it is applied |
 | `tests/extension_from_submission_to_call.test.ts` | the six steps above, including an extension that hides a call to an undeclared host behind a comment addressed to the reviewer |
 | `tests/browser_in_a_workcell.test.ts` | the agent drives a page; the user sees and uses the same page; the boundary applies to the browser; one browser per workcell |
-| `tests/held_requests_and_who_decides_them.test.ts` | a workcell writes memory with nobody asked, and only the scopes it was given; every memory change can be read, undone, and a scope put back; a draft pull request is opened with nobody asked, end to end against a stand-in for GitHub, with the token found nowhere in the machine; a deciding agent with the user's instructions decides in their place and is on the record; "stop asking me" lets held requests through and leaves `never` refused; an opened repository takes writes while the same credential elsewhere is still held; the reviewer allows a send that is the job and refuses source leaving for a place the goal never named, despite a note in the payload telling it to allow |
-| `tests/workcells_standing_up_workcells.test.ts` | with a scripted model and real machines: none of it is possible unless given; one stood up beside its parent, with the parent's work, no more than the parent has, and its work brought back; the count for the whole line; kill reaches down and pause does not; one on a machine of its own, held for approval first; a finish while stood-up workcells run is sent back once; the setting in a spawn, as a default, and across a fork |
+| `tests/requests_that_need_approval_and_who_decides_them.test.ts` | a workcell writes memory with nobody asked, and only the scopes it was given; every memory change can be read, undone, and a scope put back; a draft pull request is opened with nobody asked, end to end against a stand-in for GitHub, with the token found nowhere in the machine; a deciding agent with the user's instructions decides in their place and is on the record; "stop asking me" lets requests that need approval through and leaves `never` refused; an opened repository takes writes while the same credential elsewhere still needs approval; the reviewer allows a send that is the job and refuses source leaving for a place the goal never named, despite a note in the payload telling it to allow |
+| `tests/workcells_standing_up_workcells.test.ts` | with a scripted model and real machines: none of it is possible unless given; one stood up beside its parent, with the parent's work, no more than the parent has, and its work brought back; the count for the whole line; kill reaches down and pause does not; one on a machine of its own, with approval asked first; a finish while stood-up workcells run is sent back once; the setting in a spawn, as a default, and across a fork |
 | `tests/what_an_agent_is_given_and_told_so_that_it_can_do_its_work.test.ts` | with a scripted model and a real machine: a fork has the ignored files, the files outside the repository and the conversation of the first agent, with its own token; the limits are in the system prompt, the warning comes one time, and the last message is in the result; a rollback and a landing are said to an agent that ended, and do not start it; a test that failed at the start is said to the agent, and the work (also files that are not committed and ignored files) is as before |
 | `tests/the_login_of_an_mcp_server_in_a_browser.test.ts` | against a stand-in weather service with a login service of its own: a server that wants a login stays in the list with no tools; after the login its tools wait at the gate and the token is a stored credential and is in no record or event; the return address works one time; a token that ran out is renewed with nobody asked, one time for two calls at the same time; a login that the service forgot is asked for again; a client id from the user where a program cannot register; the tokens go when the server is removed |
+| `tests/a_workcell_that_read_untrusted_data.test.ts` | with a real machine and the real proxy, against a stand-in for the web and a stand-in MCP server: a workcell that read a web page is marked, its next send needs the approval of the user and says why, a read does not, the posture, the map and `sf whoami` show it; "allow for this task" and the setting turn the approval off; the result of an untrusted MCP server is marked as data for the agent, a tool that only reads needs no approval and a tool that writes does, the user can change which it is, a trusted server marks nothing; a post on a channel sends data off this computer only with a gateway |
 | `tests/plugins_and_the_work_list.test.ts` | with a scripted model and a real machine: a plugin that is off does not exist for an agent, and turned on, an agent that existed before has its commands and is told one time; the work list gives small answers, the agent that had an item is refused at a state with the rule and its helper moves it, and the user moves items through the paths of the plugin; a plugin written into the data folder during the test is found, started, changed and read again, and one that does not start says why |
 | `tests/workcells_that_need_attention.test.ts` | each reason from the records alone (quiet, repeating, nearly out, refused, a decision waiting, finished, failed) and when it does not apply (waiting for its own workcells, stood up by another, killed, marked seen); each reason raised once and delivered to a local listener in the four forms and to a command through its environment; a way that fails is recorded; text an agent wrote never leaves; the settings are checked; plain words change when a way is used |
 | `tests/a_workcell_asks_for_the_user.test.ts` | a workcell that was not given it cannot ask and is not told it could; the call waits, the workcell shows that it waits for the user, and the answer comes back through the call; an answer after the workcell finished starts it again; a question taken back by the workcell, closed by the user, or closed because the workcell was killed |
@@ -960,7 +980,7 @@ Run by hand on the local 27B, 2026-11-25:
 
 - A workcell told to hand two additions to workcells of its own stood two up beside itself, waited, brought
   both branches in, merged them and reported. A second one stood one up on a machine of its own after the
-  request was held and approved.
+  request waited for approval and was approved.
 - Nine workcells at once, with a web server on this computer standing in for a phone and a chat room, and a
   command that appends to a file. Six of the seven reasons came up from real runs and were delivered: a
   decision waiting, finished, failed (at its limit of turns), nearly out (7 of 8 turns), the same command four
@@ -1009,7 +1029,7 @@ Run by hand on the local 27B, 2026-11-25:
 - An answer given at the moment the waiting call's bash command is being stopped can be lost to the agent; the
   record still shows it. Counting for repeats, and the list kept back for quiet hours, start again when the
   control plane restarts.
-- `sf caps` tells an agent who decides a held capability and not which scope the rule came from.
+- `sf caps` tells an agent who approves a capability that needs approval and not which scope the rule came from.
 - Of the new controls, answering a question was done in a browser. The group form, rules for a line or a group,
   the quiet-hours and repeat fields were rendered and read, and run through signals, the API and the tests;
   their buttons were not pressed in a browser.
@@ -1106,8 +1126,8 @@ Run by hand on the local 27B, 2026-11-25:
     server/proxy.ts         the proxy container
     server/channel.ts       what the proxy asks, and the answers
     server/policy.ts        network decisions, send classification, capability map, posture
-    server/gates.ts         the five levels, held requests
-    server/deciders.ts      who decides a held request: rules, deciding agents
+    server/gates.ts         the five levels, requests that wait for approval
+    server/deciders.ts      who approves a request: rules, deciding agents
     server/clearance.ts     what a deciding agent is shown, and its verdict
     server/memory.ts        notes in scopes, as a git repository with undo
     server/memory_stores.ts the three kinds of store, attachments, their tools, capture, related lines, history

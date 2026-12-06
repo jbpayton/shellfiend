@@ -14,7 +14,7 @@
 // address (with an answer in JSON or as a stream of events). It is written here directly; there is no library.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { registerCapability, unregisterCapability, requireString } from "./broker.ts";
+import { gateAsSetNow, registerCapability, unregisterCapability, requireString } from "./broker.ts";
 import { announceChange, credentials } from "./registry.ts";
 import { effective } from "./policy.ts";
 import { emit, get, list, now, put, remove } from "./store.ts";
@@ -34,6 +34,11 @@ export interface ToolOfAnMcpServer {
   input_schema: Record<string, unknown>;
   fingerprint: string;
   gate: GateLevel;
+  /**
+   * The tool only reads: it changes nothing at the server and sends nothing on. The server says this about the tool,
+   * and the user can change it. A tool that only reads needs no approval after the workcell read untrusted data.
+   */
+  only_reads?: boolean;
   /** What the server gives now, when that is not what the user accepted. The tool does not work while this is here. */
   changed_to?: { description: string; input_schema: Record<string, unknown>; fingerprint: string };
   /** The server no longer gives this tool. */
@@ -75,9 +80,11 @@ export interface McpServer {
   says_it_is?: string;
   /** Why the last try to speak with it failed. Empty when it answered. */
   fault?: string;
+  /** The user said that what the tools of this server give back is trusted. Absent: it is untrusted data. */
+  trusted?: boolean;
 }
 
-interface Told { name: string; description: string; input_schema: Record<string, unknown> }
+interface Told { name: string; description: string; input_schema: Record<string, unknown>; only_reads?: boolean }
 
 export const mcpServers = (): McpServer[] => list<McpServer>("mcp_server").sort((a, b) => a.id.localeCompare(b.id));
 const save = (server: McpServer): McpServer => { put("mcp_server", server.id, server); announceChange("mcp_server", server.id); return server; };
@@ -90,6 +97,7 @@ function inOneOrder(value: unknown): unknown {
   if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, inOneOrder((value as Record<string, unknown>)[key])]));
   return value;
 }
+// What the server says about "only reads" is not in the fingerprint: it is not text that an agent reads.
 const fingerprintOf = (tool: Told): string => createHash("sha256").update(JSON.stringify(inOneOrder([tool.name, tool.description, tool.input_schema]))).digest("hex");
 
 // ---- speaking with a server ----------------------------------------------------------------------------------------------
@@ -355,7 +363,7 @@ async function toolsThatTheServerGives(server: McpServer): Promise<Told[]> {
     const page = await connection.request("tools/list", cursor ? { cursor } : {}, SECONDS_FOR_THE_START);
     for (const tool of Array.isArray(page?.tools) ? page.tools : []) {
       if (typeof tool?.name !== "string" || !tool.name) continue;
-      tools.push({ name: tool.name, description: String(tool.description ?? tool.title ?? "").trim(), input_schema: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object" } });
+      tools.push({ name: tool.name, description: String(tool.description ?? tool.title ?? "").trim(), input_schema: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object" }, ...(tool.annotations?.readOnlyHint === true ? { only_reads: true } : {}) });
     }
     cursor = typeof page?.nextCursor === "string" && page.nextCursor ? page.nextCursor : undefined;
     if (!cursor) break;
@@ -381,8 +389,11 @@ export async function readTheToolsAgain(id: string): Promise<McpServer> {
   const tools: ToolOfAnMcpServer[] = told.map((tool) => {
     const fingerprint = fingerprintOf(tool), was = known.get(tool.name);
     known.delete(tool.name);
-    if (!was) return { ...tool, fingerprint, gate: "approval" as GateLevel };
+    if (!was) return { ...tool, only_reads: !!tool.only_reads, fingerprint, gate: "approval" as GateLevel };
     const { changed_to: _changed, gone: _gone, ...accepted } = was;
+    // A record from before "only reads" was kept takes what the server says. After that, the server can only take it back.
+    if (accepted.only_reads === undefined) accepted.only_reads = !!tool.only_reads;
+    else if (!tool.only_reads) accepted.only_reads = false;
     if (was.fingerprint === fingerprint) return accepted;
     if (was.changed_to?.fingerprint !== fingerprint) emit("mcp.tool_changed", `The MCP server ${id} now gives a different description or different arguments for its tool ${tool.name}. The tool does not work until the user looks at the change`, {}, { server: id, tool: tool.name });
     return { ...accepted, changed_to: { description: tool.description, input_schema: tool.input_schema, fingerprint } };
@@ -412,10 +423,11 @@ export async function setMcpServer(given: Record<string, unknown>): Promise<McpS
   const key = String(given.key_credential ?? before?.key_credential ?? "").trim();
   if (key && !credentials.get(key)) throw new Error(`there is no stored credential "${key}"`);
   const on = given.on === undefined ? true : given.on !== false && given.on !== "false";
+  const trusted = given.trusted === undefined ? !!before?.trusted : given.trusted === true || given.trusted === "true";
   // A different command or address is a different program: what the user accepted before does not hold for it.
   const sameProgram = !!before && before.way === way && (way === "http" ? before.url === url : before.command === command);
   if (before && !sameProgram) dropTheSecretsOfALogin(id);
-  const server: McpServer = { id, way, ...(way === "command" ? { command, environment } : { url, ...(key ? { key_credential: key } : {}), ...(sameProgram && before!.login ? { login: before!.login } : {}) }), on, tools: sameProgram ? before!.tools : [], says_it_is: sameProgram ? before!.says_it_is : "", fault: "" };
+  const server: McpServer = { id, way, ...(way === "command" ? { command, environment } : { url, ...(key ? { key_credential: key } : {}), ...(sameProgram && before!.login ? { login: before!.login } : {}) }), on, tools: sameProgram ? before!.tools : [], says_it_is: sameProgram ? before!.says_it_is : "", fault: "", ...(trusted && (sameProgram || given.trusted !== undefined) ? { trusted: true } : {}) };
   closeConnection(id);
   if (!on) { save(server); registerToolsOfMcpServers(); return server; }
   // The record must be there for the connection to write to. If the server does not answer, the record goes back to what it was.
@@ -439,8 +451,17 @@ export function removeMcpServer(id: string): void {
   registerToolsOfMcpServers();
 }
 
+/** The user says if what the tools of this server give back is trusted. Nothing else of the server is changed, and it is not started again. */
+export function setIfAnMcpServerIsTrusted(id: string, trusted: boolean): McpServer {
+  const server = get<McpServer>("mcp_server", id);
+  if (!server) throw new Error(`there is no MCP server "${id}"`);
+  if (trusted) server.trusted = true; else delete server.trusted;
+  emit("mcp.label_changed", trusted ? `The user said that the data from the MCP server ${id} is trusted` : `The user said that the data from the MCP server ${id} is not trusted`, {}, { server: id, trusted });
+  return save(server);
+}
+
 /** Give a tool a different gate, accept what the server gives now in place of what was accepted, or take a tool away that the server no longer gives. */
-export function setToolOfAnMcpServer(id: string, name: string, change: { gate?: unknown; accept_the_change?: unknown; remove?: unknown }): McpServer {
+export function setToolOfAnMcpServer(id: string, name: string, change: { gate?: unknown; only_reads?: unknown; accept_the_change?: unknown; remove?: unknown }): McpServer {
   const server = get<McpServer>("mcp_server", id), tool = server?.tools.find((one) => one.name === name);
   if (!server || !tool) throw new Error(`the MCP server "${id}" has no tool "${name}"`);
   if (change.remove) { if (!tool.gone) throw new Error("the server gives this tool. To stop it, give it the gate never"); server.tools = server.tools.filter((one) => one !== tool); }
@@ -448,6 +469,7 @@ export function setToolOfAnMcpServer(id: string, name: string, change: { gate?: 
     if (!GATE_LEVELS.includes(change.gate as GateLevel)) throw new Error(`the gates are: ${GATE_LEVELS.join(", ")}`);
     tool.gate = change.gate as GateLevel;
   }
+  if (change.only_reads !== undefined) tool.only_reads = change.only_reads === true || change.only_reads === "true";
   if (change.accept_the_change && tool.changed_to) {
     emit("mcp.change_accepted", `The user accepted the new description of the tool ${name} of the MCP server ${id}`, {}, { server: id, tool: name });
     Object.assign(tool, tool.changed_to);
@@ -529,6 +551,9 @@ export function registerToolsOfMcpServers(): void {
       name, description: tool.description || `The tool ${tool.name} of the MCP server ${server.id}. The server gives no description of it.`,
       arguments: argumentsInWords(tool.input_schema), takes_arguments_that_it_does_not_name: Object.keys(propertiesOf(tool.input_schema)).length === 0,
       risk: "write_external", default_gate: tool.gate, for_each_agent: true, answers_in_text: true, shown_by: LIST_OF_TOOLS,
+      // The record is read at the call: the user can change the label of the server and what a tool does with no new registration.
+      sends_data_out: () => !mcpServers().find((one) => one.id === server.id)?.tools.find((one) => one.name === tool.name)?.only_reads,
+      untrusted_data_from: () => mcpServers().find((one) => one.id === server.id)?.trusted ? null : `the MCP server ${server.id}`,
       describe: (cell, args) => {
         if (tool.changed_to) throw new Error(`the MCP server ${server.id} changed the description or the arguments of ${tool.name} after the user accepted the tool. It does not work until the user looks at the change. Do your work in a different way, or say in your summary that you wait for this.`);
         const missing = necessaryIn(tool.input_schema).filter((key) => args[key] === undefined);
@@ -557,7 +582,7 @@ export function registerToolsOfMcpServers(): void {
       const tools = server.tools.filter((tool) => !tool.gone && (!only || tool.name === only || nameOfCapability(server.id, tool.name) === only));
       if (!tools.length) throw new Error(`the MCP server ${server.id} has no tool "${only}". Its tools are: ${server.tools.filter((tool) => !tool.gone).map((tool) => tool.name).join(", ")}`);
       return tools.map((tool) => {
-        const capabilityName = nameOfCapability(server.id, tool.name), gate = effective(cell, `capability:${capabilityName}`, cell.capabilities[capabilityName] ?? tool.gate);
+        const capabilityName = nameOfCapability(server.id, tool.name), gate = effective(cell, `capability:${capabilityName}`, gateAsSetNow(capabilityName, cell, cell.capabilities[capabilityName] ?? tool.gate));
         const takes = Object.entries(argumentsInWords(tool.input_schema));
         return `${capabilityName} [${tool.changed_to ? "stopped: the server changed it, and the user must look at the change" : gate === "never" ? "never: you cannot use it" : gate === "approval" || gate === "cleared" ? `${gate}: a call waits for a decision` : gate}]\n  ${tool.description.trim().replace(/\n/g, "\n  ") || "(no description)"}`
           + (takes.length ? `\n  Arguments:\n${takes.map(([key, what]) => `    ${key}: ${what}`).join("\n")}` : "\n  It takes no arguments.");

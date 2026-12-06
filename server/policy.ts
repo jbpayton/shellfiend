@@ -1,6 +1,7 @@
 // Policy: given the shape of a machine and the grants of a workcell, what happens to each kind of crossing.
 // Everything the boundary view and capability map show is computed here from the same records the proxy
 // and broker enforce, so the picture cannot drift from the behaviour.
+import { gateAfterUntrustedData, sendsNeedApprovalAfterUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
 import { isADoorOfTheControlPlane } from "./the_cockpit_on_other_devices.ts";
 import { cells, channels, credentials, machines } from "./registry.ts";
 import { deciderInWords, NOBODY, whereItWasSet, whoDecides } from "./deciders.ts";
@@ -132,7 +133,7 @@ export function judgeRequest(machine: Machine, cell: Cell | null, facts: Request
       return { level: credential.gates.read, upload_bytes: 0, credential, refuse: null,
         crossing: crossing(`Read from ${facts.host} as ${credential.name}`, `${facts.method} ${destination} with the stored credential "${credential.name}". The proxy adds the secret. The secret does not go into the workcell.`, "read_only", `credential:${credential.name}:read`) };
     }
-    // A repository the user opened to this workcell: writes there are not held for anyone.
+    // A repository the user opened to this workcell: writes there need no approval.
     const open = (cell.open_repositories ?? []).find((grant) => grant.credential === credential.name && pathIsInRepository(facts.path, grant.repository));
     if (open) {
       return { level: "logged", upload_bytes: 0, credential, refuse: null,
@@ -174,18 +175,21 @@ export function judgeRequest(machine: Machine, cell: Cell | null, facts: Request
 
 export interface MapEntry {
   label: string; gate: GateLevel; detail: string; source: string;
-  /** For an entry that is held for a decision: who makes it, in words. */
+  /** For an entry that needs approval: who approves it, in words. */
   decided_by?: string;
   /** Where the rule that names who decides was set: for this workcell, for a workcell above it, for its group, for every workcell. Absent when no rule did. */
   rule_set?: string;
 }
 
 /** What this workcell can do, sorted by how it is gated. Computed from the live records. */
-export function capabilityMap(machine: Machine, cell: Cell, capabilityInfo: (name: string) => { description: string } | undefined, everyCapability: string[] = []): { allowed: MapEntry[]; gated: MapEntry[]; denied: MapEntry[] } {
+export function capabilityMap(machine: Machine, cell: Cell, capabilityInfo: (name: string) => { description: string } | undefined, everyCapability: string[] = [], sendsDataOut: (name: string) => boolean = () => false): { allowed: MapEntry[]; gated: MapEntry[]; denied: MapEntry[] } {
   const entries: MapEntry[] = [];
   const net = machine.network;
   // An entry whose gate depends on who decides: the gate as it works out for this workcell, and who is asked.
-  const held = (label: string, key: string, configured: GateLevel, detail: string, source: string): MapEntry => {
+  const held = (label: string, key: string, asSet: GateLevel, detail: string, source: string, sendsOut = false): MapEntry => {
+    // After untrusted data, a send off this computer needs approval. The entry shows the gate as it works now, and says why.
+    const after = gateAfterUntrustedData(asSet, { explanation: "" } as Crossing, cell, sendsOut), configured = after.level;
+    if (after.raised) detail = `${detail} Its gate is "${asSet}". It needs approval now because this workcell read untrusted data.`.trim();
     const gate = effective(cell, key, configured);
     const waived = gate !== configured ? (cell.task_grants.includes(key) ? " You allowed it for this task." : ` It is set to "${configured}", and nobody is asked.`) : "";
     // Also when nobody is asked: the rule that waived the gate was set somewhere, and the user should see where.
@@ -202,8 +206,8 @@ export function capabilityMap(machine: Machine, cell: Cell, capabilityInfo: (nam
     : net.profile === "package_registries_via_proxy" ? "package registries" : "the public web";
   if (webOpen) {
     entries.push({ label: `Read from ${scope}`, gate: net.gates.web_read, detail: "The request goes through the proxy. The timeline records each request.", source: "network profile" });
-    entries.push(held(`Send small requests to ${scope}`, "web.send:", net.gates.web_send_small, `Each request can have a maximum of ${fmtBytes(net.large_send_bytes)}. Each workcell can send ${fmtBytes(net.upload_budget_bytes)} in total (${fmtBytes(cell.usage.upload_bytes)} used).`, "network profile"));
-    entries.push(held(`Send large or over-budget requests to ${scope}`, "web.send:", net.gates.web_send_large, "These are uploads, long form posts, and all sends that go past the budget.", "network profile"));
+    entries.push(held(`Send small requests to ${scope}`, "web.send:", net.gates.web_send_small, `Each request can have a maximum of ${fmtBytes(net.large_send_bytes)}. Each workcell can send ${fmtBytes(net.upload_budget_bytes)} in total (${fmtBytes(cell.usage.upload_bytes)} used).`, "network profile", true));
+    entries.push(held(`Send large or over-budget requests to ${scope}`, "web.send:", net.gates.web_send_large, "These are uploads, long form posts, and all sends that go past the budget.", "network profile", true));
   } else {
     entries.push({ label: "Reach the internet", gate: "never", detail: PROFILE_TEXT[net.profile], source: "network profile" });
   }
@@ -221,22 +225,22 @@ export function capabilityMap(machine: Machine, cell: Cell, capabilityInfo: (nam
       entries.push({ label: `Push to and change the repository ${grant.repository}`, gate: "logged", detail: `It does this as ${credential.name}, on ${credential.hosts.join(", ")}. You opened this repository to the workcell. It can do there all that the token lets it do.`, source: "credential" });
     }
     for (const rule of credential.rules) {
-      entries.push(held(`${rule.capability}`, `capability:${rule.capability}`, rule.gate, `${rule.method} ${rule.path} on ${credential.hosts[0]} as ${credential.name}.`, "credential"));
+      entries.push(held(`${rule.capability}`, `capability:${rule.capability}`, rule.gate, `${rule.method} ${rule.path} on ${credential.hosts[0]} as ${credential.name}.`, "credential", true));
     }
-    entries.push(held(`Any other write as ${credential.name}`, `capability:${credential.name}.write`, credential.gates.write, `The write goes to ${credential.hosts.join(", ")}.`, "credential"));
+    entries.push(held(`Any other write as ${credential.name}`, `capability:${credential.name}.write`, credential.gates.write, `The write goes to ${credential.hosts.join(", ")}.`, "credential", true));
   }
   entries.push({ label: "See a raw secret", gate: "never", detail: "Credentials stay in the Demiurge and the proxy.", source: "credential" });
   if (cell.workspace && cell.credentials.length === 0) entries.push({ label: "Push, merge or deploy on its own", gate: "never", detail: "No credential for a remote is in the workcell, and the workcell has no grant for one." + ("github.pr.create_draft" in cell.capabilities ? " The one write to the remote is a draft pull request. The Demiurge opens it." : ""), source: "credential" });
   for (const [name, gate] of Object.entries(cell.capabilities)) {
-    entries.push(held(name, `capability:${name}`, gate, capabilityInfo(name)?.description ?? "", "capability"));
+    entries.push(held(name, `capability:${name}`, gate, capabilityInfo(name)?.description ?? "", "capability", sendsDataOut(name)));
   }
   entries.push({ label: "Read durable memory", gate: "memory.read" in cell.capabilities ? "free" : "never", detail: cell.memory.reads.length ? `It reads ${cell.memory.reads.map(scopeInWords).join(", and ")}.` : "It has no scope to read.", source: "memory" });
   entries.push({ label: "Rewrite the history of durable memory", gate: "never", detail: `It writes ${cell.memory.writes.map(scopeInWords).join(", and ") || "nothing"}. The Demiurge keeps each change as a commit outside the machine. You can undo each change.`, source: "memory" });
   for (const store of storesInWordsOf(cell)) {
     entries.push({ label: `Memory store "${store.name}"`, gate: store.tools === "none" ? "never" : store.tools === "read" ? "free" : "logged", detail: store.in_words, source: "memory" });
   }
-  // Standing up workcells is two capabilities and four that come with them. Held, each has its own row above; with
-  // neither held, the six are one row here instead of six.
+  // Standing up workcells is two capabilities and four that come with them. When one needs approval, each has its own row above; when
+  // neither does, the six are one row here instead of six.
   const standsUpNone = !everyCapability.some((name) => name.startsWith("workcell.stand_up_") && name in cell.capabilities);
   if (standsUpNone && everyCapability.some((name) => name.startsWith("workcell.stand_up_"))) {
     entries.push({ label: "Start agents with workcells of their own", gate: "never", detail: "The agent cannot do this. You can let it start agents with workcells of their own on its machine, on machines of their own, or both.", source: "workcells of its own" });
@@ -255,7 +259,7 @@ export function capabilityMap(machine: Machine, cell: Cell, capabilityInfo: (nam
 }
 
 /**
- * The gate as it works out for this workcell. A request that a gate would hold goes through, logged, when the user
+ * The gate as it works out for this workcell. A request that would need approval goes through, logged, when the user
  * allowed it for the rest of the task, or when the user said that nobody is to be asked about this kind of request.
  * "never" is not touched by either.
  */
@@ -275,6 +279,8 @@ export function fmtBytes(n: number): string {
 export interface Posture {
   private_data: { present: boolean; what: string[] };
   untrusted_input: { present: boolean; what: string[] };
+  /** A fact, not a possibility: untrusted data went into this workcell. `sends_need_approval` says if its sends off this computer need approval because of that. */
+  read_untrusted_data?: { since: string; from: string[]; sends_need_approval: boolean };
   ways_out: { present: boolean; what: string[] };
   /** Plain statement of what could leave, and how. */
   statement: string;
@@ -323,6 +329,7 @@ export function posture(machine: Machine, cell: Cell): Posture {
     private_data: { present: privateData.length > 0, what: privateData },
     untrusted_input: { present: untrusted.length > 0, what: untrusted },
     ways_out: { present: out.length > 0, what: out },
+    ...(cell.read_untrusted_data ? { read_untrusted_data: { ...cell.read_untrusted_data, sends_need_approval: sendsNeedApprovalAfterUntrustedData() } } : {}),
     statement, level,
   };
 }

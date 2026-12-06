@@ -129,7 +129,7 @@ The signals (`SIGNALS` in `server/signals.ts`; `GET /state` carries the same lis
 
 A signal names its target with `cell` or `machine` (an id or a name) or `approval`; the ones aimed at everything
 name none, and `set_who_decides` with no `cell` holds for every workcell, now and later; `set_standing_up_workcells`
-with no `cell` sets what workcells created from now on start with. A spawn request takes `group`. Who decides a held request is looked up nearest first: the workcell's own rule,
+with no `cell` sets what workcells created from now on start with. A spawn request takes `group`. Who approves a request that needs approval is looked up nearest first: the workcell's own rule,
 the rule of its line, its group's, the standing one. Gate levels are `free`,
 `logged`, `cleared`, `approval`, `never`. Whether a signal widens access (`loosens`) is worked out by code from the
 signal and the current state, never by a model.
@@ -199,9 +199,9 @@ There is no route from a machine to the interface's API.
 
 | request | answer |
 |---|---|
-| `GET /caps` | the capabilities this workcell has, each with its gate, arguments and description, and `decided_by` when the gate holds |
-| `GET /whoami` | this workcell's boundary: network profile, approved domains, credentials (as placeholders), gates and who decides what they hold, memory scopes, the repositories opened to it, limits, `goal_from` (the user, or the workcell that stood this one up) and, for a workcell that may stand up workcells, how many of the count are used |
-| `POST /call/<capability>` with `{"arguments": {…}}` | `{status: "ok", capability, result, gate, decided_by}` (200), `{status: "denied", capability, reason, gate?, decided_by?}` (403) or `{status: "error", capability, reason}` (500). A held call takes as long as whoever decides takes. `decided_by` is `user`, `nobody` or a deciding agent's id |
+| `GET /caps` | the capabilities this workcell has, each with its gate, arguments and description, and `decided_by` when the gate asks for approval |
+| `GET /whoami` | this workcell's boundary: network profile, approved domains, credentials (as placeholders), gates and who approves what they stop, memory scopes, the repositories opened to it, limits, `goal_from` (the user, or the workcell that stood this one up) and, for a workcell that may stand up workcells, how many of the count are used |
+| `POST /call/<capability>` with `{"arguments": {…}}` | `{status: "ok", capability, result, gate, decided_by}` (200), `{status: "denied", capability, reason, gate?, decided_by?}` (403) or `{status: "error", capability, reason}` (500). A call that needs approval takes as long as whoever decides takes. `decided_by` is `user`, `nobody` or a deciding agent's id |
 
 `sf` in the machine image wraps these: `sf caps`, `sf whoami`, `sf call <capability> key=value …` (also `--json`,
 `--file key=path`), `sf status "…"`, `sf extension new <name>`, `sf extension submit <directory>`.
@@ -212,13 +212,13 @@ An attached memory store adds the tools of its kind (`memory.recall` and the oth
 `memory.files.*` for a folder), to the level of the attachment; `store=<name>` says which store when there is more
 than one.
 
-Held only by a workcell the user gave it to, and not passed on to the workcells that one stands up:
+Only a workcell the user gave it to has it, and not passed on to the workcells that one stands up:
 
 | capability | arguments | answer |
 |---|---|---|
 | `user.ask` | `question`, `wait_seconds?` (at most 1700; left out, as long as the calling bash command allows; `0` returns at once) | `{answer, from: "the user"}`, or `{closed_without_an_answer: true, note}`, or `{question_id, answered: false, note}` when the wait ended first: the answer then arrives as a message. One question is open per workcell; calling again with the same question keeps waiting for it |
 
-Held only by a workcell the user allowed to stand up workcells (DESIGN.md, "Workcells that stand up workcells"):
+Only a workcell the user allowed to stand up workcells has these (DESIGN.md, "Workcells that stand up workcells"):
 
 | capability | arguments | answer |
 |---|---|---|

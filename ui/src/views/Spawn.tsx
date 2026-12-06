@@ -11,7 +11,7 @@ interface Draft {
   useRepo: boolean; /** The paths of the other repositories that each workcell gets. */ moreRepos: string[]; count: number; each: boolean; goal: string; goals: string[];
   network: string; domains: string[]; placement: string; root: "default" | "yes" | "no";
   credentials: string[]; gates: Record<string, string>; model: string;
-  /** "" for the standing rules, or who decides everything a gate holds for these workcells. */
+  /** "" for the standing rules, or who approves every request of these workcells that needs approval. */
   asked: string;
   /** The group to put them in; "" for none. */
   group: string;
@@ -334,7 +334,7 @@ export function SpawnView() {
                   </select>
                 </Field>
               )}
-              <Field label="When a gate holds a request" hint={draft.asked === "nobody" ? "Each request that a gate usually holds goes through, and the timeline records it. The Demiurge refuses what is set to “never”, as before. The network profile above applies as before." : draft.asked ? "It answers by your instructions. It sends to you what it cannot decide." : "The rules for all agents in Demiurge settings apply."}>
+              <Field label="When a request needs approval" hint={draft.asked === "nobody" ? "Each request that usually needs approval goes through, and the timeline records it. The Demiurge refuses what is set to “never”, as before. The network profile above applies as before." : draft.asked ? "It answers by your instructions. It sends to you what it cannot decide." : "The rules for all agents in Demiurge settings apply."}>
                 <select value={draft.asked} onChange={(e) => change({ asked: e.target.value })}>
                   <option value="">The standing rules</option>
                   <option value="me">Ask me about all of it</option>

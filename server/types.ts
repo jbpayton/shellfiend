@@ -102,6 +102,8 @@ export interface Cell {
   credentials: string[];
   /** Crossings the user allowed for the rest of this task, by gate key. */
   task_grants: string[];
+  /** There when data from a source that is not trusted went into this workcell: since when, and from which sources. It is not taken away. */
+  read_untrusted_data?: { since: string; from: string[] };
   /** Who decides this workcell's gated requests, by kind of request; see WhoDecides. What is not said here follows the standing settings. */
   who_decides: WhoDecides;
   /** The same, for this workcell and every workcell it stands up, and the ones those stand up. A workcell's own `who_decides` comes first. */
@@ -248,7 +250,7 @@ export interface Crossing {
 }
 
 /**
- * Who decides a request that a gate holds ("cleared" or "approval"), by kind of request. The key is a crossing key
+ * Who approves a request that needs approval (the gate "cleared" or "approval"), by kind of request. The key is a crossing key
  * (capability:github.pr.create_draft, web.send:example.com) or the start of one followed by * (web.send:*, or * alone
  * for everything). The value is "me" (the user), "nobody" (it goes through and is logged) or the id of a deciding agent.
  */
@@ -318,6 +320,8 @@ export interface Credential {
   gates: { read: GateLevel; write: GateLevel };
   /** Finer rules for writes, first match wins: a method, a path pattern with * wildcards, a capability name and gate. */
   rules: { method: string; path: string; capability: string; gate: GateLevel; risk: RiskClass }[];
+  /** The user said that what comes back from these hosts with this credential is trusted. Absent: it is untrusted data. */
+  trusted?: boolean;
   created_at: string;
 }
 

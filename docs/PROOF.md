@@ -9,7 +9,7 @@ Do not take our word for it. The tests start real containers, put real processes
 npm test
 ```
 
-150 tests in 24 files. Some of the claims they prove:
+154 tests in 25 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -21,6 +21,8 @@ npm test
 | Workcells on one machine cannot read the home directories of each other | `tests/boundary.test.ts` |
 | Your checkout is not touched until you land the work | `tests/boundary.test.ts` |
 | No machine can be pointed at the Demiurge, whatever its lists say | `tests/the_cockpit_on_other_devices.test.ts` |
+| After a workcell read a web page, its next send to the web waits for you, and a read does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
+| What an untrusted MCP server gives back reaches the agent marked as data; a tool that writes needs approval after that, a tool that only reads does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
 | The boundary applies to the browser in a workcell too | `tests/browser_in_a_workcell.test.ts` |
 | A signal that widens access is marked by the code, not by the model | `tests/signals_and_spawn_plan.test.ts` |
 | A sentence makes a proposal, and nothing is created until you apply it | `tests/signals_and_spawn_plan.test.ts` |
@@ -29,7 +31,7 @@ npm test
 | When you kill a captain, its helpers stop | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` |
 | An agent that is not on a channel has no channel tool | `tests/channels_for_agents_people_and_gateways.test.ts` |
 | A tool that reaches for a host it did not declare cannot pass, whatever the reviewer says | `tests/extension_from_submission_to_call.test.ts` |
-| A deciding agent does not let source leave for a place that the goal did not name | `tests/held_requests_and_who_decides_them.test.ts` |
+| A deciding agent does not let source leave for a place that the goal did not name | `tests/requests_that_need_approval_and_who_decides_them.test.ts` |
 | A finish that claims passing tests is checked | `tests/agent_loop_with_a_scripted_model.test.ts` |
 | An alert that leaves the cockpit carries no token and nothing that an agent wrote | `tests/workcells_that_need_attention.test.ts` |
 | An agent can read and run its skills and cannot change them | `tests/personas_and_skills_from_the_library.test.ts` |

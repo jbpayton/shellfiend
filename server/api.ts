@@ -24,9 +24,10 @@ import { announceChange, approvals, cells, cellsOf, credentials, decidingAgents,
 import { groups, keyInWords, rulesFromAbove, standing } from "./deciders.ts";
 import { checkScope, listScopes, memoryChange, memoryHead, memoryHistory, readNotes, removeNote, restoreScope, undoMemoryChange, writeNote, USER_SCOPE } from "./memory.ts";
 import { onLive } from "./live.ts";
-import { allCapabilities, capability } from "./broker.ts";
+import { allCapabilities, capability, sendsDataOut } from "./broker.ts";
 import { capabilityMap, posture, PROFILE_TEXT } from "./policy.ts";
 import { cellDiff, findWorkspace, createMachine, defaultCapabilities, defaultNetwork, destroyMachine, machineStats, writeCellEnvironment } from "./machines.ts";
+import { askBeforeSendsAfterUntrustedData, sendsNeedApprovalAfterUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
 import { planSpawn, publicCell, repoInfo, spawn } from "./spawn.ts";
 import { standingUpSummary } from "./workcells_standing_up_workcells.ts";
 import { answerQuestion, closeQuestion, questionsForTheCockpit } from "./a_workcell_asks_for_the_user.ts";
@@ -42,7 +43,7 @@ import { browserCommand, browserFrame } from "./browser.ts";
 import { attachTerminal } from "./terminal.ts";
 import { KINDS_OF_SEARCH_PROVIDER, searchProvider, setSearchProvider } from "./web_search_through_a_search_provider.ts";
 import { checkedRuntime, runtimesOfDocker, setRuntimeOfNewMachines } from "./the_runtime_of_a_machine.ts";
-import { mcpServersForTheCockpit, readTheToolsAgain, removeMcpServer, setMcpServer, setToolOfAnMcpServer, startTheLoginOfAnMcpServer, theLoginOfAnMcpServerCameBack } from "./tools_of_mcp_servers.ts";
+import { mcpServersForTheCockpit, readTheToolsAgain, removeMcpServer, setIfAnMcpServerIsTrusted, setMcpServer, setToolOfAnMcpServer, startTheLoginOfAnMcpServer, theLoginOfAnMcpServerCameBack } from "./tools_of_mcp_servers.ts";
 import { fileOfAWorkcell, folderOfAWorkcell, sendFileOfAView, sendFileOfAWorkcell, viewOfAPage } from "./the_files_of_a_workcell.ts";
 import {
   addressOnTheLocalNetwork, certificateFor, forgetOtherDevices, namesOfThisComputer, resolvesToADoorOfTheControlPlane, theCockpitIsAt, thisPortIsTheControlPlanes,
@@ -124,7 +125,7 @@ function snapshot() {
     questions: questionsForTheCockpit(),
     deciding_agents: decidingAgents.all().map((agent) => ({ ...agent, is_default: agent.id === DEFAULT_DECIDING_AGENT })),
     channels: channels.all().map((channel) => ({ ...channel, posts: postsOn(channel.id, 1_000_000).length, last_post: postsOn(channel.id, 1)[0] ?? null })),
-    standing: standing(),
+    standing: standing(), ask_before_sends_after_untrusted_data: sendsNeedApprovalAfterUntrustedData(),
     attention: { by_workcell: attentionNow(), ways: waysToBeTold(), quiet_hours_now: inQuietHours(), urgencies: URGENCIES, urgency_in_words: URGENCY_IN_WORDS, tell_in_words: TELL_IN_WORDS, formats_of_a_post: FORMATS_OF_A_POST },
     extensions: extensions.all().map(({ dir: _dir, ...rest }) => rest),
     plugins: findPlugins(),
@@ -145,7 +146,7 @@ function snapshot() {
 function cellDetail(cell: Cell) {
   const machine = machines.get(cell.machine_id)!;
   return {
-    cell: publicCell(cell), machine, posture: posture(machine, cell), capability_map: capabilityMap(machine, cell, capability, allCapabilities().filter((c) => c.name !== "browser.report").map((c) => c.name)),
+    cell: publicCell(cell), machine, posture: posture(machine, cell), capability_map: capabilityMap(machine, cell, capability, allCapabilities().filter((c) => c.name !== "browser.report").map((c) => c.name), (name) => { const definition = capability(name); return !!definition && sendsDataOut(definition, cell); }),
     approvals: approvals.all().filter((a) => a.cell_id === cell.id).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 30),
     checkpoints: eventsFor({ cell_id: cell.id, type_prefix: "snapshot.created", limit: 100 }).map((e) => ({ commit: e.details.commit, label: e.details.label, time: e.time, more: e.details.more ?? [] })).reverse(),
     standing_up: standingUpSummary(cell),
@@ -290,9 +291,18 @@ const routes: Route[] = [
       placeholder: before?.placeholder ?? `sf-placeholder-${body.name}-${randomBytes(6).toString("hex")}`,
       gates: { read: gate(body.gates?.read, before?.gates.read ?? "logged"), write: gate(body.gates?.write, before?.gates.write ?? "approval") },
       rules: Array.isArray(body.rules) ? body.rules : before?.rules ?? [], created_at: before?.created_at ?? now(),
+      ...((body.trusted === undefined ? before?.trusted : body.trusted === true) ? { trusted: true } : {}),
     });
     emit("credential.saved", `The user ${before ? "changed" : "stored"} the credential ${body.name} for ${body.hosts.join(", ")}`, {}, { name: body.name, hosts: body.hosts });
     return credentials.public().find((c) => c.name === body.name);
+  }],
+  ["POST", /^\/api\/credentials\/([\w-]+)\/trusted$/, ({ params, body }) => {
+    const credential = credentials.get(params[0]);
+    need(credential, "there is no such credential", 404);
+    const { trusted: _before, ...rest } = credential!;
+    credentials.save({ ...rest, ...(body.trusted === true ? { trusted: true } : {}) });
+    emit("credential.saved", body.trusted === true ? `The user said that the data that comes back with the credential ${params[0]} is trusted` : `The user said that the data that comes back with the credential ${params[0]} is not trusted`, {}, { name: params[0], trusted: body.trusted === true });
+    return credentials.public().find((c) => c.name === params[0]);
   }],
   ["DELETE", /^\/api\/credentials\/([\w-]+)$/, async ({ params }) => {
     need(credentials.get(params[0]), "there is no such credential", 404);
@@ -320,6 +330,7 @@ const routes: Route[] = [
   ["POST", /^\/api\/mcp-servers\/([\w-]+)\/read-the-tools-again$/, async ({ params }) => { try { return await readTheToolsAgain(params[0]); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); } }],
   ["POST", /^\/api\/mcp-servers\/([\w-]+)\/tools\/([^/]+)$/, ({ params, body }) => { try { return setToolOfAnMcpServer(params[0], decodeURIComponent(params[1]), body); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }],
   // The login service sends the browser back to this computer, so a login starts only in the browser of this computer.
+  ["POST", /^\/api\/mcp-servers\/([\w-]+)\/trusted$/, ({ params, body }) => { try { return setIfAnMcpServerIsTrusted(params[0], body.trusted === true); } catch (error) { throw new Refusal(404, String((error as Error)?.message || error)); } }],
   ["POST", /^\/api\/mcp-servers\/([\w-]+)\/login$/, async ({ params, body, door }) => {
     need(door === "this computer", "start the login of an MCP server in the browser of the computer that runs Shellfiend: the login service sends the browser back to that computer", 403);
     try { return await startTheLoginOfAnMcpServer(params[0], `http://127.0.0.1:${Number(process.env.SHELLFIEND_PORT) || 8666}${RETURN_OF_AN_MCP_LOGIN}`, String(body.client_id ?? "")); }
@@ -332,6 +343,7 @@ const routes: Route[] = [
   ["POST", /^\/api\/settings$/, async ({ body }) => {
     if (body.machine_runtime !== undefined) { try { await setRuntimeOfNewMachines(String(body.machine_runtime ?? "")); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); } }
     // The search provider that is behind web.search: { kind, url, on }, or null for none. One that is switched on must answer one search.
+    if (body.ask_before_sends_after_untrusted_data !== undefined) askBeforeSendsAfterUntrustedData(body.ask_before_sends_after_untrusted_data !== false);
     if (body.web_search !== undefined) { try { await setSearchProvider(body.web_search); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }
     for (const key of ["clearance_model", "signal_model"] as const) if (body[key] !== undefined) { need(models.get(body[key]), `there is no model "${body[key]}"`); put("setting", key, { id: body[key] }); }
     // The model that reviews extensions and looks at "cleared" requests is the default deciding agent's.

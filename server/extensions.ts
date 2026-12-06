@@ -395,7 +395,7 @@ export function registerExtensionCapabilities(): void {
   registerCapability({
     name: "extension.submit",
     description: "Submit an extension that you wrote (a directory with manifest.json, code and tests) for review. Use: sf extension submit <directory>. The Demiurge tests and reviews it outside your machine, and the user decides if it is installed.",
-    arguments: { files: "a map of relative path to file content (sf extension submit makes this)" }, risk: "write_external", default_gate: "logged",
+    arguments: { files: "a map of relative path to file content (sf extension submit makes this)" }, risk: "write_external", default_gate: "logged", sends_data_out: () => false,
     describe: (_cell, args) => {
       const paths = args.files && typeof args.files === "object" ? Object.keys(args.files as object) : [];
       return { title: `Submit an extension for review (${paths.length} files)`, explanation: `Files: ${paths.slice(0, 30).join(", ")}. The submission installs nothing.` };

@@ -73,7 +73,7 @@ export interface SpawnRequest {
   credentials?: string[];
   /** Changes to the default gates; "denied" takes a capability away. */
   capabilities?: Record<string, GateLevel | "denied">;
-  /** Who decides these workcells' held requests, where that differs from the standing settings: a plain word or a key, to "me", "nobody" or a deciding agent. */
+  /** Who approves these workcells' requests, where that differs from the standing settings: a plain word or a key, to "me", "nobody" or a deciding agent. */
   who_decides?: Record<string, string>;
   /** A group to put these workcells in. They start with the gates the group says and follow its rules on who decides. */
   group?: string;

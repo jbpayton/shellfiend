@@ -107,8 +107,8 @@ name for the same thing.
 | seal | The list of what a workcell can do and what stops first. |
 | signal | One change that the user orders (pause, resume, kill, grant, and the others). |
 | signal console | The field where the user types or speaks, and the signals that come from it. |
-| held request | A request that waits for a decision. The page is "Approvals". |
-| deciding agent | A model with instructions that decides held requests. The reviewer is the one that ships. |
+| request that needs approval | A request that waits until you, or a deciding agent, allow or refuse it. The page is "Approvals". Do not write "held request" or "the gate holds it": a new user does not know those words. |
+| deciding agent | A model with instructions that approves or refuses requests in your place. The reviewer is the one that ships. |
 | timeline | The record of what crossed the boundary. |
 | extension | The name for everything that adds to what an agent knows or can do. The kinds are skill, tool and plugin. |
 | skill | Instructions and files for one kind of work: a folder with a SKILL.md in the library. An agent reads a skill when it needs it. A skill runs in the workcell, inside its boundary. |

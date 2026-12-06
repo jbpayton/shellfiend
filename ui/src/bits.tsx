@@ -44,7 +44,7 @@ export const PROFILE_LABEL: Record<string, string> = {
   public_web_via_proxy: "Public web through proxy", open_egress_guarded: "Open egress, guarded",
 };
 export const GATE_SAYS: Record<string, string> = {
-  free: "The request goes through. The timeline does not record it.", logged: "The request goes through. The timeline records it.", cleared: "The Demiurge holds the request. A deciding agent decides it, or gives it to you.",
+  free: "The request goes through. The timeline does not record it.", logged: "The request goes through. The timeline records it.", cleared: "The request waits for approval. A deciding agent approves or refuses it, or gives it to you.",
   approval: "The request waits for your decision.", never: "The Demiurge refuses the request.", denied: "This workcell does not have it.",
 };
 /** Tick once a second or so, for "3 min ago" and elapsed times. */
@@ -158,6 +158,7 @@ export function PostureBlock({ posture }: { posture: Posture }) {
           <div key={name} className={`posture-leg ${leg.present ? "present" : "absent"}`}>
             <div className="posture-leg-name"><span className="pip" />{name}</div>
             {leg.present ? <ul>{leg.what.map((item) => <li key={item}>{item}</li>)}</ul> : <div className="dim">{absent}</div>}
+            {leg === posture.untrusted_input && posture.read_untrusted_data && <div className="small-text" style={{ marginTop: 6 }}><b>It read untrusted data</b> from {posture.read_untrusted_data.from.join(", ")}. {posture.read_untrusted_data.sends_need_approval ? "Each request that sends data off this computer now needs approval." : "This changes no gate: you turned that off."}</div>}
           </div>
         ))}
       </div>
@@ -420,7 +421,7 @@ export function WhoSelect({ value, agents, onChange, usual }: { value: string; a
 /** What a rule can be about, as the choices of a select: everything, the web, a capability, a credential. */
 export function aboutChoices(snapshot: Snapshot): [string, string][] {
   return [
-    ["everything", "Every request that a gate holds"], ["web", "Everything that a workcell sends to or opens on the web"],
+    ["everything", "Every request that needs approval"], ["web", "Everything that a workcell sends to or opens on the web"],
     ...snapshot.capabilities.map((c): [string, string] => [c.name, `The capability ${c.name}`]),
     ...snapshot.credentials.map((c): [string, string] => [c.name, `Each use of the credential ${c.name}`]),
   ];

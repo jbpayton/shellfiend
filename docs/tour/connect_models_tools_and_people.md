@@ -53,6 +53,9 @@ other way out:
   until you have looked. A description is text that a model obeys, so a silent change is an attack.
 - A server that wants a login gets one. Push "Log in", say yes on the page of its login service, and the Demiurge
   keeps the token and renews it. No agent ever holds it.
+- What a tool hands back is untrusted until you say the server is trusted. The agent gets it fenced off as data, and
+  the workcell is marked. From then on, anything that workcell tries to send off your computer stops and waits for
+  you. Tools that only read keep going.
 - An agent gets one line naming the servers and their tools, and asks for the arguments when it needs them. Twenty
   tools do not eat its context.
 

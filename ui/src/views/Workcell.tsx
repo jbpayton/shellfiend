@@ -346,7 +346,7 @@ export function NetworkPanel({ machine, snapshot, used }: { machine: Machine; sn
   );
 }
 
-/** Who answers this workcell's held requests: its own rules, the rules for its line, and what reaches it from above and from its group. */
+/** Who approves this workcell's requests: its own rules, the rules for its line, and what reaches it from above and from its group. */
 function WhoDecidesPanel({ cell, detail, snapshot }: { cell: Cell; detail: CellDetail; snapshot: Snapshot }) {
   const agents = snapshot.deciding_agents;
   const own = Object.entries(cell.who_decides ?? {});
@@ -363,7 +363,7 @@ function WhoDecidesPanel({ cell, detail, snapshot }: { cell: Cell; detail: CellD
   const hasStoodUp = snapshot.cells.some((other) => other.stood_up_by === cell.id);
   const named = group.trim();
   return (
-    <Panel title="Who decides what is held" aside={<button type="button" className="linkish" onClick={() => go("broker", "deciding")}>For every agent, and for groups</button>}>
+    <Panel title="Who approves requests" aside={<button type="button" className="linkish" onClick={() => go("broker", "deciding")}>For every agent, and for groups</button>}>
       <div className="pad stack">
         <form className="row" onSubmit={(e) => { e.preventDefault(); void signal({ type: "set_group", cell: cell.id, name: named || "none", ...(withLine ? { with_those_it_stood_up: true } : {}) }); }}>
           <span className="dim">Group</span>

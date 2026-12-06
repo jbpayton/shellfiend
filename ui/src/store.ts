@@ -92,7 +92,7 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export const stateNow = (): AppState => state;
 export const watchState = subscribe;
 /** Read one thing from the store. The selector must return something already in the store, not a new object. */
-/** What a waiting workcell waits on, in words: the request held for you or the question it asked, not the record's id. */
+/** What a waiting workcell waits on, in words: the request that waits for your approval or the question it asked, not the record's id. */
 export function whatItWaitsOn(waitingOn: string): string {
   const question = state.snapshot?.questions?.find((asked) => asked.id === waitingOn);
   if (question) return `your answer: ${question.question}`;

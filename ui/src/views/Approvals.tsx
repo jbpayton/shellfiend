@@ -113,12 +113,12 @@ export function ApprovalsView() {
   const questions = snapshot.questions ?? [];
   return (
     <div className="view">
-      <div className="view-head"><h1>Approvals</h1><span className="sub">Requests that are held for you, and questions that agents asked you. A held request below does not occur until you allow it.</span>
+      <div className="view-head"><h1>Approvals</h1><span className="sub">Requests that wait for your approval, and questions that agents asked you. A request below does not occur until you allow it.</span>
         <span className="grow" /><button type="button" className="linkish" onClick={() => go("broker", "deciding")}>Who decides what</button></div>
       <div className="stack">
         {questions.length > 0 && <div className="approval-list">{questions.map((question) => <QuestionCard key={question.id} question={question} cell={cellOf(question.cell_id)} />)}</div>}
         {pending.length === 0
-          ? <Panel><Empty title={questions.length ? "No request is held" : "Nothing is waiting"}>A request comes here when its gate holds it and you decide, or when a deciding agent passes it on. Memory notes and draft pull requests do not come here. You can undo a note, and a draft pull request is a review. A question comes here when an agent that has “user.ask” asks one.</Empty></Panel>
+          ? <Panel><Empty title={questions.length ? "No request waits for approval" : "Nothing is waiting"}>A request comes here when its gate says that it needs approval and you decide, or when a deciding agent passes it on. Memory notes and draft pull requests do not come here. You can undo a note, and a draft pull request is a review. A question comes here when an agent that has “user.ask” asks one.</Empty></Panel>
           : <div className="approval-list">{pending.map((approval) => <ApprovalCard key={approval.id} approval={approval} cell={cellOf(approval.cell_id)} />)}</div>}
         <Panel title="Recent decisions" aside={recent.length ? `${recent.length} shown` : undefined}>
           {recent.length === 0 && <Empty title="No decisions yet">When you or a deciding agent that you made decides a request, the decision comes here.</Empty>}

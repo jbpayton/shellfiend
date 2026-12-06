@@ -2,6 +2,7 @@
 // address. An agent sees one tool, web.search, and does not know what is behind it. The Demiurge makes the request, so a
 // machine needs no way to the provider (which can be on this computer or on the private network). With no provider
 // there is no tool. SearXNG is the one kind for now.
+import { WEB_SEARCH_RESULTS } from "./a_workcell_that_read_untrusted_data.ts";
 import { registerCapability, unregisterCapability, requireString } from "./broker.ts";
 import { machines } from "./registry.ts";
 import { get, put } from "./store.ts";
@@ -47,7 +48,7 @@ function register(): void {
     name: WEB_SEARCH,
     description: "Search the web. It gives the title, the address and a few lines of text of each page that it found. It does not read the pages: get a page with curl or the browser.",
     arguments: { query: "the words to search for", results: "optional: how many results at most (default 8, at most 20)", page: "optional: 2 for the next results of the same query, and so on" },
-    risk: "read_only", default_gate: "logged", for_each_agent: true, answers_in_text: true,
+    risk: "read_only", default_gate: "logged", for_each_agent: true, answers_in_text: true, untrusted_data_from: () => WEB_SEARCH_RESULTS,
     describe: (cell, args) => ({ title: `${cell.name} searches the web: ${String(args.query ?? "").slice(0, 120)}`, explanation: "The Demiurge sends the words of the query to the search provider that the user set, and gives the agent the list of results.", payload_sample: String(args.query ?? "").slice(0, 300) }),
     handle: async (cell, args) => {
       const query = requireString(args, "query").trim().slice(0, 400);

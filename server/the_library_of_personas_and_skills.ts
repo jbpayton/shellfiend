@@ -288,7 +288,7 @@ export function registerSkillCapabilities(): void {
   registerCapability({
     name: "skill.submit",
     description: "Offer a skill that you wrote (a directory with a SKILL.md and the files it uses) to the user, so that later agents can do this kind of work the way you found. Use: sf skill submit <directory>. The user reads it and decides if it goes into the library.",
-    arguments: { files: "a map of relative path to file content (sf skill submit makes this)" }, risk: "write_external", default_gate: "logged",
+    arguments: { files: "a map of relative path to file content (sf skill submit makes this)" }, risk: "write_external", default_gate: "logged", sends_data_out: () => false,
     describe: (_cell, args) => {
       const paths = args.files && typeof args.files === "object" ? Object.keys(args.files as object) : [];
       return { title: `Offer a skill to the user (${paths.length} files)`, explanation: `Files: ${paths.slice(0, 30).join(", ")}. The offer puts nothing in the library and gives nothing to an agent.` };

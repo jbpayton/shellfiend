@@ -7,10 +7,11 @@ import { DATA_DIR, emit } from "./store.ts";
 import { publish } from "./live.ts";
 import { machines, cells, cellsOf, rootOf, stoodUpBy } from "./registry.ts";
 import { mayStandUpWorkcells } from "./machines.ts";
+import { gateAfterUntrustedData, theWorkcellReadUntrustedData, WEB } from "./a_workcell_that_read_untrusted_data.ts";
 import { hostAllowed, judgeRequest, capabilityMap, posture, effective, PROFILE_TEXT, fmtBytes, type RequestFacts } from "./policy.ts";
 import { deciderInWords, whoDecides } from "./deciders.ts";
 import { passGate } from "./gates.ts";
-import { callCapability, capability, allCapabilities } from "./broker.ts";
+import { callCapability, capability, allCapabilities, gateAsSetNow, sendsDataOut } from "./broker.ts";
 import { storesInWordsOf } from "./memory_stores.ts";
 import type { Cell, Machine, Crossing } from "./types.ts";
 
@@ -69,6 +70,8 @@ const handlers: Record<string, Handler> = {
       crossing = { ...crossing, key: `web.socket:${facts.host}`, title: `Open a WebSocket to ${facts.host}`, risk: "write_external",
         explanation: `${url}. A WebSocket is a channel in two directions. The upload budget does not count the data that goes through it.` };
     }
+    // After untrusted data, a request that is not a read needs approval. A write to a repository that the user opened to this workcell stays open.
+    ({ level, crossing } = gateAfterUntrustedData(level, crossing, cell, crossing.risk !== "read_only" && !crossing.key.startsWith("repository:")));
     const outcome = await passGate(level, crossing, cell, machine);
     if (!outcome.allowed) {
       emit("network.denied", `A gate stopped the request from ${who}: ${crossing.title}`, where, { method: facts.method, url, by: outcome.by, reason: outcome.reason });
@@ -82,6 +85,9 @@ const handlers: Record<string, Handler> = {
       // For the map: something went from this workcell to the web. Not kept.
       publish("traffic", { kind: "web", host: facts.host, method: facts.method }, current.id);
     }
+    // What comes back goes into the workcell. From the web that is untrusted data; with a credential it is, unless the user said that the credential is trusted.
+    if (!verdict.credential) theWorkcellReadUntrustedData(cell?.id, WEB);
+    else if (!verdict.credential.trusted) theWorkcellReadUntrustedData(cell?.id, `${verdict.credential.hosts[0]} (with the credential ${verdict.credential.name})`);
     flows.set(body.flow, { cell_id: cell?.id ?? null, at: Date.now() });
     if (flows.size > 5000) for (const [id, flow] of flows) if (Date.now() - flow.at > 600_000) flows.delete(id);
     const answer: Record<string, unknown> = { action: "allow", private_ok: reach.private_ok };
@@ -141,14 +147,14 @@ const handlers: Record<string, Handler> = {
       const forEachAgent = allCapabilities().filter((one) => one.for_each_agent && !one.shown_by && !(one.name in cell.capabilities)).map((one) => [one.name, one.default_gate] as const);
       return { body: [...Object.entries(cell.capabilities), ...forEachAgent].map(([name, gate]) => {
         const definition = capability(name);
-        const works_out = effective(cell, `capability:${name}`, gate);
+        const works_out = effective(cell, `capability:${name}`, gateAsSetNow(name, cell, gate));
         const held = works_out === "cleared" || works_out === "approval";
         return { capability: name, gate: works_out, ...(held ? { decided_by: deciderInWords(whoDecides(cell, `capability:${name}`, works_out)).replace(/^you$/, "the user") } : {}),
           description: definition?.description ?? "(not installed)", arguments: definition?.arguments ?? {} };
       }).filter((entry) => entry.description !== "(not installed)" && !capability(entry.capability)?.shown_by) };
     }
     if (body.method === "GET" && path === "/whoami") {
-      const map = capabilityMap(machine, cell, capability);
+      const map = capabilityMap(machine, cell, capability, [], (name) => { const definition = capability(name); return !!definition && sendsDataOut(definition, cell); });
       // The map is written for the user ("you"); here the reader is the workcell.
       const line = (e: { label: string; gate: string; detail: string; decided_by?: string }) =>
         `${e.label} [${e.gate}${e.decided_by ? `, ${e.decided_by.replace(/^you$/, "the user")} decides` : ""}]${e.detail ? `: ${e.detail.replaceAll("You opened", "The user opened").replaceAll("You allowed", "The user allowed").replaceAll("You can undo", "The user can undo").replaceAll("You can let", "The user can let")}` : ""}`;
