@@ -42,7 +42,7 @@ import { browserCommand, browserFrame } from "./browser.ts";
 import { attachTerminal } from "./terminal.ts";
 import { KINDS_OF_SEARCH_PROVIDER, searchProvider, setSearchProvider } from "./web_search_through_a_search_provider.ts";
 import { checkedRuntime, runtimesOfDocker, setRuntimeOfNewMachines } from "./the_runtime_of_a_machine.ts";
-import { mcpServersForTheCockpit, readTheToolsAgain, removeMcpServer, setMcpServer, setToolOfAnMcpServer } from "./tools_of_mcp_servers.ts";
+import { mcpServersForTheCockpit, readTheToolsAgain, removeMcpServer, setMcpServer, setToolOfAnMcpServer, startTheLoginOfAnMcpServer, theLoginOfAnMcpServerCameBack } from "./tools_of_mcp_servers.ts";
 import { fileOfAWorkcell, folderOfAWorkcell, sendFileOfAView, sendFileOfAWorkcell, viewOfAPage } from "./the_files_of_a_workcell.ts";
 import {
   addressOnTheLocalNetwork, certificateFor, forgetOtherDevices, namesOfThisComputer, resolvesToADoorOfTheControlPlane, theCockpitIsAt, thisPortIsTheControlPlanes,
@@ -174,6 +174,8 @@ type Route = [method: string, pattern: RegExp, handler: (context: Context) => un
 
 const cellOf = (id: string): Cell => { const cell = cells.get(id); if (!cell) throw new Refusal(404, `there is no agent ${id}`); return cell; };
 
+const RETURN_OF_AN_MCP_LOGIN = "/api/mcp-login-return";
+const inHtml = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const routes: Route[] = [
   // Plugins. Only the user turns one on: its server part runs with the reach of the Demiurge.
   ["GET", /^\/api\/plugins$/, () => ({ plugins: findPlugins(), folders: PLUGIN_FOLDERS() })],
@@ -317,6 +319,12 @@ const routes: Route[] = [
   ["POST", /^\/api\/mcp-servers$/, async ({ body }) => { try { return await setMcpServer(body); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }],
   ["POST", /^\/api\/mcp-servers\/([\w-]+)\/read-the-tools-again$/, async ({ params }) => { try { return await readTheToolsAgain(params[0]); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); } }],
   ["POST", /^\/api\/mcp-servers\/([\w-]+)\/tools\/([^/]+)$/, ({ params, body }) => { try { return setToolOfAnMcpServer(params[0], decodeURIComponent(params[1]), body); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }],
+  // The login service sends the browser back to this computer, so a login starts only in the browser of this computer.
+  ["POST", /^\/api\/mcp-servers\/([\w-]+)\/login$/, async ({ params, body, door }) => {
+    need(door === "this computer", "start the login of an MCP server in the browser of the computer that runs Shellfiend: the login service sends the browser back to that computer", 403);
+    try { return await startTheLoginOfAnMcpServer(params[0], `http://127.0.0.1:${Number(process.env.SHELLFIEND_PORT) || 8666}${RETURN_OF_AN_MCP_LOGIN}`, String(body.client_id ?? "")); }
+    catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); }
+  }],
   ["DELETE", /^\/api\/mcp-servers\/([\w-]+)$/, ({ params }) => { removeMcpServer(params[0]); return { removed: params[0] }; }],
   ["DELETE", /^\/api\/models\/([\w.-]+)$/, ({ params }) => { need(models.all().length > 1, "this is the only model"); models.drop(params[0]); return { removed: params[0] }; }],
   // The runtimes that Docker has. To choose one for new machines, Shellfiend makes a machine with it first and sees that a workcell in it works.
@@ -564,6 +572,15 @@ export function startApi(): Promise<{ url: string; token: string }> {
       let relative = "";
       try { relative = decodeURIComponent(ofAView[2]); } catch { response.writeHead(400).end("incorrect address"); return; }
       sendFileOfAView(ofAView[1], relative, `${door === "other devices" ? "https" : "http"}://${host}`, response);
+      return;
+    }
+    // The browser comes back from the login service of an MCP server. The login service made this address, so it has no
+    // session token: the state in it is the key, good one time. Only the door of this computer takes it.
+    if (request.method === "GET" && url.pathname === RETURN_OF_AN_MCP_LOGIN) {
+      if (door !== "this computer" || !doors[door].hosts.has(String(request.headers.host).toLowerCase())) { response.writeHead(403).end("incorrect host"); return; }
+      const came = await theLoginOfAnMcpServerCameBack(url.searchParams).catch((error) => ({ done: false, says: String((error as Error)?.message || error).slice(0, 300) }));
+      response.writeHead(came.done ? 200 : 400, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" });
+      response.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Shellfiend</title><body style="background:#0b0b0d;color:#e8e6e3;font:16px/1.5 system-ui,sans-serif;padding:48px 24px;max-width:560px;margin:auto"><h1 style="font-size:18px;color:${came.done ? "#7bd88f" : "#ff5a66"}">${came.done ? "The login is done" : "The login is not done"}</h1><p>${inHtml(came.says)}</p></body>`);
       return;
     }
     try {

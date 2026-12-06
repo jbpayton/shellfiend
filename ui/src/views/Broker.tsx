@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import qrcode from "qrcode-generator";
 import type { Credential, DecidingAgent, GateLevel, Group, McpServer, ModelConfig, OtherDevicesWithLink, Snapshot, Tell, Urgency, WaysToBeTold } from "../api.ts";
 import { get, onThisComputer, post, remove } from "../api.ts";
-import { attempt, canSayAloud, go, notificationsAre, refresh, sayAloud, signal, soundFor, useStore } from "../store.ts";
+import { attempt, canSayAloud, go, notificationsAre, refresh, sayAloud, signal, soundFor, toast, useStore } from "../store.ts";
 import { Button, Empty, Field, GateChip, Panel, Sure, Tags, WhoSelect, aboutChoices, ago, count, dayAndClock, shortPath } from "../bits.tsx";
 import { GateSelect } from "./Workcell.tsx";
 
@@ -195,9 +195,20 @@ function McpServers({ snapshot }: { snapshot: Snapshot }) {
   const add = async () => {
     setBusy(true);
     const saved = await change(() => post("/api/mcp-servers", isAddress ? { id: form.id, way: "http", url: form.address.trim(), key_credential: form.key.trim() } : { id: form.id, way: "command", command: form.address.trim(), environment: variables }),
-      `The MCP server ${form.id} answers. Each of its tools waits for you at the gate "approval" until you give it a different gate`);
+      undefined);
     setBusy(false);
+    if (saved) toast("ok", saved.login?.wanted ? `The MCP server ${form.id} wants a login. Push "Log in" in its row` : `The MCP server ${form.id} answers. Each of its tools waits for you at the gate "approval" until you give it a different gate`);
     if (saved) { setOpen(form.id); setForm(NO_MCP_SERVER); }
+  };
+  // The id that a login service gave the user for Shellfiend, for a service where a program cannot register itself.
+  const [clientIds, setClientIds] = useState<Record<string, string>>({});
+  const logIn = async (server: McpServer) => {
+    // A browser opens a new tab only at the push of a button, so the tab is opened first and gets its address after.
+    const tab = window.open("", "_blank");
+    const login = await change(() => post<{ address: string; host: string }>(`/api/mcp-servers/${server.id}/login`, { client_id: clientIds[server.id] ?? "" }));
+    if (!login) { tab?.close(); return; }
+    if (tab) tab.location.href = login.address; else window.location.href = login.address;
+    toast("ok", `The login page of ${login.host} is open in a new tab. Say yes there, and the tools of ${server.id} come here`);
   };
   const tool = (server: McpServer, name: string, body: Record<string, unknown>, done: string) => change(() => post(`/api/mcp-servers/${server.id}/tools/${encodeURIComponent(name)}`, body), done);
   return (
@@ -210,7 +221,7 @@ function McpServers({ snapshot }: { snapshot: Snapshot }) {
             <div key={server.id} className="stack tight">
               <div className="row tight">
                 <b className="mono">{server.id}</b>
-                <span className={`chip ${server.fault ? "bad" : server.on ? "good" : ""}`}>{server.fault ? "does not answer" : server.on ? "on" : "off"}</span>
+                <span className={`chip ${server.login?.wanted ? "wait" : server.fault ? "bad" : server.on ? "good" : ""}`}>{server.login?.wanted ? "wants a login" : server.fault ? "does not answer" : server.on ? "on" : "off"}</span>
                 {changed > 0 && <span className="chip bad">{changed} {changed === 1 ? "tool" : "tools"} changed</span>}
                 <span className="mono dim grow" title={server.says_it_is ? `It says that it is: ${server.says_it_is}` : undefined}>{server.way === "http" ? server.url : server.command}</span>
                 <button type="button" className="button small" onClick={() => setOpen(shown ? "" : server.id)}>{shown ? "Hide the tools" : `Show the ${server.tools.length} ${server.tools.length === 1 ? "tool" : "tools"}`}</button>
@@ -218,7 +229,13 @@ function McpServers({ snapshot }: { snapshot: Snapshot }) {
                 <button type="button" className="button small" onClick={() => void change(() => post("/api/mcp-servers", { id: server.id, on: !server.on }), server.on ? `The MCP server ${server.id} is off. The agents no longer have its tools` : `The MCP server ${server.id} answers`)}>{server.on ? "Switch off" : "Switch on"}</button>
                 <Sure small icon="trash" sure="Remove this server" onConfirm={() => change(() => remove(`/api/mcp-servers/${server.id}`), `The MCP server ${server.id} is removed`)} title="Remove this server" />
               </div>
-              {server.fault && <div className="small-text result-bad">{server.fault}</div>}
+              {server.login?.wanted
+                ? <div className="row tight">
+                  <button type="button" className="button small" title={`This opens the login page at ${new URL(server.login.service.authorization_endpoint).host}. The Demiurge stores the token that comes back as a credential. No agent gets it.`} onClick={() => void logIn(server)}>Log in at {new URL(server.login.service.authorization_endpoint).host}</button>
+                  {(!server.login.service.registration_endpoint || server.login.client_id_is_from_the_user) && <input className="input mono" style={{ maxWidth: 280 }} spellCheck={false} placeholder="client id from the service" title="This service does not let a program register itself. Make a client for Shellfiend there and give its id here." value={clientIds[server.id] ?? server.login.client_id ?? ""} onChange={(e) => setClientIds({ ...clientIds, [server.id]: e.target.value })} />}
+                  <span className="dim small-text">{server.fault}</span>
+                </div>
+                : server.fault && <div className="small-text result-bad">{server.fault}</div>}
               {shown && <div className="scroll-x"><table className="table">
                 <thead><tr><th>Tool</th><th>What the server says that it does</th><th>Gate</th></tr></thead>
                 <tbody>

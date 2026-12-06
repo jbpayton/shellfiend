@@ -9,7 +9,7 @@ Do not take our word for it. The tests start real containers, put real processes
 npm test
 ```
 
-146 tests in 23 files. Some of the claims they prove:
+150 tests in 24 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |

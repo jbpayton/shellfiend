@@ -13,11 +13,12 @@
 // The protocol is JSON-RPC 2.0: lines of JSON on the standard input and output of a program, or POST requests to an
 // address (with an answer in JSON or as a stream of events). It is written here directly; there is no library.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { registerCapability, unregisterCapability, requireString } from "./broker.ts";
 import { announceChange, credentials } from "./registry.ts";
 import { effective } from "./policy.ts";
-import { emit, get, list, put, remove } from "./store.ts";
+import { emit, get, list, now, put, remove } from "./store.ts";
+import { addressOfTheLoginPage, findTheLoginService, protectionOfOneLogin, registerAtTheLoginService, tokensAgain, tokensForTheCode, type LoginService, type Tokens } from "./the_login_of_an_mcp_server_in_a_browser.ts";
 import { GATE_LEVELS } from "./types.ts";
 import type { Cell, GateLevel } from "./types.ts";
 
@@ -39,6 +40,23 @@ export interface ToolOfAnMcpServer {
   gone?: boolean;
 }
 
+/** The login of a server at an address, in a browser. No secret is here: each token is a stored credential, named here. */
+export interface LoginOfAnMcpServer {
+  /** The server wants a login, and there is none that works. The user starts one in the cockpit. */
+  wanted: boolean;
+  service: LoginService;
+  /** The id that the login service gave to the Demiurge, or that the user got from the service and gave here. */
+  client_id?: string;
+  client_id_is_from_the_user?: boolean;
+  /** The return address that the id was registered with. A different address needs a new registration. */
+  registered_for?: string;
+  client_secret_credential?: string;
+  /** The stored credential with the token that gets a new token. */
+  again_credential?: string;
+  runs_out_at?: string;
+  logged_in_at?: string;
+}
+
 export interface McpServer {
   id: string;
   way: "command" | "http";
@@ -49,6 +67,8 @@ export interface McpServer {
   /** For "http": the address of the server, and the stored credential that goes in the Authorization header. */
   url?: string;
   key_credential?: string;
+  /** For "http": there when the server wants a login in a browser and not a key that the user stores. */
+  login?: LoginOfAnMcpServer;
   on: boolean;
   tools: ToolOfAnMcpServer[];
   /** What the server said about itself. Shown to the user only. */
@@ -131,9 +151,12 @@ function overStandardInputAndOutput(server: McpServer, onListChanged: () => void
 
 function overHttp(server: McpServer): Connection {
   let next = 1, session = "", version = "";
-  const send = async (body: Record<string, unknown>, seconds?: number): Promise<any> => {
-    const key = server.key_credential ? credentials.get(server.key_credential) : null;
-    if (server.key_credential && !key) throw new Error(`there is no stored credential "${server.key_credential}"`);
+  const send = async (body: Record<string, unknown>, seconds?: number, withANewToken = false): Promise<any> => {
+    // The record can be newer than this connection: a login puts a key there.
+    let record = get<McpServer>("mcp_server", server.id) ?? server;
+    if (!withANewToken && record.login?.again_credential && record.login.runs_out_at && Date.parse(record.login.runs_out_at) - Date.now() < 30_000) { await aNewTokenFor(server.id); record = get<McpServer>("mcp_server", server.id) ?? record; }
+    const key = record.key_credential ? credentials.get(record.key_credential) : null;
+    if (record.key_credential && !key) throw new Error(`there is no stored credential "${record.key_credential}"`);
     let response: Response;
     try {
       response = await fetch(server.url!, {
@@ -145,6 +168,20 @@ function overHttp(server: McpServer): Connection {
     if (!response.ok) {
       // The server forgot the session: the next request makes a new one.
       if (response.status === 404 && session) connections.delete(server.id);
+      if (response.status === 401) {
+        const said = response.headers.get("www-authenticate") ?? "";
+        await response.body?.cancel().catch(() => {});
+        // The token ran out before its time: get a new one and ask one more time.
+        if (!withANewToken && record.login?.again_credential && await aNewTokenFor(server.id)) return send(body, seconds, true);
+        // The server can name a login service. Then it wants a login in a browser, which only the user can do.
+        const service = await findTheLoginService(server.url!, said);
+        if (service) {
+          const latest = get<McpServer>("mcp_server", server.id);
+          if (latest) save({ ...latest, login: { ...latest.login, service, wanted: true }, fault: WANTS_A_LOGIN });
+          connections.delete(server.id);
+          throw new TheServerWantsALogin(server.id);
+        }
+      }
       throw new Error(`the MCP server at ${server.url} answered ${response.status}${response.status === 401 || response.status === 403 ? ". It wants a key: store one as a credential and give its name here" : ""}`);
     }
     if (body.id === undefined) { await response.body?.cancel().catch(() => {}); return undefined; }
@@ -180,6 +217,111 @@ function overHttp(server: McpServer): Connection {
     notify: async (method, params) => { await send({ jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) }, SECONDS_FOR_THE_START); },
     close: () => {},
   };
+}
+
+// ---- the login of a server in a browser -------------------------------------------------------------------------------
+
+const WANTS_A_LOGIN = "This server wants a login. Push \"Log in\" and say yes on the page of its login service.";
+class TheServerWantsALogin extends Error { constructor(id: string) { super(`the MCP server "${id}" wants a login in a browser. The user starts it in the cockpit, in "MCP servers"`); } }
+const nameOfTheLoginCredential = (id: string, what: "login" | "login_again" | "login_client"): string => `mcp_${id.replace(/-/g, "_")}_${what}`;
+
+function storeASecretOfALogin(name: string, secret: string, host: string, description: string): string {
+  const before = credentials.get(name);
+  credentials.save({ name, description, hosts: [host.toLowerCase()], secret, placeholder: before?.placeholder ?? `sf-placeholder-${name}-${randomBytes(6).toString("hex")}`, gates: before?.gates ?? { read: "logged", write: "approval" }, rules: before?.rules ?? [], created_at: before?.created_at ?? now() });
+  return name;
+}
+function dropTheSecretsOfALogin(id: string): void {
+  for (const what of ["login", "login_again", "login_client"] as const) if (credentials.get(nameOfTheLoginCredential(id, what))) credentials.drop(nameOfTheLoginCredential(id, what));
+}
+const clientOf = (login: LoginOfAnMcpServer): { client_id: string; client_secret?: string } => ({ client_id: login.client_id!, ...(login.client_secret_credential && credentials.get(login.client_secret_credential) ? { client_secret: credentials.get(login.client_secret_credential)!.secret } : {}) });
+
+/** Put the tokens of a login in stored credentials and their names in the record. */
+function keepTheTokens(server: McpServer, login: LoginOfAnMcpServer, tokens: Tokens): McpServer {
+  const key = storeASecretOfALogin(nameOfTheLoginCredential(server.id, "login"), tokens.access_token, new URL(server.url!).hostname, `The login of the MCP server ${server.id}. The Demiurge got it and renews it. Do not give it to an agent.`);
+  // A service that gives no second token with a new token wants the old one to be used again.
+  const again = tokens.refresh_token ? storeASecretOfALogin(nameOfTheLoginCredential(server.id, "login_again"), tokens.refresh_token, new URL(login.service.token_endpoint).hostname, `The token that renews the login of the MCP server ${server.id}. Do not give it to an agent.`) : login.again_credential;
+  const { runs_out_at: _before, ...rest } = login;
+  return save({ ...server, key_credential: key, fault: "", login: { ...rest, wanted: false, ...(again ? { again_credential: again } : {}), ...(tokens.seconds ? { runs_out_at: new Date(Date.now() + tokens.seconds * 1000).toISOString() } : {}), logged_in_at: login.logged_in_at ?? now() } });
+}
+
+// One request for a new token at a time for each server: a second token works one time at many services.
+const gettingANewToken = new Map<string, Promise<boolean>>();
+function aNewTokenFor(id: string): Promise<boolean> {
+  const there = gettingANewToken.get(id);
+  if (there) return there;
+  const made = (async () => {
+    const server = get<McpServer>("mcp_server", id), login = server?.login, again = login?.again_credential ? credentials.get(login.again_credential) : null;
+    if (!server || !login?.client_id || !again) return false;
+    try { keepTheTokens(server, login, await tokensAgain(login.service, clientOf(login), again.secret)); return true; }
+    catch (error) {
+      emit("mcp.login_ended", `The login of the MCP server ${id} could not be renewed (${String((error as Error).message || error).slice(0, 200)}). The user must log in again`, {}, { server: id });
+      credentials.drop(again.name);
+      const { again_credential: _gone, ...rest } = login;
+      const latest = get<McpServer>("mcp_server", id);
+      if (latest) save({ ...latest, login: rest });
+      return false;
+    }
+  })();
+  gettingANewToken.set(id, made);
+  void made.finally(() => gettingANewToken.delete(id));
+  return made;
+}
+
+/** A login that the user started and that the browser has not come back from. The state is the key, and it works one time. */
+const loginsThatWait = new Map<string, { id: string; verifier: string; return_address: string; until: number }>();
+const MINUTES_FOR_ONE_LOGIN = 10;
+
+/**
+ * Start a login: the answer is the address of the login page, for the browser of the user. The login service sends
+ * that browser back to `returnAddress`, which is an address of the Demiurge on this computer.
+ */
+export async function startTheLoginOfAnMcpServer(id: string, returnAddress: string, clientIdFromTheUser = ""): Promise<{ address: string; host: string }> {
+  let server = get<McpServer>("mcp_server", id);
+  if (!server) throw new Error(`there is no MCP server "${id}"`);
+  if (server.way !== "http") throw new Error("only a server at an address can want a login");
+  if (!server.login) {
+    // Nobody asked the server yet. Ask it: if it wants a login, the record says so after this.
+    await readTheToolsAgain(id).catch(() => {});
+    server = get<McpServer>("mcp_server", id)!;
+    if (!server.login) throw new Error(server.fault ? `the MCP server names no login service. ${server.fault}` : "this MCP server answers and wants no login");
+  }
+  let login = server.login!;
+  if (clientIdFromTheUser.trim()) login = { ...login, client_id: clientIdFromTheUser.trim(), client_id_is_from_the_user: true };
+  else if (!login.client_id || (!login.client_id_is_from_the_user && login.registered_for !== returnAddress)) {
+    const registered = await registerAtTheLoginService(login.service, returnAddress);
+    const { client_secret_credential: _before, ...rest } = login;
+    login = { ...rest, client_id: registered.client_id, client_id_is_from_the_user: false, registered_for: returnAddress,
+      ...(registered.client_secret ? { client_secret_credential: storeASecretOfALogin(nameOfTheLoginCredential(id, "login_client"), registered.client_secret, new URL(login.service.token_endpoint).hostname, `The secret that the login service of the MCP server ${id} gave to Shellfiend. Do not give it to an agent.`) } : {}) };
+  }
+  save({ ...server, login });
+  const { state, verifier, challenge } = protectionOfOneLogin();
+  for (const [key, one] of loginsThatWait) if (one.id === id || one.until < Date.now()) loginsThatWait.delete(key);
+  loginsThatWait.set(state, { id, verifier, return_address: returnAddress, until: Date.now() + MINUTES_FOR_ONE_LOGIN * 60_000 });
+  emit("mcp.login_started", `The user started a login of the MCP server ${id} at ${new URL(login.service.authorization_endpoint).host}`, {}, { server: id });
+  return { address: addressOfTheLoginPage(login.service, login.client_id!, returnAddress, state, challenge), host: new URL(login.service.authorization_endpoint).host };
+}
+
+/**
+ * The browser came back from the login service. This request has no session token: the login service made the
+ * address. So the state is the only key. It is long, random, known to the browser of the user only, and good one time.
+ */
+export async function theLoginOfAnMcpServerCameBack(query: URLSearchParams): Promise<{ done: boolean; says: string }> {
+  const state = query.get("state") ?? "", waits = loginsThatWait.get(state);
+  loginsThatWait.delete(state);
+  if (!waits || waits.until < Date.now()) return { done: false, says: "This login is not known, was used before, or is too old. Start it again in the cockpit." };
+  const server = get<McpServer>("mcp_server", waits.id);
+  if (!server?.login?.client_id) return { done: false, says: "The MCP server of this login is gone." };
+  if (query.get("error")) return { done: false, says: `The login service did not permit it: ${String(query.get("error_description") || query.get("error")).slice(0, 200)}` };
+  const code = query.get("code") ?? "";
+  if (!code) return { done: false, says: "The login service sent no code." };
+  try {
+    keepTheTokens(server, server.login, await tokensForTheCode(server.login.service, clientOf(server.login), code, waits.verifier, waits.return_address));
+  } catch (error) { return { done: false, says: `The login did not work: ${String((error as Error).message || error).slice(0, 300)}` }; }
+  emit("mcp.logged_in", `The user logged in to the MCP server ${waits.id}. The Demiurge stored the token as a credential`, {}, { server: waits.id });
+  closeConnection(waits.id);
+  try { await readTheToolsAgain(waits.id); }
+  catch (error) { return { done: false, says: `The login worked, but the server does not answer with it: ${String((error as Error).message || error).slice(0, 300)}` }; }
+  return { done: true, says: `The login of the MCP server ${waits.id} is done. You can close this page and go back to the cockpit.` };
 }
 
 /** The connection to a server, made at the first need: the hello, and then the list of tools is compared with what the user accepted. */
@@ -230,7 +372,11 @@ export async function readTheToolsAgain(id: string): Promise<McpServer> {
   if (!server) throw new Error(`there is no MCP server "${id}"`);
   let told: Told[];
   try { told = await toolsThatTheServerGives(server); }
-  catch (error) { save({ ...(get<McpServer>("mcp_server", id) ?? server), fault: String((error as Error).message || error).slice(0, 400) }); throw error; }
+  catch (error) {
+    // For a server that wants a login, the record says so already, in words for the user.
+    if (!(error instanceof TheServerWantsALogin)) save({ ...(get<McpServer>("mcp_server", id) ?? server), fault: String((error as Error).message || error).slice(0, 400) });
+    throw error;
+  }
   const before = get<McpServer>("mcp_server", id) ?? server, known = new Map(before.tools.map((tool) => [tool.name, tool]));
   const tools: ToolOfAnMcpServer[] = told.map((tool) => {
     const fingerprint = fingerprintOf(tool), was = known.get(tool.name);
@@ -268,7 +414,8 @@ export async function setMcpServer(given: Record<string, unknown>): Promise<McpS
   const on = given.on === undefined ? true : given.on !== false && given.on !== "false";
   // A different command or address is a different program: what the user accepted before does not hold for it.
   const sameProgram = !!before && before.way === way && (way === "http" ? before.url === url : before.command === command);
-  const server: McpServer = { id, way, ...(way === "command" ? { command, environment } : { url, ...(key ? { key_credential: key } : {}) }), on, tools: sameProgram ? before!.tools : [], says_it_is: sameProgram ? before!.says_it_is : "", fault: "" };
+  if (before && !sameProgram) dropTheSecretsOfALogin(id);
+  const server: McpServer = { id, way, ...(way === "command" ? { command, environment } : { url, ...(key ? { key_credential: key } : {}), ...(sameProgram && before!.login ? { login: before!.login } : {}) }), on, tools: sameProgram ? before!.tools : [], says_it_is: sameProgram ? before!.says_it_is : "", fault: "" };
   closeConnection(id);
   if (!on) { save(server); registerToolsOfMcpServers(); return server; }
   // The record must be there for the connection to write to. If the server does not answer, the record goes back to what it was.
@@ -276,6 +423,8 @@ export async function setMcpServer(given: Record<string, unknown>): Promise<McpS
   try { return await readTheToolsAgain(id); }
   catch (error) {
     closeConnection(id);
+    // A server that wants a login stays in the list, so that the user can log in. It has no tools until then.
+    if (error instanceof TheServerWantsALogin) { registerToolsOfMcpServers(); return get<McpServer>("mcp_server", id)!; }
     if (before) save(before); else { remove("mcp_server", id); announceChange("mcp_server", id); }
     registerToolsOfMcpServers();
     throw error;
@@ -284,6 +433,7 @@ export async function setMcpServer(given: Record<string, unknown>): Promise<McpS
 
 export function removeMcpServer(id: string): void {
   closeConnection(id);
+  dropTheSecretsOfALogin(id);
   remove("mcp_server", id);
   announceChange("mcp_server", id);
   registerToolsOfMcpServers();

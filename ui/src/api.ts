@@ -176,7 +176,9 @@ export interface TelegramSignUp { credential: string; bot: string; code: string;
 export interface Channel { id: string; name: string; cells: string[]; gateways: Gateway[]; telegram_sign_up?: TelegramSignUp; team_of?: string | null; made_by: string; created_at: string; posts: number; last_post: ChannelPost | null; /** The Demiurge answers what a person posts on it. */ demiurge?: boolean }
 
 export interface ToolOfAnMcpServer { name: string; description: string; input_schema: Record<string, unknown>; gate: GateLevel; changed_to?: { description: string; input_schema: Record<string, unknown> }; gone?: boolean }
-export interface McpServer { id: string; way: "command" | "http"; command?: string; environment?: Record<string, string>; url?: string; key_credential?: string; on: boolean; tools: ToolOfAnMcpServer[]; says_it_is?: string; fault?: string; connected?: boolean }
+export interface McpServer { id: string; way: "command" | "http"; command?: string; environment?: Record<string, string>; url?: string; key_credential?: string; on: boolean; tools: ToolOfAnMcpServer[]; says_it_is?: string; fault?: string; connected?: boolean;
+  /** There when the server wants a login in a browser. "wanted" says that nobody is logged in now. */
+  login?: { wanted: boolean; service: { authorization_endpoint: string; registration_endpoint?: string }; client_id?: string; client_id_is_from_the_user?: boolean; logged_in_at?: string } }
 
 export interface Snapshot {
   channels: Channel[];

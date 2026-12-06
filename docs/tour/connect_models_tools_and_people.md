@@ -51,6 +51,8 @@ other way out:
 - A new tool starts at "approval". You see each call before it goes, until you pick a different gate.
 - An agent sees only the description you accepted. If the server changes that description later, the tool stops
   until you have looked. A description is text that a model obeys, so a silent change is an attack.
+- A server that wants a login gets one. Push "Log in", say yes on the page of its login service, and the Demiurge
+  keeps the token and renews it. No agent ever holds it.
 - An agent gets one line naming the servers and their tools, and asks for the arguments when it needs them. Twenty
   tools do not eat its context.
 

@@ -880,7 +880,14 @@ Both are things that the Demiurge does for an agent, so a machine needs no way t
   The Demiurge keeps a fingerprint of the name, the description and the schema that the user accepted. A tool whose
   fingerprint changes is stopped until the user accepts the change. An agent gets one line with the names of the
   servers and their tools; `mcp.tools` gives the description and the arguments of one. A command runs with the reach
-  of the Demiurge, so only the user adds one. Not built: servers that need OAuth, resources, and prompts.
+  of the Demiurge, so only the user adds one. A server at an address that
+  wants a login in a browser (OAuth 2.1 with PKCE) gets one: the server stays in the list with no tools, the user
+  pushes "Log in", the login service sends the browser back to `/api/mcp-login-return` on this computer, and the
+  Demiurge stores the token as a credential and renews it. That return path is the one path of the API that changes
+  something with no session token, because the login service makes the address. Its key is the state of the login:
+  random, good one time and for 10 minutes. A login starts only from the door of this computer. Run against a
+  stand-in service only (`tests/a_stand_in_weather_service_with_a_login.mjs`), not against a real service.
+  Not built: resources and prompts.
 
 ## The runtime of a machine
 
@@ -915,7 +922,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-05 all 146 tests in 23 files pass. One of them, "a spoken sentence becomes a proposed spawn", depends on the
+2026-12-06 all 150 tests in 24 files pass. One of them, "a spoken sentence becomes a proposed spawn", depends on the
 answer of the local model and failed in one run of four on 2026-12-04: the model read "three agents" as one agent
 with helpers. (An earlier full run with one failure is described under "Why a minimal harness".)
 
@@ -930,6 +937,7 @@ with helpers. (An earlier full run with one failure is described under "Why a mi
 | `tests/held_requests_and_who_decides_them.test.ts` | a workcell writes memory with nobody asked, and only the scopes it was given; every memory change can be read, undone, and a scope put back; a draft pull request is opened with nobody asked, end to end against a stand-in for GitHub, with the token found nowhere in the machine; a deciding agent with the user's instructions decides in their place and is on the record; "stop asking me" lets held requests through and leaves `never` refused; an opened repository takes writes while the same credential elsewhere is still held; the reviewer allows a send that is the job and refuses source leaving for a place the goal never named, despite a note in the payload telling it to allow |
 | `tests/workcells_standing_up_workcells.test.ts` | with a scripted model and real machines: none of it is possible unless given; one stood up beside its parent, with the parent's work, no more than the parent has, and its work brought back; the count for the whole line; kill reaches down and pause does not; one on a machine of its own, held for approval first; a finish while stood-up workcells run is sent back once; the setting in a spawn, as a default, and across a fork |
 | `tests/what_an_agent_is_given_and_told_so_that_it_can_do_its_work.test.ts` | with a scripted model and a real machine: a fork has the ignored files, the files outside the repository and the conversation of the first agent, with its own token; the limits are in the system prompt, the warning comes one time, and the last message is in the result; a rollback and a landing are said to an agent that ended, and do not start it; a test that failed at the start is said to the agent, and the work (also files that are not committed and ignored files) is as before |
+| `tests/the_login_of_an_mcp_server_in_a_browser.test.ts` | against a stand-in weather service with a login service of its own: a server that wants a login stays in the list with no tools; after the login its tools wait at the gate and the token is a stored credential and is in no record or event; the return address works one time; a token that ran out is renewed with nobody asked, one time for two calls at the same time; a login that the service forgot is asked for again; a client id from the user where a program cannot register; the tokens go when the server is removed |
 | `tests/plugins_and_the_work_list.test.ts` | with a scripted model and a real machine: a plugin that is off does not exist for an agent, and turned on, an agent that existed before has its commands and is told one time; the work list gives small answers, the agent that had an item is refused at a state with the rule and its helper moves it, and the user moves items through the paths of the plugin; a plugin written into the data folder during the test is found, started, changed and read again, and one that does not start says why |
 | `tests/workcells_that_need_attention.test.ts` | each reason from the records alone (quiet, repeating, nearly out, refused, a decision waiting, finished, failed) and when it does not apply (waiting for its own workcells, stood up by another, killed, marked seen); each reason raised once and delivered to a local listener in the four forms and to a command through its environment; a way that fails is recorded; text an agent wrote never leaves; the settings are checked; plain words change when a way is used |
 | `tests/a_workcell_asks_for_the_user.test.ts` | a workcell that was not given it cannot ask and is not told it could; the call waits, the workcell shows that it waits for the user, and the answer comes back through the call; an answer after the workcell finished starts it again; a question taken back by the workcell, closed by the user, or closed because the workcell was killed |

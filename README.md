@@ -98,7 +98,7 @@ Shellfiend prints an address with a token. Open it in a browser. Then give it a 
 | --- | --- |
 | [**The tour**](docs/tour/README.md) | Every feature, with pictures: [command the operation](docs/tour/command_the_operation.md), [agents and their work](docs/tour/agents_and_their_work.md), [connect models, tools and people](docs/tour/connect_models_tools_and_people.md). |
 | [**The security model**](docs/SECURITY_MODEL.md) | What the wall is made of. What untrusted content is. What the Demiurge can and cannot do. What is not protected. |
-| [**Proof**](docs/PROOF.md) | 146 tests that start real containers and try to break out. Which test proves which claim. |
+| [**Proof**](docs/PROOF.md) | 150 tests that start real containers and try to break out. Which test proves which claim. |
 | [**Status**](docs/STATUS.md) | What was run, and what was not. Exact, and not loud. |
 | [**Design**](docs/DESIGN.md) | The full design, for people who read those. The words of the product are in [WORDS](docs/WORDS.md), the API in [API](docs/API.md). |
 

@@ -20,7 +20,10 @@ Early software. No loud voice on this page, because this part has to be exact:
   the words.
 - The tiny-voca server is not in the Compose file. Start it with the command at the top of
   `speech/text_to_speech_server_with_tiny_voca.py`.
-- MCP servers that need a login in a browser (OAuth) are not supported. Tools only: no resources and no prompts.
+- MCP servers that need a login in a browser (OAuth) work against a stand-in service on the same computer: the
+  login, a token that is renewed, a login that the service forgot, and one agent on a local model that used the
+  tools. No real service was tried, and real services differ in how they follow the specification. The login must be
+  done in the browser of the computer that runs Shellfiend. Tools only: no resources and no prompts.
 - A machine can get a stronger runtime of Docker (gVisor or Kata Containers), and
   `machine/install_a_stronger_runtime.sh` installs one. This was run with the standard runtime only, and the cockpit
   has no control for it.

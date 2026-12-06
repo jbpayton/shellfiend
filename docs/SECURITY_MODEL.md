@@ -248,6 +248,9 @@ Some things do not run in a workcell. They run with the reach of the Demiurge, s
   the environment of the Demiurge and the secrets that you name. Only you add one. What is gated is the *use* of its
   tools: each tool is a capability, a new tool starts at "approval", and a changed description stops the tool. Calls
   that the server tries to start by itself are refused.
+- **MCP servers with a login.** The token of a login is a stored credential, like a key that you typed. It is sent to
+  the host of that server only, and the login service must be on https or on your own computer. The Demiurge logs in nowhere by itself: you
+  push the button and you say yes on the page of the service.
 - **Tools that agents write.** These do not get the reach of the Demiurge. A tool gets a machine of its own, with no
   root and with a network of only the hosts that it declared. Its files are checked as data. Its test runs in that
   machine. A model reviews it, and test evidence can only make the verdict worse. Then you decide. Each call is gated
@@ -266,6 +269,9 @@ Some things do not run in a workcell. They run with the reach of the Demiurge, s
   with a certificate authority of its own and a token of its own. "Forget" makes a new token and drops every
   connection. That door cannot be opened from itself. Apart from that, a device that has the token can do what you
   can do, with the credentials page and the terminals. Treat the link like a password.
+- **One path changes something with no session token:** the return from the login of an MCP server. The login
+  service makes that address, so it cannot carry the token. Its key is a random value that the Demiurge made for that
+  one login. It works one time, for 10 minutes, and only on the door of your own computer.
 - A terminal in the cockpit is a shell as the workcell's user, inside the boundary, and opening one is on the record.
 
 ## The record
