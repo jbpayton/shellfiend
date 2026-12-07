@@ -68,7 +68,7 @@ function hostFor(id: string, rest: string[], onChange: (tell: () => void) => () 
     },
     /** The conversation of the user with the Demiurge, as the dock shows it. */
     demiurge: {
-      conversation: () => stateNow().console.map((entry) => ({ id: entry.id, at: entry.at, source: entry.source, heard: entry.heard, status: entry.status, reply: entry.reply || entry.unclear || "", proposals: entry.proposals.length, error: entry.error ?? "", not_done: (entry.results ?? []).filter((result) => !result.ok).length })),
+      conversation: () => stateNow().console.map((entry) => ({ id: entry.id, at: entry.at, source: entry.source, heard: entry.heard, status: entry.status, reply: entry.reply || entry.unclear || "", proposals: entry.proposals.length, error: entry.error ?? "", not_done: (entry.results ?? []).filter((result) => !result.ok).length, report: entry.report?.says ?? "" })),
       say: (text: string, source: "typed" | "voice" = "typed") => compile(text, source),
       requestsInLine: () => stateNow().requestsInLine,
       agents: () => (stateNow().snapshot?.cells ?? []).filter((cell) => !cell.extension_id).map((cell) => ({ id: cell.id, name: cell.name, state: cell.state, status_line: cell.status_line })),

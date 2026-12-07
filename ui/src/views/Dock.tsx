@@ -150,8 +150,9 @@ function Entry({ entry, snapshot }: { entry: ConsoleEntry; snapshot: Snapshot })
           )}
           {entry.status === "dismissed" && <div className="dim">Dismissed. The Demiurge applied nothing.</div>}
           {entry.results?.map((result, index) => (
-            <div key={index} className={result.ok ? "result-ok" : "result-bad"}><Icon name={result.ok ? "check" : "x"} size={13} />{result.ok ? result.did : result.error}</div>
+            <div key={index} className={result.ok ? "result-ok" : "result-bad"}><Icon name={result.ok ? "check" : "x"} size={13} />{result.ok ? result.did : `Not done${result.did ? `: ${result.did}` : ""}. ${result.error}`}</div>
           ))}
+          {entry.report && (entry.results?.length ?? 0) > 1 && <div className="dim">The Demiurge looked at the result: {entry.report.not_done.length === 0 ? `all ${entry.results!.length} steps are done.` : `${entry.report.done.length} of ${entry.results!.length} steps ${entry.report.done.length === 1 ? "is" : "are"} done.`}</div>}
         </div>
       )}
       {entry.status === "proposed" && entry.proposals.length === 0 && !entry.unclear && !entry.reply && <div className="entry-body dim">The Demiurge gave no answer.</div>}

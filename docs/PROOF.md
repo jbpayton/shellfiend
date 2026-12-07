@@ -11,7 +11,7 @@ services, the line of requests, the lookups in the memory stores.
 npm test
 ```
 
-161 tests in 26 files. Some of the claims they prove:
+162 tests in 26 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -43,6 +43,7 @@ npm test
 | A persona of the Demiurge changes its words and not its signals | `tests/personas_and_skills_from_the_library.test.ts` |
 | A request that you wait for goes before the requests of agents | `tests/the_line_of_requests_to_a_model.test.ts` |
 | The Demiurge proposes, and nothing changes until you confirm | `tests/the_conversation_with_the_demiurge.test.ts` |
+| The steps of a proposal are done in their order, and the report of what was done comes from the program, not from the model | `tests/the_conversation_with_the_demiurge.test.ts` |
 | An agent that was at work when the Demiurge stopped continues when it starts again | `tests/agent_loop_with_a_scripted_model.test.ts` |
 | The limit of minutes counts work, not the time that an agent waits or is paused | `tests/agent_loop_with_a_scripted_model.test.ts` |
 | A time signal that was due while the Demiurge was off comes late, one time, and says so | `tests/persistent_agents_and_time_signals.test.ts` |

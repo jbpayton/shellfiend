@@ -43,6 +43,7 @@ import { browserCommand, browserFrame } from "./browser.ts";
 import { attachTerminal } from "./terminal.ts";
 import { KINDS_OF_SEARCH_PROVIDER, searchProvider, setSearchProvider } from "./web_search_through_a_search_provider.ts";
 import { checkedRuntime, runtimesOfDocker, setRuntimeOfNewMachines } from "./the_runtime_of_a_machine.ts";
+import { applyInOrderAndCheck } from "./the_demiurge_checks_what_it_did.ts";
 import { SIZE_OF_THE_MODELS, startOfTheSpeechServers, startTheSpeechServers, theSpeechServersCanStartHere } from "./the_speech_servers.ts";
 import { mcpServersForTheCockpit, readTheToolsAgain, removeMcpServer, setIfAnMcpServerIsTrusted, setMcpServer, setToolOfAnMcpServer, startTheLoginOfAnMcpServer, theLoginOfAnMcpServerCameBack } from "./tools_of_mcp_servers.ts";
 import { fileOfAWorkcell, folderOfAWorkcell, sendFileOfAView, sendFileOfAWorkcell, viewOfAPage } from "./the_files_of_a_workcell.ts";
@@ -256,13 +257,18 @@ const routes: Route[] = [
 
   ["POST", /^\/api\/signals\/apply$/, async ({ body }) => {
     need(Array.isArray(body.signals) && body.signals.length > 0 && body.signals.length <= 20, "signals must be a list of one to twenty signals");
-    const results = [];
-    for (const signal of body.signals as Signal[]) {
-      try { results.push({ ok: true, ...(await applySignal(signal, body.source || "console")) }); }
-      catch (error) { results.push({ ok: false, signal, error: String((error as Error).message || error) }); }
-    }
-    if (typeof body.turn === "string") appliedFromATurn(body.turn, results.filter((r) => r.ok).map((r) => String((r as { did?: string }).did ?? "")).filter(Boolean));
-    return { results };
+    // The steps are applied in their order, and after each one the program looks if the change is there.
+    const { results, report } = await applyInOrderAndCheck(body.signals as Signal[], body.source || "console");
+    if (typeof body.turn !== "string") return { results, report };
+    const notDone = report.not_done.map((one) => `${one.what}: ${one.why}`);
+    appliedFromATurn(body.turn, report.done, notDone);
+    if (!notDone.length) return { results, report };
+    // A part was not done. The Demiurge is asked one time for a way to do it; what it proposes waits for the user as each proposal does.
+    let follow_up: unknown;
+    try {
+      follow_up = await compileSignal(`[The cockpit, not the user] The user confirmed your proposal. The program applied it and looked at the result. Done: ${report.done.join("; ") || "nothing"}. NOT done: ${notDone.join("; ")}. If there is a way to do what the user asked for, propose it now, with only the steps that are still necessary. If there is none, say in one sentence what the user can do. Do not propose again what is done.`.slice(0, 2000), undefined, undefined, "A part of it was not done.");
+    } catch { /* the report says what was not done */ }
+    return { results, report, ...(follow_up ? { follow_up } : {}) };
   }],
   ["POST", /^\/api\/signals\/describe$/, ({ body }) => ({ says: describeSignal(body.signal), loosens: loosens(body.signal) })],
   ["POST", /^\/api\/signals\/compile$/, ({ body }) => { need(typeof body.text === "string" && body.text.trim(), "there is no text to read"); return compileSignal(body.text.trim().slice(0, 2000), typeof body.repo_path === "string" && body.repo_path ? body.repo_path : undefined, typeof body.waits === "string" ? body.waits : undefined); }],

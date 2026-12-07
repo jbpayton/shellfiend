@@ -261,13 +261,15 @@ export interface SpawnPlan {
   /** Not empty: a persistent agent gets no memory store of its own, and this sentence says why. */
   no_own_memory?: string;
 }
-export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; plan?: SpawnPlan }
+export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; plan?: SpawnPlan; /** It needs what an earlier step makes, so it is checked when its turn comes. */ after_step?: number }
 export interface Compiled { heard: string; turn?: string; proposals: Proposal[]; reply?: string; unclear: string | null; seconds?: number; /** The sentence was the yes or the no of the user to the proposal that waited. */ answer_to_what_waits?: "yes" | "no" }
 /** One request to a model endpoint: the one that the endpoint serves now (`served_since` is set), or one that waits in the line. */
 export interface RequestInLine { id: number; who: string; cell_id?: string; model: string; since: string; served_since: string | null; first: boolean }
 /** One sentence that the user said to the Demiurge at an earlier time, and what the Demiurge answered. */
 export interface TurnWithTheDemiurge { id: string; at: string; heard: string; reply: string; says: string[]; applied: string[]; seconds: number }
-export type ApplyResult = { ok: true; signal: Signal; did: string; result: unknown } | { ok: false; signal: Signal; error: string };
+export type ApplyResult = { ok: true; signal: Signal; did: string; result: unknown } | { ok: false; signal: Signal; error: string; did?: string };
+/** What the program saw after it applied the steps of a proposal. */
+export interface ReportOfSteps { done: string[]; not_done: { what: string; why: string }[]; says: string }
 export interface BrowserFrame { running: boolean; url?: string; title?: string; jpeg?: string; width: number; height: number }
 export interface TranscriptEntry {
   n?: number; role: "system" | "user" | "assistant" | "tool"; content: string | null; at?: string; tool_call_id?: string;

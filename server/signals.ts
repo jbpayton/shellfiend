@@ -956,7 +956,27 @@ export async function applySignal(signal: Signal, source = "button"): Promise<{ 
 
 // ---- free text and voice -------------------------------------------------------------------------------------------
 
-export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; plan?: Awaited<ReturnType<typeof planSpawn>> }
+export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; plan?: Awaited<ReturnType<typeof planSpawn>>; /** This step needs what an earlier step of the same answer makes, so it can be checked only after that step. */ after_step?: number }
+
+/**
+ * A step of an answer that cannot be described now because it needs something that an earlier step of the same answer
+ * makes ("make the channel, then listen on it"). The number of that earlier step, or 0. The steps are applied in their
+ * order, so such a step is checked when its turn comes.
+ */
+function theStepThatMakesWhatIsMissing(message: string, before: Proposal[]): number {
+  const text = message.toLowerCase();
+  for (const [index, earlier] of before.entries()) {
+    if (earlier.error || !/^(make_|define_|add_|spawn$|set_time_signal$)/.test(String(earlier.signal.type))) continue;
+    const names = [earlier.signal.name, ...(Array.isArray(earlier.signal.names) ? earlier.signal.names : [])].map((name) => String(name ?? "").trim().toLowerCase()).filter((name) => name.length > 1);
+    if (names.some((name) => text.includes(name))) return index + 1;
+  }
+  return 0;
+}
+export const stepInPlainWords = (signal: Signal): string => {
+  const { type, ...rest } = signal;
+  const with_ = Object.entries(rest).filter(([, value]) => ["string", "number", "boolean"].includes(typeof value)).map(([key, value]) => `${key.replaceAll("_", " ")} ${value}`).join(", ");
+  return `${String(type).replaceAll("_", " ")}${with_ ? ` (${with_})` : ""}`;
+};
 
 /** Turn what the user typed or said into proposed signals. Nothing here is applied. */
 /**
@@ -986,7 +1006,7 @@ async function lookedUp(asked: unknown[]): Promise<{ asked: string; found: strin
   }
   return out;
 }
-export async function compileSignal(text: string, openRepo?: string, waits?: string): Promise<{ heard: string; turn: string; proposals: Proposal[]; reply: string; unclear: string; seconds: number; answer_to_what_waits?: "yes" | "no"; looked_at?: string[] }> {
+export async function compileSignal(text: string, openRepo?: string, waits?: string, shownAs?: string): Promise<{ heard: string; turn: string; proposals: Proposal[]; reply: string; unclear: string; seconds: number; answer_to_what_waits?: "yes" | "no"; looked_at?: string[] }> {
   const model = models.get(get<{ id: string }>("setting", "signal_model")?.id || "local") ?? models.all()[0];
   if (!model) throw new Error("no model is configured to read signals");
   const live = cells.all().filter((c) => !c.extension_id && onRunningMachine(c));
@@ -1024,7 +1044,7 @@ export async function compileSignal(text: string, openRepo?: string, waits?: str
 An agent is a model at work: the one that the user starts, pauses, stops and tells. A workcell is the place where an agent works: its files and its boundary. The user uses the two words loosely; take the meaning, not the word. In your reply, say "agent" for the one that acts and "workcell" only for the place. Do this also when the user says "workcell" for an agent: "stop every workcell" gets the reply "No agent runs", not "No workcell runs". In the signals below, the field "cell" takes the name of an agent. Name agents by their names, never by an id.
 
 In each answer you do two things, and either can be empty:
-- "reply": what you say to the user, in one to four plain sentences. Answer a question from the state below ("what is coder doing?", "who has the web?", "how many tokens did that use?"). When you propose signals, say in one sentence what they will do. When you cannot tell what the user means, ask one short question here and propose nothing. When the user only talks to you, only reply. Do not repeat the state back when nobody asked for it.
+- "reply": what you say to the user, in one to four plain sentences. Answer a question from the state below ("what is coder doing?", "who has the web?", "how many tokens did that use?"). When you propose signals, say in one sentence what they will do. Nothing is done at that moment: the user confirms first, and the cockpit reports what was done. So write what you propose ("I propose to make the channel", "This will stop coder"), and never that it is done ("the channel is made", "I stopped coder"). The steps are done in the order of "signals", so a later step can use what an earlier step makes. When you cannot tell what the user means, ask one short question here and propose nothing. When the user only talks to you, only reply. Do not repeat the state back when nobody asked for it.
 - "signals": the changes that the user asked for, as structured signals. The user sees them and confirms them before anything happens, so do not ask "shall I?" in the reply: propose. You never add an action the user did not ask for. A tell is only words to an agent: it changes nothing. Never use tell to say that an agent can now do or reach something; what an agent can do changes only with the signal for it (set_network_profile and allow_domain on its machine, grant_credential, set_capability_gate, set_limits), and when you propose that signal the agent needs no tell about it. If the instruction does not clearly name its target and there is more than one candidate, look first at what was said before ("it", "that one", "the other one", "do the same for" refer to it); when that does not settle it, do not guess: return no signal and ask.
 
 Work that the user asks for is work for an agent, also when the user says "you" ("write…", "build…", "I would like you to make…"): propose a spawn with that work as its goal. You do not do the work yourself, so do not answer that you cannot do it. How large the work is, is for the user to decide: an agent can work for days and can start helpers. Do not make the work smaller than the user asked for, and do not refuse it for its size.
@@ -1069,7 +1089,7 @@ Answer with one JSON object and nothing else. Either your answer:
 or, when you must look first:
 {"look_up": [{"what": "...", ...}]}${aboutThePersonaOfTheDemiurge()}`;
   const before = conversationWithTheDemiurge().slice(-TURNS_THE_DEMIURGE_READS);
-  const whatWaits = waits ? before.find((turn) => turn.id === waits && turn.says.length > 0 && !turn.applied.length) : undefined;
+  const whatWaits = waits ? before.find((turn) => turn.id === waits && turn.says.length > 0 && !turn.applied.length && !turn.not_applied?.length) : undefined;
   const aboutWhatWaits = whatWaits ? `\n\n[The cockpit, not the user] This proposal of yours still waits. The user did not confirm it and did not dismiss it: ${whatWaits.says.join("; ").slice(0, 1500)}
 If the user now agrees to it and asks for nothing new or different ("yes", "yeah, go ahead and do that", "sounds good, do it", "please"), answer {"reply": "<one short sentence that says what happens now>", "signals": [], "answer_to_what_waits": "yes"}. The cockpit then applies the proposal as it is; do not propose it again.
 If the user refuses it and asks for nothing else ("no", "never mind", "leave it"), answer the same way with "answer_to_what_waits": "no".
@@ -1084,6 +1104,7 @@ If the user wants it changed, wants something else, or asks a question, leave "a
         { role: "user", content: turn.heard },
         { role: "assistant", content: JSON.stringify({ reply: turn.reply, signals: turn.signals }) },
         ...(turn.applied.length ? [{ role: "user" as const, content: `[The cockpit, not the user] The user confirmed these, and they were applied: ${turn.applied.join("; ")}` }] : []),
+        ...(turn.not_applied?.length ? [{ role: "user" as const, content: `[The cockpit, not the user] The user confirmed these also, and they were NOT done: ${turn.not_applied.join("; ")}` }] : []),
       ]),
       { role: "user", content: `Current state:\n${context}${aboutWhatWaits}\n\nThe user says:\n${text}` },
     ];
@@ -1125,13 +1146,18 @@ If the user wants it changed, wants something else, or asks a question, leave "a
       if (signal.type === "spawn") { const { type: _type, ...request } = signal; proposal.plan = await planSpawn(request as SpawnRequest); }
       proposals.push(proposal);
     }
-    catch (error) { proposals.push({ signal, says: "", loosens: false, error: String((error as Error).message) }); }
+    catch (error) {
+      const message = String((error as Error).message), step = theStepThatMakesWhatIsMissing(message, proposals);
+      // It cannot be said now if such a step widens access, so it is shown as one that does.
+      if (step) proposals.push({ signal, says: `After step ${step}: ${stepInPlainWords(signal)}`, loosens: true, after_step: step });
+      else proposals.push({ signal, says: "", loosens: false, error: message });
+    }
   }
   // More than the cockpit shows in one answer: the user is told, so that a part is not taken for the whole.
   if (signalsOfTheAnswer.length > MOST_SIGNALS_IN_ONE_ANSWER) proposals.push({ signal: { type: "more" }, says: "", loosens: false, error: `The Demiurge wanted ${signalsOfTheAnswer.length} changes in one answer, and only the first ${MOST_SIGNALS_IN_ONE_ANSWER} are here. Ask for the rest in a second sentence, or ask for all of them at one time ("all agents except …")` });
   const reply = String(answer.reply ?? answer.unclear ?? "").trim().slice(0, 2000);
   const seconds = Math.round((Date.now() - started) / 100) / 10;
-  const turn: TurnWithTheDemiurge = { id: `t_${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, at: new Date().toISOString(), heard: text, reply, signals: proposals.filter((p) => !p.error).map((p) => p.signal), says: proposals.map((p) => p.says || String(p.signal.type)), applied: [], seconds };
+  const turn: TurnWithTheDemiurge = { id: `t_${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, at: new Date().toISOString(), heard: shownAs ?? text, reply, signals: proposals.filter((p) => !p.error).map((p) => p.signal), says: proposals.map((p) => p.says || String(p.signal.type)), applied: [], seconds };
   put("demiurge", "conversation", { turns: [...conversationWithTheDemiurge(), turn].slice(-TURNS_THE_DEMIURGE_KEEPS) });
   emit("demiurge.heard", `The user said to the Demiurge: "${text.slice(0, 160)}". It ${lookedAt.length ? `looked ${lookedAt.length === 1 ? "one time" : `${lookedAt.length} times`} into the memory stores and ` : ""}answered in ${seconds} s with ${proposals.length} proposed signal${proposals.length === 1 ? "" : "s"}${reply ? `: ${reply.slice(0, 200)}` : ""}`, {}, { heard: text, reply, seconds, proposed: turn.says, ...(lookedAt.length ? { looked_at: lookedAt } : {}) });
   // "unclear" is the reply when there is no signal: the name that older callers read.
@@ -1147,7 +1173,7 @@ export function aboutThePersonaOfTheDemiurge(): string {
 // ---- the conversation with the Demiurge ------------------------------------------------------------------------------------
 // The Demiurge reads the last turns with each new sentence, so "do that for the other one too" has a meaning.
 
-export interface TurnWithTheDemiurge { id: string; at: string; heard: string; reply: string; signals: Signal[]; says: string[]; applied: string[]; seconds: number }
+export interface TurnWithTheDemiurge { id: string; at: string; heard: string; reply: string; signals: Signal[]; says: string[]; applied: string[]; /** What the user confirmed and what was not done, each with the reason. */ not_applied?: string[]; seconds: number }
 const TURNS_THE_DEMIURGE_READS = 8, TURNS_THE_DEMIURGE_KEEPS = 60;
 export const conversationWithTheDemiurge = (): TurnWithTheDemiurge[] => get<{ turns: TurnWithTheDemiurge[] }>("demiurge", "conversation")?.turns ?? [];
 export function forgetTheConversationWithTheDemiurge(): { forgotten: number } {
@@ -1156,10 +1182,11 @@ export function forgetTheConversationWithTheDemiurge(): { forgotten: number } {
   return { forgotten };
 }
 /** The user confirmed signals of a turn, and they were applied. The Demiurge reads that with the next sentence. */
-export function appliedFromATurn(turnId: string, did: string[]): void {
+export function appliedFromATurn(turnId: string, did: string[], notDone: string[] = []): void {
   const turns = conversationWithTheDemiurge();
   const turn = turns.find((one) => one.id === turnId);
-  if (!turn || !did.length) return;
+  if (!turn || (!did.length && !notDone.length)) return;
   turn.applied.push(...did.map((one) => one.slice(0, 200)));
+  if (notDone.length) turn.not_applied = [...(turn.not_applied ?? []), ...notDone.map((one) => one.slice(0, 400))];
   put("demiurge", "conversation", { turns });
 }

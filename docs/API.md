@@ -60,7 +60,7 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | request | body | what it does |
 |---|---|---|
 | `POST /spawn/plan` | a spawn request | says what a spawn would create, and creates nothing |
-| `POST /signals/compile` | `{text, repo_path?, waits?}` | one turn with the Demiurge: `{heard, turn, reply, proposals, seconds, answer_to_what_waits?, looked_at?}`; changes nothing. `looked_at` says what the Demiurge looked up in the memory stores before it answered. `waits` is the id of the turn whose proposal the user did not answer yet; then `answer_to_what_waits` is `yes` or `no` when the sentence was the answer of the user to it, and the caller applies or dismisses that proposal |
+| `POST /signals/compile` | `{text, repo_path?, waits?}` | one turn with the Demiurge: `{heard, turn, reply, proposals, seconds, answer_to_what_waits?, looked_at?}`; changes nothing. A proposal with `after_step` needs what that earlier step makes, and is checked when it is applied. `looked_at` says what the Demiurge looked up in the memory stores before it answered. `waits` is the id of the turn whose proposal the user did not answer yet; then `answer_to_what_waits` is `yes` or `no` when the sentence was the answer of the user to it, and the caller applies or dismisses that proposal |
 | `POST /signals/apply` | `{signals, turn?}` | applies confirmed signals; with `turn`, the Demiurge reads what was applied with the next sentence |
 | `GET /demiurge/conversation`, `DELETE /demiurge/conversation` | | the turns with the Demiurge; forget them |
 | `POST /library/personas`, `DELETE /library/personas/<id>` | `{id?, name, description, text}` | make, change or remove a persona |
@@ -71,7 +71,7 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | `POST /library/offered-skills/<id>/accept`, `.../reject` | | put it in the library, or remove the offer |
 | `POST /spawn` | a spawn request | the `spawn` signal |
 | `POST /cells/:id/signal` | `{type, …arguments}` | one signal for that workcell |
-| `POST /signals/apply` | `{signals: […], source}` | one to twenty signals in order; answers `{results: [{ok, signal, did, result} or {ok: false, signal, error}]}` |
+| `POST /signals/apply` | `{signals: […], source}` | one to twenty signals in order; answers `{results: [{ok, signal, did, result} or {ok: false, signal, error}], report: {done, not_done, says}, follow_up?}`. After each step the program looks if the change is there, and `report` says what it saw. With `turn`, and when a part was not done, `follow_up` is one more turn of the Demiurge with a way to do it, to confirm as each proposal |
 | `POST /signals/describe` | `{signal}` | `{says, loosens}`: the sentence for a signal and whether it widens access, without applying it |
 | `POST /signals/compile` | `{text, repo_path?}` | turns a typed or spoken sentence into proposals: `{heard, proposals: [{signal, says, loosens, error?, plan?}], unclear}`. Nothing is applied |
 | `POST /approvals/:id` | `{decision, note?}` | the `decide` signal. `decision` is `allow_once`, `allow_for_task` or `deny` |

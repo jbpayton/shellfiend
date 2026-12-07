@@ -3,7 +3,7 @@ import { applyTheme, isLight, showThatTheLightHurts, themeKept } from "./themes.
 import { useSyncExternalStore } from "react";
 import {
   dropToken, get, post, repositoriesOf, socketUrl, token, whenRejected, ApiError,
-  type ApplyResult, type Approval, type Cell, type Compiled, type DiffSummary, type EventRecord, type Proposal, type RepoInfo, type RequestInLine, type TurnWithTheDemiurge, type Signal, type Snapshot, type Tell, type Urgency, type Workspace,
+  type ApplyResult, type ReportOfSteps, type Approval, type Cell, type Compiled, type DiffSummary, type EventRecord, type Proposal, type RepoInfo, type RequestInLine, type TurnWithTheDemiurge, type Signal, type Snapshot, type Tell, type Urgency, type Workspace,
 } from "./api.ts";
 
 export interface ConsoleEntry {
@@ -25,6 +25,8 @@ export interface ConsoleEntry {
   said_then?: { proposed: string[]; applied: string[] };
   error: string | null;
   results: ApplyResult[] | null;
+  /** What the program saw after it applied the steps: what is done and what is not. */
+  report?: ReportOfSteps;
 }
 export interface Toast { id: number; kind: "ok" | "bad" | "note"; text: string }
 export interface AppState {
@@ -555,8 +557,13 @@ export async function confirm(id: number): Promise<void> {
   const signals = found.proposals.filter((p, i) => found.chosen[i] && !p.error).map((p) => p.signal);
   if (!signals.length) return;
   try {
-    const { results } = await post<{ results: ApplyResult[] }>("/api/signals/apply", { signals, source: found.source === "control" ? "button" : found.source, turn: found.turn });
-    patch(id, { status: "applied", results });
+    const { results, report, follow_up } = await post<{ results: ApplyResult[]; report?: ReportOfSteps; follow_up?: Compiled }>("/api/signals/apply", { signals, source: found.source === "control" ? "button" : found.source, turn: found.turn });
+    patch(id, { status: "applied", results, report });
+    // A part was not done, and the Demiurge has a way to do it: that is a new proposal, and it waits for the user.
+    if (follow_up && (follow_up.reply || follow_up.proposals.length)) {
+      const next: ConsoleEntry = { ...entry("control", "A part of it was not done."), status: "proposed", proposals: follow_up.proposals, chosen: follow_up.proposals.map((p) => !p.error), unclear: follow_up.unclear, reply: follow_up.reply ?? follow_up.unclear ?? "", turn: follow_up.turn };
+      set((s) => ({ console: [...s.console.slice(-30), next], dockOpen: true }));
+    }
     const made = results.find((r) => r.ok && r.signal.type === "spawn");
     if (made) go("workcells");
   } catch (error) {

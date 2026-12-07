@@ -197,7 +197,7 @@ function start(element, host, full) {
     if (entry.status === "compiling") return;
     says.append(make("div", "", entry.error || entry.reply || (entry.proposals ? "" : "The Demiurge gave no answer.")));
     if (entry.status === "proposed" && entry.proposals) says.append(make("div", "waits", `It proposes ${entry.proposals === 1 ? "one change" : `${entry.proposals} changes`} and waits for you. Say “yes” to apply, or “no”.`));
-    if (entry.status === "applied") says.append(make("div", "waits", entry.not_done ? "A part of it was not done. Look at the dock." : "Done."));
+    if (entry.status === "applied") says.append(make("div", "waits", entry.report || (entry.not_done ? "A part of it was not done. Look at the dock." : "Done.")));
     if (entry.status === "dismissed") says.append(make("div", "waits", "Nothing is changed."));
   }
   function conversationChanged() {
@@ -213,7 +213,7 @@ function start(element, host, full) {
     for (const entry of all) {
       if ((entry.status !== "applied" && entry.status !== "dismissed") || ended.has(entry.id)) continue;
       ended.add(entry.id);
-      void say(entry.status === "dismissed" ? "Nothing is changed." : entry.not_done ? "A part of it was not done." : "Done.");
+      void say(entry.status === "dismissed" ? "Nothing is changed." : entry.report || (entry.not_done ? "A part of it was not done." : "Done."));
     }
     if (state === "listens" || state === "speaks" || state === "loads") return;
     setState(theDemiurgeWorks() ? "works" : "idle");

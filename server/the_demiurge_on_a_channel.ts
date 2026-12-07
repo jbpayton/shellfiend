@@ -7,6 +7,7 @@
 // A question that an agent asks the user comes to the channel too, so that the user can answer it from the phone:
 // "answer <agent>: <the answer>". It goes to each channel where the Demiurge listens and the agent is. If the agent
 // is on no such channel, it goes to the channels where the Demiurge listens and that are connected to Telegram.
+import { applyInOrderAndCheck } from "./the_demiurge_checks_what_it_did.ts";
 import { onAPostForTheDemiurge, post } from "./channels_for_agents_people_and_gateways.ts";
 import { appliedFromATurn, applySignal, compileSignal, type Proposal } from "./signals.ts";
 import { emit, onEvent } from "./store.ts";
@@ -42,12 +43,15 @@ export async function answerOnAChannel(channel: Channel, text: string): Promise<
   if (waits && YES.test(said)) {
     proposed.delete(channel.id);
     const out: string[] = [], did: string[] = [];
+    const notDone: string[] = [];
     for (const proposal of waits.proposals) {
       if (proposal.loosens) { out.push(`Not done, because it widens access: ${proposal.says}. Confirm it in the cockpit.`); continue; }
-      try { const applied = await applySignal(proposal.signal, `the channel #${channel.name}`); did.push(applied.did); out.push(`Done: ${applied.did}`); }
-      catch (error) { out.push(`Not done: ${proposal.says}. ${String((error as Error).message || error).slice(0, 300)}`); }
+      // One step at a time, in the order of the proposal, and the program looks after each one if the change is there.
+      const [result] = (await applyInOrderAndCheck([proposal.signal], `the channel #${channel.name}`)).results;
+      if (result.ok) { did.push(result.did!); out.push(`Done: ${result.did}`); }
+      else { notDone.push(`${result.did ?? proposal.says}: ${result.error}`); out.push(`Not done: ${result.did ?? proposal.says}. ${String(result.error).slice(0, 300)}`); }
     }
-    appliedFromATurn(waits.turn, did);
+    appliedFromATurn(waits.turn, did, notDone);
     return out.join("\n");
   }
   proposed.delete(channel.id);

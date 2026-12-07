@@ -622,6 +622,19 @@ other one" has a meaning. The turns are kept in the record `demiurge/conversatio
 model reads lists each agent with its limits, its result and its network profile, so it can answer questions and not
 only change things. Nothing changes without the user's confirmation, as before.
 
+**The Demiurge checks what it did.** The model writes its reply before any step is done, so the reply is not the
+report, and the model is told to write what it proposes and not that it is done. When the user confirms, the steps
+are applied in their order (`server/the_demiurge_checks_what_it_did.ts`). Each step sees what the steps before it
+changed, so "make the channel, then listen on it" is one proposal: a step that needs what an earlier step makes is
+shown as "After step 1: ..." and is checked when its turn comes. Because it cannot be said before that if such a step
+widens access, it is shown as one that does. After each step the program looks if the change is there, for the kinds
+of step where it can: a channel made or removed, the Demiurge on a channel, the agents of a spawn, a time signal set
+or removed, one agent stopped, paused or removed, one machine removed. For the other kinds, a step that ran with no
+error counts as done. The report (`report` in the answer of `POST /api/signals/apply`) is made from that by the
+program, with no model. A step that fails does not stop the ones after it. When a part was not done, the model is
+asked one time for a way to do it (`follow_up`), and what it proposes waits for the user as each proposal does. The
+check is of the state of Shellfiend: it does not say if the later work of an agent is good.
+
 **The Demiurge looks things up.** The state that the model reads with each sentence does not grow with what the
 system has: it does not list the memory stores or what is in them. When an answer needs that, the model answers
 `{"look_up": [...]}` and not `{"reply", "signals"}`. The Demiurge runs the lookups, gives the model what they found,
@@ -978,7 +991,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-07 there are 161 tests in 26 files. In the last full run all passed; in runs before it one test that uses a real model failed. The one that failed, "a spoken sentence
+2026-12-07 there are 162 tests in 26 files. In the last full run all passed; in runs before it one test that uses a real model failed. The one that failed, "a spoken sentence
 becomes a proposed spawn", depends on the answer of the local model. On 2026-12-06 it failed in two runs of six by
 itself: one time the model left out the repository that is open, so the agents got no repository. On 2026-12-04 it
 failed in one run of four: the model read "three agents" as one agent with helpers. (An earlier full run with one failure is described under "Why a minimal harness".)

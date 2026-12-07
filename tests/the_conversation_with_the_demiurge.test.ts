@@ -19,6 +19,9 @@ const { models, ensureDefaults } = await import("../server/registry.ts");
 const { get, put } = await import("../server/store.ts");
 const { compileSignal, applySignal, appliedFromATurn, conversationWithTheDemiurge, forgetTheConversationWithTheDemiurge } = await import("../server/signals.ts");
 const { savePersona, personaOfTheDemiurge, setPersonaOfTheDemiurge } = await import("../server/the_library_of_personas_and_skills.ts");
+const { applyInOrderAndCheck, reportOf } = await import("../server/the_demiurge_checks_what_it_did.ts");
+const { channels } = await import("../server/registry.ts");
+const { removeChannel } = await import("../server/channels_for_agents_people_and_gateways.ts");
 
 let server: Server;
 /** What the stand-in answers next, and the messages of each request that it got. */
@@ -92,4 +95,42 @@ test("a signal that cannot be done comes back with the reason and stops nothing,
   answers = [{ reply: "Hello.", signals: [] }];
   await compileSignal("Hello.");
   assert.deepEqual(got.at(-1)!.map((m) => m.role), ["system", "user"], "after it is forgotten, nothing from before goes to the model");
+});
+
+test("the steps of a proposal are done in their order, a step can use what an earlier step makes, and the report says what the program saw", async () => {
+  const room = (name: string) => channels.all().find((one) => one.name === name);
+  for (const name of ["check-room", "check-two"]) { const there = room(name); if (there) removeChannel(there.id); }
+  try {
+    // The second step needs the channel that the first step makes. It is not a fault of the proposal: it waits for its turn.
+    answers = [{ reply: "I propose to make the channel check-room and to listen on it.", signals: [{ type: "make_channel", name: "check-room" }, { type: "set_demiurge_on_channel", channel: "check-room", on: "true" }] }];
+    const proposed = await compileSignal("Make a channel check-room and listen on it.");
+    assert.deepEqual(proposed.proposals.map((one) => [one.error ?? "", one.after_step ?? 0]), [["", 0], ["", 1]]);
+    assert.match(proposed.proposals[1].says, /^After step 1: set demiurge on channel \(channel check-room, on true\)$/);
+    assert.equal(proposed.proposals[1].loosens, true, "it is not known yet if the step widens access, so it is shown as one that does");
+    assert.equal(room("check-room"), undefined, "nothing is made until the user confirms");
+    assert.match(got.at(-1)![0].content, /never that it is done/);
+
+    const first = await applyInOrderAndCheck(proposed.proposals.map((one) => one.signal), "console");
+    assert.deepEqual(first.results.map((one) => one.ok), [true, true]);
+    assert.equal(room("check-room")?.demiurge, true);
+    assert.deepEqual([first.report.says, first.report.not_done.length], ["Done: all 2 steps.", 0]);
+
+    // A step in the middle fails. The steps after it are tried, and the report says which one was not done and why.
+    const second = await applyInOrderAndCheck([{ type: "make_channel", name: "check-two" }, { type: "set_demiurge_on_channel", channel: "no-such-room", on: "true" }, { type: "post_on_channel", channel: "check-two", text: "The room is open." }], "console");
+    assert.deepEqual(second.results.map((one) => one.ok), [true, false, true]);
+    assert.match(second.report.says, /^2 of 3 steps are done\. Not done: set demiurge on channel \(channel no-such-room, on true\)\. The reason: there is no channel "no-such-room"/);
+    assert.equal(second.report.done.length, 2);
+
+    // The Demiurge reads what was not done with the next sentence.
+    appliedFromATurn(proposed.turn, second.report.done, second.report.not_done.map((one) => `${one.what}: ${one.why}`));
+    answers = [{ reply: "The channel no-such-room is not there.", signals: [] }];
+    await compileSignal("Why was a part not done?");
+    assert.ok(got.at(-1)!.some((message) => /they were NOT done: set demiurge on channel \(channel no-such-room, on true\): there is no channel "no-such-room"/.test(message.content)));
+
+    // A step that ran with no error counts as done only when the change is there. With one step the report is short.
+    assert.equal(reportOf([{ ok: true, signal: { type: "pause" }, did: "Pause coder" }]).says, "Done.");
+    assert.equal(reportOf([{ ok: false, signal: { type: "kill" }, did: "Stop coder", error: "The step ran with no error, but coder is still running" }]).says, "It was not done. Not done: Stop coder. The reason: The step ran with no error, but coder is still running.");
+  } finally {
+    for (const name of ["check-room", "check-two"]) { const there = room(name); if (there) removeChannel(there.id); }
+  }
 });
