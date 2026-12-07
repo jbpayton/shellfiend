@@ -836,8 +836,10 @@ textarea.input { height: auto; padding: 7px 9px; line-height: 1.45; resize: vert
   .event-line > :nth-child(n+3) { grid-column: 2; }
   .decision, .run-line { grid-template-columns: 62px minmax(0, 1fr); } .decision > :nth-child(n+3), .run-line > :nth-child(n+3) { grid-column: 2; }
   .facts > div { grid-template-columns: 96px minmax(0, 1fr); }
-  .needs-you-strip li { grid-template-columns: 8px minmax(0, 1fr) auto; row-gap: 2px; }
-  .needs-you-strip li > :nth-child(n+4) { grid-column: 2 / -1; }
+  .needs-you-strip header { flex-wrap: wrap; padding: 4px 8px 4px 10px; }
+  .needs-you-strip li { grid-template-columns: 8px minmax(0, 1fr); row-gap: 2px; }
+  .needs-you-strip li > :nth-child(n+2) { grid-column: 2; min-width: 0; }
+  .needs-you-strip .says { white-space: normal; }
   .view-head .sub { flex-basis: 100%; }
 }
 

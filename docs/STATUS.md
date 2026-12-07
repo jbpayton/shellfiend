@@ -42,7 +42,8 @@ Early software. No loud voice on this page, because this part has to be exact:
   has no control for it.
 - The pictures in the README and the tour are from real runs on small demonstration repositories. Nothing in them is drawn by
   hand. All of them but three are from one staged world: a roguelike, a browser synth, a star map and a dossier of
-  signals, built by agents on three models. The two pictures of the avatar and the picture of the MCP tools are
+  signals, built by agents on three models. That world was run two times, on 2026-12-04 and on 2026-12-07, and the
+  pictures are from the two runs. The two pictures of the avatar and the picture of the MCP tools are
   from older runs of a local model.
 
 The full design, with what was run and what was not, is in [docs/DESIGN.md](DESIGN.md). The words the product

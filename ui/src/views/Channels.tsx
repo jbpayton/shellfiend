@@ -210,7 +210,7 @@ function Telegram({ channel, snapshot }: { channel: Channel; snapshot: Snapshot 
     return (
       <Panel title="Telegram" aside={<Button small onClick={() => void signal({ type: "cancel_telegram_sign_up", channel: channel.name })}>Stop</Button>}>
         <div className="pad stack">
-          <div>Scan this code with the camera of the phone that has Telegram. Telegram opens the bot <span className="mono">@{signUp.bot}</span>. Push <b>Start</b> there.</div>
+          <div>Scan this code with the camera of the phone that has Telegram. Telegram opens the bot <span className="mono" style={{ overflowWrap: "anywhere" }}>@{signUp.bot}</span>. Push <b>Start</b> there.</div>
           <QrCode text={signUp.link} label="A code to scan with a phone. It opens the bot in Telegram and sends the code of this channel." />
           <Facts rows={[
             ["Link", <a className="mono" href={signUp.link} target="_blank" rel="noreferrer">{signUp.link}</a>],
@@ -221,7 +221,7 @@ function Telegram({ channel, snapshot }: { channel: Channel; snapshot: Snapshot 
           <div className="dim small-text">
             The chat that sends this code becomes the chat of this channel. The code is good one time.
             If Telegram shows the bot and no code goes out, type the code in the chat.
-            For a group: add the bot to the group and send <span className="mono">/start@{signUp.bot} {signUp.code}</span> there.
+            For a group: add the bot to the group and send <span className="mono" style={{ overflowWrap: "anywhere" }}>/start@{signUp.bot} {signUp.code}</span> there.
           </div>
         </div>
       </Panel>

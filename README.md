@@ -38,10 +38,11 @@ The system has four parts:
 - **You** own the boundary. Each workcell shows what it can reach, what can leave and what must ask you first, and
   you change any of that with a switch or a sentence.
 
-![The agents. One of them waits for an answer from you.](docs/pictures/the_grid_with_a_request_that_waits_for_you.png)
+![The agents. Two of them wait for you: one for a decision, one for an answer.](docs/pictures/the_grid_with_a_request_that_waits_for_you.png)
 
-*The same run as cards. `ashfall-crawler` and `voidchoir` each lead four helpers, `deadreckoner` does nothing until
-you answer it, and `signal-hunter` stays on and rests until someone calls.*
+*The same world as cards, some minutes later. `herald` waits for your decision on a request that carries a
+credential, `deadreckoner` does nothing until you answer its question, and `signal-hunter` stays on and rests until
+its next time signal.*
 
 ## What you get
 
