@@ -18,7 +18,7 @@ stops to ask you a question. The Demiurge tells you what everyone is doing.*
 Most agent tools try to make the agent behave. They scan its commands, nag you at each step, or hand it a short list
 of approved toys. Shellfiend does none of that. It builds a wall and lets the agent loose behind it.
 
-- **The agent acts.** A model, a shell and a goal. No job titles. You start it, talk to it, pause it, kill it.
+- **The agent acts.** A model, a shell and a goal. No job titles. You start it, talk to it, pause it, stop it.
 - **The workcell is where it acts.** Its own Unix user in a container, its own clones of your repositories on its own
   branches, and a boundary. Inside, the agent does what it wants. That is the point.
 - **The Demiurge stands outside.** It makes the workcells and holds the credentials. Everything that crosses a

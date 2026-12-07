@@ -60,7 +60,7 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | request | body | what it does |
 |---|---|---|
 | `POST /spawn/plan` | a spawn request | says what a spawn would create, and creates nothing |
-| `POST /signals/compile` | `{text, repo_path?}` | one turn with the Demiurge: `{heard, turn, reply, proposals, seconds}`; changes nothing |
+| `POST /signals/compile` | `{text, repo_path?, waits?}` | one turn with the Demiurge: `{heard, turn, reply, proposals, seconds, answer_to_what_waits?}`; changes nothing. `waits` is the id of the turn whose proposal the user did not answer yet; then `answer_to_what_waits` is `yes` or `no` when the sentence was the answer of the user to it, and the caller applies or dismisses that proposal |
 | `POST /signals/apply` | `{signals, turn?}` | applies confirmed signals; with `turn`, the Demiurge reads what was applied with the next sentence |
 | `GET /demiurge/conversation`, `DELETE /demiurge/conversation` | | the turns with the Demiurge; forget them |
 | `POST /library/personas`, `DELETE /library/personas/<id>` | `{id?, name, description, text}` | make, change or remove a persona |
@@ -98,7 +98,9 @@ The signals (`SIGNALS` in `server/signals.ts`; `GET /state` carries the same lis
 | signal | aimed at | arguments |
 |---|---|---|
 | `spawn` | nothing yet | a spawn request |
-| `start`, `pause`, `resume`, `kill`, `land`, `remove` | a workcell | none |
+| `start`, `pause`, `resume`, `kill` (shown to the user as "stop"), `land` | a workcell | none |
+| `remove` | a workcell | `stop_first` (optional, true: an agent at work is stopped and then removed) |
+| `pause`, `resume`, `kill`, `tell`, `remove` with `cell: "all"`, a group, or `with_those_it_stood_up` | many workcells | `except` (optional: the names of the agents that are left out) |
 | `tell` | a workcell | `text` |
 | `checkpoint` | a workcell | `label` |
 | `rollback` | a workcell | `commit` |

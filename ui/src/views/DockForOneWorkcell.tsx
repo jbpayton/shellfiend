@@ -67,7 +67,7 @@ function Said({ line, newest }: { line: Line; newest: boolean }) {
 }
 
 const whenItReadsIt = (cell: Cell): string =>
-  cell.state === "killed" ? "It was killed and reads no more messages. Fork it to continue from its last checkpoint."
+  cell.state === "killed" ? "It was stopped and reads no more messages. Fork it to continue from its last checkpoint."
     : cell.state === "running" ? "It reads this before its next step."
       : cell.state === "waiting" ? "It reads this when it gets what it waits for."
         : cell.state === "paused" ? "It is paused and reads this when it resumes."
@@ -162,7 +162,7 @@ export function DockForOneWorkcell({ cell, snapshot }: { cell: Cell; snapshot: S
         ))}
       </div>
       <div className="console-input">
-        <textarea ref={input} value={text} disabled={killed} placeholder={killed ? "This agent was killed" : `Say or type a message for ${cell.name}`} onChange={(e) => setText(e.target.value)}
+        <textarea ref={input} value={text} disabled={killed} placeholder={killed ? "This agent was stopped" : `Say or type a message for ${cell.name}`} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
         <div className="row">
           {!killed && <Talk label="Speak" title={heardGoesAtOnce ? `Speak to ${cell.name}. The agent gets the text as the Demiurge heard it` : `Speak to ${cell.name}. The text goes into the box. Push Enter or Send to send it`}

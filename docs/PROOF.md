@@ -28,7 +28,7 @@ npm test
 | A sentence makes a proposal, and nothing is created until you apply it | `tests/signals_and_spawn_plan.test.ts` |
 | An agent cannot start a helper or a different agent unless you permit it | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts`, `tests/workcells_standing_up_workcells.test.ts` |
 | An agent that an agent started has no more than that agent has | `tests/workcells_standing_up_workcells.test.ts` |
-| When you kill a captain, its helpers stop | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` |
+| When you stop a captain, its helpers stop | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` |
 | An agent that is not on a channel has no channel tool | `tests/channels_for_agents_people_and_gateways.test.ts` |
 | A tool that reaches for a host it did not declare cannot pass, whatever the reviewer says | `tests/extension_from_submission_to_call.test.ts` |
 | A deciding agent does not let source leave for a place that the goal did not name | `tests/requests_that_need_approval_and_who_decides_them.test.ts` |

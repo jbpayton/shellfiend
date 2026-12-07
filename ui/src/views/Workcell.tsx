@@ -516,8 +516,8 @@ function WorkcellsOfItsOwnPanel({ cell, snapshot }: { cell: Cell; snapshot: Snap
           </table>
         )}
         <div className="dim small-text">{where === "no"
-          ? mine.length > 0 ? "It can make no more agents. It still gets messages from the agents in the table above, and can message, pause, resume and kill them." : "If you let it start agents, it writes the goal of each one and reads only the summary of each one. Thus its own context stays short."
-          : "It writes the goal of each one and reads only its summary. Each gets the same model and no more capabilities, credentials or limits than this agent has, thus together they can use many times its limits. If you kill this agent, the Demiurge kills them too, but a pause does not pause them."}</div>
+          ? mine.length > 0 ? "It can make no more agents. It still gets messages from the agents in the table above, and can message, pause, resume and stop them." : "If you let it start agents, it writes the goal of each one and reads only the summary of each one. Thus its own context stays short."
+          : "It writes the goal of each one and reads only its summary. Each gets the same model and no more capabilities, credentials or limits than this agent has, thus together they can use many times its limits. If you stop this agent, the Demiurge stops them too, but a pause does not pause them."}</div>
       </div>
     </Panel>
   );

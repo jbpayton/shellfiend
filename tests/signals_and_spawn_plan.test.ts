@@ -166,13 +166,27 @@ test("signals that widen access are marked by the code, and network signals take
   assert.match(call.output, /not granted|denied/i);
 });
 
-test("kill, remove and the all target", async () => {
+test("stop, remove and the all target; the user reads \"stop\" for the signal kill, and a removal can stop first", async () => {
+  assert.equal(describeSignal({ type: "kill", cell: first.name }), `Stop ${first.name}`);
+  assert.match(describeSignal({ type: "kill", cell: "all" }), /^Stop every agent/);
+  // "Shut down the agents": the ones at work are stopped, and all of them leave the list.
+  assert.match(describeSignal({ type: "remove", cell: "all", stop_first: true }), /emove all \d+ agents \(.*\) and their workcells\. They leave the list\. Work that did not land is lost$/);
+  // "Everyone except <agent>" is one signal, and the agent that is left out is not in it.
+  const others = cells.all().filter((cell) => !cell.extension_id && cell.id !== first.id).length;
+  assert.match(describeSignal({ type: "remove", cell: "all", stop_first: true, except: [first.name] }), new RegExp(`emove ${others === 1 ? "the one agent" : `all ${others} agents`} except ${first.name} \\(`));
+  assert.ok(!describeSignal({ type: "remove", cell: "all", stop_first: true, except: [first.name] }).split("(")[1].split(")")[0].split(", ").includes(first.name));
+  assert.match(describeSignal({ type: "kill", cell: "all", except: first.name }), new RegExp(`^Stop every agent except ${first.name}`));
+  assert.throws(() => describeSignal({ type: "remove", cell: second.name, except: [first.name] }), /"except" goes with all agents/);
   await cellShell(second, "nohup sleep 600 >/dev/null 2>&1 &");
   assert.match((await cellShell(second, "pgrep -u $(id -u) -x sleep | wc -l")).output, /^1\n/);
   await applySignal({ type: "kill", cell: second.name });
   assert.equal(cells.get(second.id)!.state, "killed");
   assert.match((await cellShell(second, "pgrep -u $(id -u) -x sleep | wc -l")).output, /^0\n/, "every process of the workcell is gone");
-  await applySignal({ type: "remove", cell: second.id });
+  // An agent that did not end cannot be removed, but "stop first" stops it and then removes it.
+  cells.save({ ...cells.get(second.id)!, state: "waiting" });
+  await assert.rejects(applySignal({ type: "remove", cell: second.id }), /stop the agent before you remove it/);
+  assert.equal(describeSignal({ type: "remove", cell: second.id, stop_first: true }), `Stop and remove ${second.name} and its workcell. Work that did not land is lost`);
+  await applySignal({ type: "remove", cell: second.id, stop_first: true });
   assert.equal(cells.get(second.id), undefined);
   const gone = await cellShell(first, `id ${second.unix_user} 2>&1`);
   assert.match(gone.output, /no such user/);

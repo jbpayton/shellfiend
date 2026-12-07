@@ -264,7 +264,7 @@ const routes: Route[] = [
     return { results };
   }],
   ["POST", /^\/api\/signals\/describe$/, ({ body }) => ({ says: describeSignal(body.signal), loosens: loosens(body.signal) })],
-  ["POST", /^\/api\/signals\/compile$/, ({ body }) => { need(typeof body.text === "string" && body.text.trim(), "there is no text to read"); return compileSignal(body.text.trim().slice(0, 2000), typeof body.repo_path === "string" && body.repo_path ? body.repo_path : undefined); }],
+  ["POST", /^\/api\/signals\/compile$/, ({ body }) => { need(typeof body.text === "string" && body.text.trim(), "there is no text to read"); return compileSignal(body.text.trim().slice(0, 2000), typeof body.repo_path === "string" && body.repo_path ? body.repo_path : undefined, typeof body.waits === "string" ? body.waits : undefined); }],
   ["POST", /^\/api\/library\/personas$/, ({ body }) => { const saved = savePersona(body); announceChange("library", saved.id); return saved; }],
   ["DELETE", /^\/api\/library\/personas\/([\w-]+)$/, ({ params }) => { const removed = removePersona(params[0]); announceChange("library", params[0]); return removed; }],
   ["GET", /^\/api\/library\/skills\/([\w-]+)$/, ({ params }) => ({ ...findSkill(params[0]), text: textOfSkill(params[0]) })],

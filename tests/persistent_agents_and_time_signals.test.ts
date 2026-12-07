@@ -247,7 +247,7 @@ test("the user removes the agents that ended, and removes a machine with the age
   assert.equal(cells.get(ended.id), undefined);
   assert.ok(cells.get(sleeper.id), "an agent at work is not removed");
   // A machine goes with the agents that use it, and its record goes too.
-  assert.match(describeSignal({ type: "remove_machine", machine: "yard-for-removal" }), /^Remove the machine yard-for-removal, with the one agent that uses it \(yard-sleeper\) and their workcells\. 1 of them is at work and will be killed\. Work that did not land is lost$/);
+  assert.match(describeSignal({ type: "remove_machine", machine: "yard-for-removal" }), /^Remove the machine yard-for-removal, with the one agent that uses it \(yard-sleeper\) and their workcells\. 1 of them is at work and will be stopped\. Work that did not land is lost$/);
   assert.equal(loosens({ type: "remove_machine", machine: "yard-for-removal" }), false);
   await applySignal({ type: "remove_machine", machine: "yard-for-removal" });
   assert.equal(machines.get(yard.id), undefined, "the record of the machine is gone");

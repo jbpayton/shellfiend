@@ -42,9 +42,15 @@ being served and who waits. The Demiurge cuts the line, so your sentence never s
 
 ## The Demiurge, with a face
 
-Turn on the **avatar** plugin, give it a VRM file, and the Demiurge stands at the top of the dock in a red laser
+Turn on the **avatar** plugin and the Demiurge stands at the top of the dock in a red laser
 grid. While it works, it looks down and types. When the answer comes, it looks up and says it out loud, and its mouth
 follows the sound. Normal productivity software.
+
+The figure that comes with the plugin is "Demiurge Sophia" by SeraphiusNoctis, under CC BY: use it, and say who
+made it. Any other VRM file works too: give its path on the page of the plugin.
+
+Say what you want, and when the Demiurge proposes it, answer the way you would answer a person: "yeah, go ahead and do
+that" applies it, "nah, forget it" drops it.
 
 <img src="../pictures/the_avatar_of_the_demiurge_at_work_in_the_dock.png" width="371" alt="The figure at the top of the dock, with its hands on a desk of light. The label says that it works.">
 

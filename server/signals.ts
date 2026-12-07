@@ -33,6 +33,8 @@ export interface Signal {
   group?: string;
   /** With a workcell: also every workcell it stood up, and the ones those stood up. */
   with_those_it_stood_up?: boolean | string;
+  /** With "all", a group or a line, for pause, resume, kill, tell and remove: the names of the agents that are left out. */
+  except?: string[] | string;
   /** Machine id or name, for the network signals. */
   machine?: string;
   [argument: string]: unknown;
@@ -59,7 +61,7 @@ export const SIGNALS: SignalDescription[] = [
   { type: "start", target: "cell", arguments: {}, what: "start or continue the agent" },
   { type: "pause", target: "cell", arguments: {}, what: "freeze the agent and its processes" },
   { type: "resume", target: "cell", arguments: {}, what: "continue a paused agent" },
-  { type: "kill", target: "cell", arguments: {}, what: "stop the agent and kill every one of its processes" },
+  { type: "kill", target: "cell", arguments: {}, what: "stop the agent for good and end every one of its processes. The agent stays in the list, with its work, until it is removed" },
   { type: "answer_question", target: "cell", arguments: { answer: "the answer of the user, in the words of the user" }, what: "give the answer of the user to the question that this agent asked and that waits" },
   { type: "tell", target: "cell", arguments: { text: "the message" }, what: "give the agent a message from the user; an ended agent picks its work back up" },
   { type: "checkpoint", target: "cell", arguments: { label: "what this state is" }, what: "save the workspace outside the machine" },
@@ -68,7 +70,7 @@ export const SIGNALS: SignalDescription[] = [
   { type: "land", target: "cell", arguments: { repository: "optional: the name of one repository of the workcell. With no name, each repository lands, one after the other" }, what: "bring the workcell's branch into the user's repository as a branch (nothing is merged or checked out). A workcell with several repositories lands each one by itself" },
   { type: "add_repository", target: "cell", arguments: { repo_path: "the path of the repository on this computer" }, what: "give an agent one more repository in its workcell, also while it works: a clone in a folder of its own, with its own branch" },
   { type: "fork", target: "cell", arguments: { goal: "goal of the new agent", name: "optional name" }, what: "start another agent from this one's current state" },
-  { type: "remove", target: "cell", arguments: {}, what: "delete an ended agent from its machine" },
+  { type: "remove", target: "cell", arguments: { stop_first: "optional, true: also the agents that are at work. They are stopped, then removed" }, what: "delete an agent and its workcell, so that it leaves the list. Without stop_first only an agent that ended can be removed" },
   { type: "set_capability_gate", target: "cell", arguments: { capability: "capability name", gate: "free | logged | cleared | approval | never | denied" }, what: "change how a capability is gated for this agent (denied takes it away). Given to a group, it also holds for agents created in that group later" },
   { type: "set_stays", target: "cell", arguments: { stays: "true | false" }, what: "make an agent a persistent agent (true): it does not end when its work is done, it rests, and the next signal (a message, a post on a channel, a time signal) starts it again; it can then set time signals for itself and ask the user. Or make it a task agent again (false)" },
   { type: "set_time_signal", target: "cell", arguments: { text: "what the agent is told each time the signal comes, written as an instruction to the agent", name: "optional short name", every_minutes: "number: it repeats", daily_at: "HH:MM on a 24 hour clock: each day", in_minutes: "number: one time", at: "a date and time: one time", signal: "optional: the id or name of a time signal of this agent to change", on: "optional, false switches it off and true on" }, what: "set a time signal for an agent that exists: on the schedule (give exactly one of every_minutes, daily_at, in_minutes, at) the text goes to the agent like a message and starts it again if it rests. If it was due while the Demiurge was off, it comes late and says so" },
@@ -112,7 +114,7 @@ export const SIGNALS: SignalDescription[] = [
   { type: "disconnect_telegram", target: "everything", arguments: { channel: "the name of the channel" }, what: "disconnect a channel from Telegram" },
   { type: "undo_memory_change", target: "everything", arguments: { commit: "id of the change, from the memory history" }, what: "undo one change an agent or the user made to durable memory" },
   { type: "set_test_command", target: "everything", arguments: { repo_path: "the path of the repository on this computer", command: "the test command, or an empty text to take it away" }, what: "set the test command of a repository: when an agent finishes, the Demiurge runs this command in that repository and not the command that the agent chose" },
-  { type: "remove_machine", target: "everything", arguments: { machine: 'the name of the machine, or "all" for every machine' }, what: "remove a machine: kill the agents that use it, remove them and their workcells, and take the machine away. This is the only way to remove a machine" },
+  { type: "remove_machine", target: "everything", arguments: { machine: 'the name of the machine, or "all" for every machine' }, what: "remove a machine: stop the agents that use it, remove them and their workcells, and take the machine away. This is the only way to remove a machine" },
   { type: "set_network_profile", target: "machine", arguments: { profile: Object.keys(PROFILE_TEXT).join(" | ") }, what: "change what the machine can reach" },
   { type: "allow_domain", target: "machine", arguments: { domain: "host name, or *.example.com" }, what: "add a host to the machine's approved domains" },
   { type: "remove_domain", target: "machine", arguments: { domain: "host name" }, what: "remove a host from the machine's approved domains" },
@@ -157,7 +159,7 @@ function machinesAsked(reference: unknown): Machine[] {
 /** Kill the agents that use a machine, remove them and their workcells, destroy the machine and drop its record. */
 export async function removeMachineAndThoseThatUseIt(machine: Machine): Promise<string> {
   const users = () => cells.all().filter((c) => c.machine_id === machine.id);
-  for (const cell of users()) if (["running", "waiting", "paused"].includes(cell.state)) await kill(cell.id, "killed because its machine was removed");
+  for (const cell of users()) if (["running", "waiting", "paused"].includes(cell.state)) await kill(cell.id, "stopped because its machine was removed");
   if (machine.state !== "stopped") await destroyMachine(machine);
   for (const cell of users().filter((c) => !c.in_workcell_of)) if (cells.get(cell.id)) await removeCell(cell);
   for (const cell of users()) if (cells.get(cell.id)) await removeCell(cell);
@@ -174,8 +176,17 @@ const yes = (value: unknown): boolean => value === true || ["true", "yes", "1"].
 const many = (count: number, one: string): string => `${count === 1 ? "one" : count} ${one}${count === 1 ? "" : "s"}`;
 
 /** What a signal is aimed at when it can be aimed at more than one workcell. */
-type Scope = { kind: "everywhere" } | { kind: "group"; name: string } | { kind: "line"; cell: Cell } | { kind: "workcell"; cell: Cell };
+type Scope = ({ kind: "everywhere" } | { kind: "group"; name: string } | { kind: "line"; cell: Cell } | { kind: "workcell"; cell: Cell }) & { except?: Cell[] };
+/** "All except these": the agents that a signal for many agents leaves out. Only a signal that acts on agents can have it. */
 function scopeOf(signal: Signal): Scope {
+  const scope = scopeWithNoneLeftOut(signal);
+  const names = (Array.isArray(signal.except) ? signal.except : typeof signal.except === "string" && signal.except.trim() ? signal.except.split(",") : []).map((name) => String(name).trim()).filter(Boolean);
+  if (!names.length) return scope;
+  if (scope.kind === "workcell") throw new Error('"except" goes with all agents, a group, or an agent with those that it started');
+  if (!["pause", "resume", "kill", "tell", "remove"].includes(signal.type)) throw new Error(`"except" does not go with ${signal.type}`);
+  return { ...scope, except: names.map((name) => findCell(name)) };
+}
+function scopeWithNoneLeftOut(signal: Signal): Scope {
   if (signal.group !== undefined && signal.group !== null && signal.group !== "") {
     if (signal.cell && signal.cell !== "all") throw new Error("name an agent or a group, not both");
     return { kind: "group", name: groupName(signal.group) };
@@ -185,14 +196,15 @@ function scopeOf(signal: Signal): Scope {
   return yes(signal.with_those_it_stood_up) ? { kind: "line", cell } : { kind: "workcell", cell };
 }
 function workcellsIn(scope: Scope): Cell[] {
-  const real = cells.all().filter((c) => !c.extension_id);
-  return scope.kind === "everywhere" ? real : scope.kind === "group" ? real.filter((c) => c.group === scope.name) : scope.kind === "line" ? [scope.cell, ...stoodUpBy(scope.cell)] : [scope.cell];
+  const real = cells.all().filter((c) => !c.extension_id && !scope.except?.some((left) => left.id === c.id));
+  return scope.kind === "everywhere" ? real : scope.kind === "group" ? real.filter((c) => c.group === scope.name) : scope.kind === "line" ? [scope.cell, ...stoodUpBy(scope.cell)].filter((c) => !scope.except?.some((left) => left.id === c.id)) : [scope.cell];
 }
+const exceptInWords = (scope: Scope): string => scope.except?.length ? ` except ${scope.except.map((c) => c.name).join(" and ")}` : "";
 const namesOf = (list: Cell[]): string => list.length > 6 ? `${list.slice(0, 6).map((c) => c.name).join(", ")} and ${list.length - 6} more` : list.map((c) => c.name).join(", ");
 /** The workcells a scope holds right now, in words. */
 function scopeInWordsNow(scope: Scope): string {
   const list = workcellsIn(scope);
-  if (scope.kind === "everywhere") return "every agent";
+  if (scope.kind === "everywhere") return `every agent${exceptInWords(scope)}`;
   if (scope.kind === "workcell") return scope.cell.name;
   if (scope.kind === "group") return list.length ? `the ${many(list.length, "agent")} of the group ${scope.name} (${namesOf(list)})` : `the group ${scope.name}, which no agent is in yet`;
   return list.length > 1 ? `${scope.cell.name} and the ${many(list.length - 1, "agent")} that it started (${namesOf(list.slice(1))})` : `${scope.cell.name} (it started no agents so far)`;
@@ -370,7 +382,7 @@ function describeStanding(signal: Signal): string {
       const users = (machine: Machine) => cells.all().filter((c) => c.machine_id === machine.id);
       const agents = list.flatMap(users), atWork = agents.filter((c) => ["running", "waiting", "paused"].includes(c.state)).length;
       return `Remove ${list.length === 1 ? `the machine ${list[0].name}` : `${list.length} machines (${list.length > 6 ? `${list.slice(0, 6).map((m) => m.name).join(", ")} and ${list.length - 6} more` : list.map((m) => m.name).join(", ")})`}` +
-        (agents.length ? `, with the ${many(agents.length, "agent")} that use${agents.length === 1 && list.length === 1 ? "s" : ""} ${list.length === 1 ? "it" : "them"} (${namesOf(agents)}) and their workcells${atWork ? `. ${atWork} of them ${atWork === 1 ? "is" : "are"} at work and will be killed` : ""}. Work that did not land is lost` : ". No agent uses " + (list.length === 1 ? "it" : "them"));
+        (agents.length ? `, with the ${many(agents.length, "agent")} that use${agents.length === 1 && list.length === 1 ? "s" : ""} ${list.length === 1 ? "it" : "them"} (${namesOf(agents)}) and their workcells${atWork ? `. ${atWork} of them ${atWork === 1 ? "is" : "are"} at work and will be stopped` : ""}. Work that did not land is lost` : ". No agent uses " + (list.length === 1 ? "it" : "them"));
     }
     case "start_telegram_sign_up": {
       const channel = findChannel(signal.channel);
@@ -542,10 +554,11 @@ export function describeSignal(signal: Signal): string {
     if (signal.type === "tell" && !String(signal.text ?? "").trim()) throw new Error("tell needs a text");
     if (signal.type === "remove") {
       const ended = list.filter((c) => ["finished", "failed", "killed", "created"].includes(c.state)), atWork = list.length - ended.length;
-      if (!ended.length) throw new Error(atWork ? `no agent can be removed: the ${many(atWork, "agent")} did not end. Kill them first` : "there is no agent to remove");
-      return `Remove ${scope.kind === "everywhere" ? `the ${many(ended.length, "agent")} that ended` : scopeInWordsNow(scope)} (${namesOf(ended)}) and their workcells. Work that did not land is lost${atWork ? `. The ${many(atWork, "agent")} that did not end stay${atWork === 1 ? "s" : ""}` : ""}`;
+      if (yes(signal.stop_first) && list.length) return `${atWork ? `Stop the ${many(atWork, "agent")} that ${atWork === 1 ? "is" : "are"} at work, and remove` : "Remove"} ${scope.kind === "everywhere" ? (list.length === 1 ? `the one agent${exceptInWords(scope)}` : `all ${list.length} agents${exceptInWords(scope)}`) : scopeInWordsNow(scope)} (${namesOf(list)}) and their workcells. They leave the list. Work that did not land is lost`;
+      if (!ended.length) throw new Error(atWork ? `no agent can be removed: the ${many(atWork, "agent")} did not end. Stop them first` : "there is no agent to remove");
+      return `Remove ${scope.kind === "everywhere" ? `the ${many(ended.length, "agent")} that ended${exceptInWords(scope)}` : scopeInWordsNow(scope)} (${namesOf(ended)}) and their workcells. Work that did not land is lost${atWork ? `. The ${many(atWork, "agent")} that did not end stay${atWork === 1 ? "s" : ""}` : ""}`;
     }
-    return `${signal.type[0].toUpperCase()}${signal.type.slice(1)} ${scopeInWordsNow(scope)}${signal.type === "tell" ? `: "${String(signal.text)}"` : ""}`;
+    return `${signal.type === "kill" ? "Stop" : `${signal.type[0].toUpperCase()}${signal.type.slice(1)}`} ${scopeInWordsNow(scope)}${signal.type === "tell" ? `: "${String(signal.text)}"` : ""}`;
   }
   const cell = scope.cell;
   switch (signal.type) {
@@ -580,7 +593,7 @@ export function describeSignal(signal: Signal): string {
       const text = String(signal.text ?? before?.text ?? "").trim();
       if (!text) throw new Error("a time signal needs a text: what the agent is told when the signal comes");
       const off = signal.on !== undefined && !yes(signal.on);
-      return `${before ? `Change the time signal "${before.name}" of ${cell.name}` : `Set a time signal for ${cell.name}`}: ${scheduleInWords(schedule)}${off ? ", switched off" : ""}. Each time, ${cell.name} is told: "${text.slice(0, 200)}"${cell.state === "killed" ? ". This agent was killed, so the signal will not reach it" : ""}`;
+      return `${before ? `Change the time signal "${before.name}" of ${cell.name}` : `Set a time signal for ${cell.name}`}: ${scheduleInWords(schedule)}${off ? ", switched off" : ""}. Each time, ${cell.name} is told: "${text.slice(0, 200)}"${cell.state === "killed" ? ". This agent was stopped, so the signal will not reach it" : ""}`;
     }
     case "remove_time_signal": { const found = findTimeSignal(signal.signal, cell.id); return `Remove the time signal "${found.name}" of ${cell.name} (${scheduleInWords(found.schedule)})`; }
     case "set_persona": {
@@ -649,7 +662,8 @@ export function describeSignal(signal: Signal): string {
       return `Give ${cell.name} one more repository: a clone of ${path} in a folder of its own in its workcell, with a branch of its own. ${cell.name} can read all of it, and is told at its next step`;
     }
     // Removing takes the files away too. A helper has no workcell of its own, so only the agent goes.
-    case "remove": return cell.in_workcell_of ? `Remove ${cell.name}` : `Remove ${cell.name} and its workcell`;
+    case "remove": return `${yes(signal.stop_first) && ["running", "waiting", "paused"].includes(cell.state) ? "Stop and remove" : "Remove"} ${cell.name}${cell.in_workcell_of ? "" : " and its workcell"}. Work that did not land is lost`;
+    case "kill": return `Stop ${cell.name}`;
     default: return `${signal.type[0].toUpperCase()}${signal.type.slice(1)} ${cell.name}`;
   }
 }
@@ -682,7 +696,9 @@ async function applyToCell(cell: Cell, signal: Signal): Promise<unknown> {
       if (cell.in_workcell_of) throw new Error(`${cell.name} is a helper in the workcell of ${cells.get(cell.in_workcell_of)?.name ?? "a different agent"}, and the files are those of that workcell. Give this signal to ${cells.get(cell.in_workcell_of)?.name ?? "the agent that has that workcell"}.`);
       return applyToWorkspace(cell, signal);
     case "run_tests": return runTests(cell, String(signal.command));
-    case "remove": await removeCell(cell); return "removed";
+    case "remove":
+      if (yes(signal.stop_first) && ["running", "waiting", "paused"].includes(cell.state)) await kill(cell.id);
+      await removeCell(cell); return "removed";
     case "set_capability_gate": {
       const current = fresh(), name = String(signal.capability), gate = gateOf(signal.gate, true);
       if (gate === "denied") delete current.capabilities[name]; else current.capabilities[name] = gate;
@@ -907,7 +923,8 @@ export async function applySignal(signal: Signal, source = "button"): Promise<{ 
     if (signal.type === "remove") {
       // One at a time: a helper goes with the agent whose workcell it is in.
       const done: string[] = [];
-      for (const c of workcellsIn(scope).filter((one) => ["finished", "failed", "killed", "created"].includes(one.state))) {
+      if (yes(signal.stop_first)) for (const c of workcellsIn(scope)) if (["running", "waiting", "paused"].includes(cells.get(c.id)?.state ?? "")) await kill(c.id).catch(() => {});
+      for (const c of workcellsIn(scope).filter((one) => ["finished", "failed", "killed", "created"].includes(cells.get(one.id)?.state ?? ""))) {
         if (!cells.get(c.id)) continue;
         done.push(await removeCell(c).then(() => c.name, (error) => `${c.name}: ${String(error.message || error)}`));
       }
@@ -929,7 +946,14 @@ export async function applySignal(signal: Signal, source = "button"): Promise<{ 
 export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; plan?: Awaited<ReturnType<typeof planSpawn>> }
 
 /** Turn what the user typed or said into proposed signals. Nothing here is applied. */
-export async function compileSignal(text: string, openRepo?: string): Promise<{ heard: string; turn: string; proposals: Proposal[]; reply: string; unclear: string; seconds: number }> {
+/**
+ * `waits` is the id of the turn whose proposal the user did not confirm or dismiss yet, if the caller shows one. Then
+ * the model also says if this sentence is the user's yes or no to that proposal. People do not say a bare "yes":
+ * they say "yeah, go ahead and do that", so a list of words is not enough. The model decides only that; what is
+ * applied is the proposal as the user saw it.
+ */
+const MOST_SIGNALS_IN_ONE_ANSWER = 12;
+export async function compileSignal(text: string, openRepo?: string, waits?: string): Promise<{ heard: string; turn: string; proposals: Proposal[]; reply: string; unclear: string; seconds: number; answer_to_what_waits?: "yes" | "no" }> {
   const model = models.get(get<{ id: string }>("setting", "signal_model")?.id || "local") ?? models.all()[0];
   if (!model) throw new Error("no model is configured to read signals");
   const live = cells.all().filter((c) => !c.extension_id && onRunningMachine(c));
@@ -964,7 +988,7 @@ export async function compileSignal(text: string, openRepo?: string): Promise<{ 
   const aModelCostsMoney = models.all().some((m) => !theEndpointIsTheUsersOwn(m));
   const instructions = `You are the Demiurge of Shellfiend: the one outside the workcells, who makes them, holds the credentials and keeps the boundary. The user talks with you. This is a conversation, and you have what was said before.
 
-An agent is a model at work: the one that the user starts, pauses, kills and tells. A workcell is the place where an agent works: its files and its boundary. The user uses the two words loosely; take the meaning, not the word. In your reply, say "agent" for the one that acts and "workcell" only for the place. Do this also when the user says "workcell" for an agent: "kill every workcell" gets the reply "No agent runs", not "No workcell runs". In the signals below, the field "cell" takes the name of an agent. Name agents by their names, never by an id.
+An agent is a model at work: the one that the user starts, pauses, stops and tells. A workcell is the place where an agent works: its files and its boundary. The user uses the two words loosely; take the meaning, not the word. In your reply, say "agent" for the one that acts and "workcell" only for the place. Do this also when the user says "workcell" for an agent: "stop every workcell" gets the reply "No agent runs", not "No workcell runs". In the signals below, the field "cell" takes the name of an agent. Name agents by their names, never by an id.
 
 In each answer you do two things, and either can be empty:
 - "reply": what you say to the user, in one to four plain sentences. Answer a question from the state below ("what is coder doing?", "who has the web?", "how many tokens did that use?"). When you propose signals, say in one sentence what they will do. When you cannot tell what the user means, ask one short question here and propose nothing. When the user only talks to you, only reply. Do not repeat the state back when nobody asked for it.
@@ -983,7 +1007,7 @@ For several agents at once: a group is a set of agents the user named. "Put <age
 
 For tests: "the test command of <repository> is <command>", "always run <command> for the tests in <repository>", "test tide-clock with <command>" is set_test_command with the path of that repository (the repository that is open in the UI when none is named) and the command as the user gave it. "Take away the test command of <repository>" is the same with an empty command. This is different from run_tests, which runs a command one time in the workcell of one agent.
 For a question of an agent: when an agent in the list of questions waits for an answer and the user gives that answer ("tell coder: use the blue one", "answer coder: yes", or only the answer when one question waits), it is answer_question for that agent with the answer in the words of the user, and not tell. When more than one question waits and the user does not say which agent, ask.
-For removal: "remove the machine <name>", "take down the machines", "clean up the machines", "delete all machines" is remove_machine (machine "all" for every machine); it also kills and removes the agents that use those machines, so "clean up everything", "remove all agents and machines" is one remove_machine with machine "all". After a removal the cockpit shows no checkpoint of those agents: only work that landed in the repository of the user stays, so do not say that checkpoints stay. "Remove the agents that ended", "clear out the finished agents" is remove with cell "all". Never say in reply that you do, did or will do a thing for which you return no signal: when no signal exists for what the user wants, say that you cannot do it and say what the user can do in its place.
+For removal: "remove the machine <name>", "take down the machines", "clean up the machines", "delete all machines" is remove_machine (machine "all" for every machine); it also stops and removes the agents that use those machines, so "clean up everything", "remove all agents and machines" is one remove_machine with machine "all". After a removal the cockpit shows no checkpoint of those agents: only work that landed in the repository of the user stays, so do not say that checkpoints stay. "Remove the agents that ended", "clear out the finished agents" is remove with cell "all". When the user wants agents gone and does not say only the ended ones ("shut down the agents", "shut everything down", "close them all", "get rid of the agents", "clear out the agents", "I am done with these"), that is remove with stop_first true (cell "all", a group, or one agent): the agents at work are stopped and all of them leave the list. "Stop", "kill", "halt" with nothing about removal is kill: the agents stop and stay in the list. In your reply and in what you say to the user, the word for kill is "stop"; do not say "kill". For all but some ("everyone except <agent>", "all the agents other than <agent> and <agent>", "leave <agent> alone and remove the rest"): one signal with cell "all" (or the group) and except set to the list of the names that are left out, for pause, resume, kill, tell and remove. Do not return one signal for each agent. Never say in reply that you do, did or will do a thing for which you return no signal: when no signal exists for what the user wants, say that you cannot do it and say what the user can do in its place.
 
 ${aModelCostsMoney ? `For the limits of a spawn: give a limit only when the user gives one; what a model gets with no limit given is in the list of models below. One case needs a question first: the model of the spawn is a service that costs money, the work is clearly large (a full product, work of many hours, work for an agent with helpers), and the user gave no limit of tokens now or before in this conversation. Then return no spawn. Ask one question in the reply: say how many tokens the agent and its helpers get together when no limit is given, and ask if that is correct or how many they get. When the user answers, propose the spawn with that answer ("no limit" is max_tokens 0). For the user's own endpoint, and for small work, do not ask.` : `For the limits of a spawn: give a limit only when the user gives one; what a model gets with no limit given is in the list of models below.`}
 For persistent agents and time signals: a task agent does one piece of work and stops; a persistent agent stays on. "An agent that stays on", "keeps running", "watches <something>", "waits for requests", "an assistant", "a standing agent", "it should keep an eye on <something>" mean a spawn with stays true, with a name of one or two words that says who it is (names ["<name>"]) and a goal that says what it is there for, not one task; It gets a memory store of its own automatically, which it curates; add own_memory false only when the user says that it must have no memory. "Keep <agent> on", "make <agent> permanent" is set_stays. "Each morning at nine tell <agent> to …", "every 30 minutes have <agent> check …", "remind <agent> tomorrow at 3 to …" mean set_time_signal for an agent that exists, with the text written as an instruction to that agent; never a spawn, unless the user asks for a new agent each time. "Stop that reminder" is remove_time_signal, or set_time_signal with signal and on false to keep it. A time signal for the user themself does not exist: say so. "Let me talk to you on <channel>", "I want to reach you from Telegram" is set_demiurge_on_channel (make_channel first when the channel does not exist; connect_telegram needs a credential and a chat number as said below).
@@ -1000,6 +1024,11 @@ ${SIGNALS.map((s) => `- ${s.type} [${s.target === "cell" ? 'cell: agent name, or
 Answer with one JSON object and nothing else:
 {"reply": "<what you say to the user>", "signals": [{"type": "...", "cell" or "machine" or "approval": "...", ...arguments}]}${aboutThePersonaOfTheDemiurge()}`;
   const before = conversationWithTheDemiurge().slice(-TURNS_THE_DEMIURGE_READS);
+  const whatWaits = waits ? before.find((turn) => turn.id === waits && turn.says.length > 0 && !turn.applied.length) : undefined;
+  const aboutWhatWaits = whatWaits ? `\n\n[The cockpit, not the user] This proposal of yours still waits. The user did not confirm it and did not dismiss it: ${whatWaits.says.join("; ").slice(0, 1500)}
+If the user now agrees to it and asks for nothing new or different ("yes", "yeah, go ahead and do that", "sounds good, do it", "please"), answer {"reply": "<one short sentence that says what happens now>", "signals": [], "answer_to_what_waits": "yes"}. The cockpit then applies the proposal as it is; do not propose it again.
+If the user refuses it and asks for nothing else ("no", "never mind", "leave it"), answer the same way with "answer_to_what_waits": "no".
+If the user wants it changed, wants something else, or asks a question, leave "answer_to_what_waits" out and answer as usual. When you are not sure that the user agreed, leave it out and ask.` : "";
   const started = Date.now();
   let answer: Record<string, unknown>;
   try {
@@ -1010,7 +1039,7 @@ Answer with one JSON object and nothing else:
         { role: "assistant", content: JSON.stringify({ reply: turn.reply, signals: turn.signals }) },
         ...(turn.applied.length ? [{ role: "user" as const, content: `[The cockpit, not the user] The user confirmed these, and they were applied: ${turn.applied.join("; ")}` }] : []),
       ]),
-      { role: "user", content: `Current state:\n${context}\n\nThe user says:\n${text}` },
+      { role: "user", content: `Current state:\n${context}${aboutWhatWaits}\n\nThe user says:\n${text}` },
     ], { max_tokens: 1500, who: "the Demiurge", first: true });
   } catch (error) {
     emit("demiurge.heard", `The Demiurge could not answer "${text.slice(0, 120)}": ${String((error as Error).message).slice(0, 200)}`, {}, { heard: text, seconds: Math.round((Date.now() - started) / 100) / 10 });
@@ -1018,7 +1047,11 @@ Answer with one JSON object and nothing else:
   }
   const proposals: Proposal[] = [];
   const defined: { id: string; name: string }[] = [];
-  for (const raw of Array.isArray(answer.signals) ? answer.signals.slice(0, 12) : []) {
+  const said = String(answer.answer_to_what_waits ?? "").toLowerCase();
+  const answerToWhatWaits = whatWaits && (said === "yes" || said === "no") ? said : undefined;
+  // A yes or a no applies or dismisses what waits. Signals that come with it are not a second proposal.
+  const signalsOfTheAnswer = Array.isArray(answer.signals) && !answerToWhatWaits ? answer.signals : [];
+  for (const raw of signalsOfTheAnswer.slice(0, MOST_SIGNALS_IN_ONE_ANSWER)) {
     if (!raw || typeof raw !== "object" || typeof (raw as Signal).type !== "string") continue;
     const signal = raw as Signal;
     try {
@@ -1037,13 +1070,15 @@ Answer with one JSON object and nothing else:
     }
     catch (error) { proposals.push({ signal, says: "", loosens: false, error: String((error as Error).message) }); }
   }
+  // More than the cockpit shows in one answer: the user is told, so that a part is not taken for the whole.
+  if (signalsOfTheAnswer.length > MOST_SIGNALS_IN_ONE_ANSWER) proposals.push({ signal: { type: "more" }, says: "", loosens: false, error: `The Demiurge wanted ${signalsOfTheAnswer.length} changes in one answer, and only the first ${MOST_SIGNALS_IN_ONE_ANSWER} are here. Ask for the rest in a second sentence, or ask for all of them at one time ("all agents except …")` });
   const reply = String(answer.reply ?? answer.unclear ?? "").trim().slice(0, 2000);
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const turn: TurnWithTheDemiurge = { id: `t_${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, at: new Date().toISOString(), heard: text, reply, signals: proposals.filter((p) => !p.error).map((p) => p.signal), says: proposals.map((p) => p.says || String(p.signal.type)), applied: [], seconds };
   put("demiurge", "conversation", { turns: [...conversationWithTheDemiurge(), turn].slice(-TURNS_THE_DEMIURGE_KEEPS) });
   emit("demiurge.heard", `The user said to the Demiurge: "${text.slice(0, 160)}". It answered in ${seconds} s with ${proposals.length} proposed signal${proposals.length === 1 ? "" : "s"}${reply ? `: ${reply.slice(0, 200)}` : ""}`, {}, { heard: text, reply, seconds, proposed: turn.says });
   // "unclear" is the reply when there is no signal: the name that older callers read.
-  return { heard: text, turn: turn.id, proposals, reply, unclear: proposals.length ? "" : reply, seconds };
+  return { heard: text, turn: turn.id, proposals, reply, unclear: proposals.length ? "" : reply, seconds, ...(answerToWhatWaits ? { answer_to_what_waits: answerToWhatWaits } : {}) };
 }
 
 /** What the Demiurge is told about its persona. It is the last thing in its instructions. Empty with no persona. Text for a model. */

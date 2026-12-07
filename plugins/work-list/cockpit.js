@@ -90,7 +90,7 @@ export function mount(root, host) {
       element("button", { type: "button", class: "run-line", style: "display:flex;gap:14px;align-items:baseline;text-align:left", onclick: () => { open = isOpen ? null : item.n; draw(); } },
         element("span", { class: "mono dim", style: "min-width:28px" }, String(item.n)),
         element("span", { style: "flex:1" }, item.text, item.waits_for.length ? element("span", { class: "dim" }, ` · waits for ${item.waits_for.join(", ")}`) : null),
-        element("span", { class: "dim" }, item.holder_name ? `${item.holder_name}${["finished", "failed", "killed", "gone"].includes(item.holder_state) ? ` (${item.holder_state === "gone" ? "removed" : item.holder_state})` : ""}` : "")),
+        element("span", { class: "dim" }, item.holder_name ? `${item.holder_name}${["finished", "failed", "killed", "gone"].includes(item.holder_state) ? ` (${item.holder_state === "gone" ? "removed" : item.holder_state === "killed" ? "stopped" : item.holder_state})` : ""}` : "")),
       isOpen && details(list, item));
   }
 
@@ -105,7 +105,7 @@ export function mount(root, host) {
         element("div", { class: "row" }, element("span", { class: "dim" }, "Move to:"), others.map((state) => button(state, () => void act(() => host.post("move", { owner: list.owner, item: item.n, to: state }), `Item ${item.n} is in "${state}"`)))));
   }
 
-  const holderOf = (item) => (item.holder_name ? `${item.holder_name}${["finished", "failed", "killed", "gone"].includes(item.holder_state) ? ` (${item.holder_state === "gone" ? "removed" : item.holder_state})` : ""}` : "");
+  const holderOf = (item) => (item.holder_name ? `${item.holder_name}${["finished", "failed", "killed", "gone"].includes(item.holder_state) ? ` (${item.holder_state === "gone" ? "removed" : item.holder_state === "killed" ? "stopped" : item.holder_state})` : ""}` : "");
 
   // A card of the board. It can be moved to a different column with the mouse; a click shows the item below the board.
   function card(list, item) {

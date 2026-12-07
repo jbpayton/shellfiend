@@ -510,13 +510,36 @@ async function loadTheConversationWithTheDemiurge(): Promise<void> {
   } catch { /* the conversation starts empty */ }
 }
 
-/** Say something to the Demiurge. It answers in words, with proposed signals, or with both. Nothing is applied here. */
+/**
+ * A yes or no, typed or said, is the answer to what the Demiurge proposed last and that still waits. A short one is
+ * known from these words with no wait. A longer one ("yeah, go ahead and do that") is for the model to know: the
+ * cockpit tells it which proposal waits, and it says if the sentence was a yes or a no to that proposal.
+ */
+const YES = /^(?:(?:yes|yeah|yep|yup|ok|okay|alright|all right|right|sure|please)[,.! ]*)*(?:(?:apply|do|confirm)(?: (?:it|that|them|this|those|all))?|go(?: ahead)?|make it so)?(?:[,. ]*please)?[.! ]*$/i;
+const NO = /^(?:no|nope|cancel|dismiss|never ?mind|(?:do not|don't)(?: do)?)(?: (?:it|that|them|this))?[.! ]*$/i;
+/** What the Demiurge proposed last, if the user did not apply or dismiss it and at least one part of it can be applied. */
+export function theProposalThatWaits(): ConsoleEntry | undefined {
+  const last = [...state.console].reverse().find((one) => one.status !== "compiling");
+  return last?.status === "proposed" && last.proposals.some((proposal, index) => last.chosen[index] && !proposal.error) ? last : undefined;
+}
+
+/**
+ * Say something to the Demiurge. It answers in words, with proposed signals, or with both. Nothing is applied here,
+ * with one exception: "yes" applies the proposal that waits, as the button does, and "no" dismisses it.
+ */
 export async function compile(text: string, source: "typed" | "voice"): Promise<void> {
+  const waits = theProposalThatWaits(), said = text.trim();
+  if (waits && /[a-z]/i.test(said) && YES.test(said)) return confirm(waits.id);
+  if (waits && NO.test(said)) return dismiss(waits.id);
   const made = entry(source, text);
   set((s) => ({ console: [...s.console.slice(-30), made], dockOpen: true }));
   try {
-    const compiled = await post<Compiled>("/api/signals/compile", { text, repo_path: state.repoPath || undefined });
+    const compiled = await post<Compiled>("/api/signals/compile", { text, repo_path: state.repoPath || undefined, waits: waits?.turn });
     patch(made.id, { status: "proposed", proposals: compiled.proposals, chosen: compiled.proposals.map((p) => !p.error), unclear: compiled.unclear, reply: compiled.reply ?? compiled.unclear ?? "", turn: compiled.turn });
+    // The model took the sentence for the user's yes or no. If the user answered the proposal with a button in the meantime, nothing more is done.
+    if (waits && compiled.answer_to_what_waits && state.console.find((one) => one.id === waits.id)?.status === "proposed") {
+      if (compiled.answer_to_what_waits === "yes") await confirm(waits.id); else dismiss(waits.id);
+    }
   } catch (error) {
     patch(made.id, { status: "failed", error: say(error) });
   }

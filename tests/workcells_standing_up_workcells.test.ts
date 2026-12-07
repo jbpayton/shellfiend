@@ -230,7 +230,7 @@ test("the count holds, other workcells are out of reach, signals work, a wait en
   assert.equal(cells.get(sleeper.id)!.state, "running");
   await kill(asking.id);
   assert.equal(cells.get(sleeper.id)!.state, "killed");
-  assert.match(cells.get(sleeper.id)!.result ?? "", /killed because strict-parent, which made it, was killed/);
+  assert.match(cells.get(sleeper.id)!.result ?? "", /stopped because strict-parent, which made it, was stopped/);
   await until(() => !isRunning(asking.id) && !isRunning(sleeper.id), 30, "both agents to stop");
 });
 

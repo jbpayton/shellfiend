@@ -171,7 +171,7 @@ export function PostureBlock({ posture }: { posture: Posture }) {
 export function GateChip({ gate }: { gate: Gate | string }) {
   return <span className={`gate gate-${gate}`} title={GATE_SAYS[gate] ?? ""}>{gate}</span>;
 }
-const STATE_WORD: Record<CellState, string> = { created: "created", running: "running", paused: "paused", waiting: "waiting", finished: "finished", failed: "failed", killed: "killed" };
+const STATE_WORD: Record<CellState, string> = { created: "created", running: "running", paused: "paused", waiting: "waiting", finished: "finished", failed: "failed", killed: "stopped" };
 /** A persistent agent whose work is done is not finished: it rests until the next signal. */
 export const rests = (cell: Pick<Cell, "stays" | "state">): boolean => !!cell.stays && cell.state === "finished";
 export function StateMark({ state, stays }: { state: CellState; /** The agent is a persistent agent. */ stays?: boolean }) {

@@ -145,7 +145,7 @@ function Entry({ entry, snapshot }: { entry: ConsoleEntry; snapshot: Snapshot })
                 {chosen === 1 ? "Apply it" : `Apply ${chosen}`}{widening ? " and widen access" : ""}
               </Button>
               <Button kind="ghost" small onClick={() => dismiss(entry.id)}>Dismiss</Button>
-              <span className="console-hint">The Demiurge applies nothing until you confirm.</span>
+              <span className="console-hint">The Demiurge applies nothing until you confirm. You can also type or say “yes” or “no”.</span>
             </div>
           )}
           {entry.status === "dismissed" && <div className="dim">Dismissed. The Demiurge applied nothing.</div>}

@@ -116,7 +116,7 @@ function Detail({ machine, snapshot }: { machine: Machine; snapshot: Snapshot })
         <span className="grow" />
         {machine.extension_id
           ? <Button small icon="book" onClick={() => go("extensions", machine.extension_id!)} title="The Demiurge removes this machine when you uninstall or remove its extension">Go to its extension</Button>
-          : <Sure small kind="danger" icon="trash" sure={live.length ? `Kill ${live.length} and remove` : "Remove the machine"}
+          : <Sure small kind="danger" icon="trash" sure={live.length ? `Stop ${live.length} and remove` : "Remove the machine"}
               onConfirm={async () => { if (await attempt(() => remove(`/api/machines/${machine.id}`), `The machine ${machine.name} is removed`)) go("machines"); }}
               title="Remove the machine, the agents that use it and their workcells. Work that did not land is lost. The branches that are in your repository stay.">Remove</Sure>}
       </div>

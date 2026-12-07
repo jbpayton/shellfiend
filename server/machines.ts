@@ -151,7 +151,7 @@ getent group cells >/dev/null || groupadd cells
 
 export async function destroyMachine(machine: Machine): Promise<void> {
   for (const cell of cellsOf(machine.id)) {
-    if (!["finished", "failed", "killed"].includes(cell.state)) setCellState(cell, "killed", `${cell.name} was killed because its machine was destroyed`);
+    if (!["finished", "failed", "killed"].includes(cell.state)) setCellState(cell, "killed", `${cell.name} was stopped because its machine was destroyed`);
   }
   await docker(["rm", "-f", machine.container]);
   await detachProxy(machine.network_name);
@@ -741,10 +741,10 @@ export async function forkCell(cell: Cell, goal: string, name?: string): Promise
 
 /** Remove an ended workcell's Unix user and files from its machine, and its record. Its landed branches and events stay. */
 export async function removeCell(cell: Cell): Promise<void> {
-  if (["running", "waiting", "paused"].includes(cell.state)) throw new Error("kill the agent before you remove it");
+  if (["running", "waiting", "paused"].includes(cell.state)) throw new Error("stop the agent before you remove it");
   // The helpers of a workcell work on its files, so they go with it.
   for (const helper of helpersIn(cell)) {
-    if (["running", "waiting", "paused"].includes(helper.state)) throw new Error(`kill the helper ${helper.name} before you remove ${cell.name}`);
+    if (["running", "waiting", "paused"].includes(helper.state)) throw new Error(`stop the helper ${helper.name} before you remove ${cell.name}`);
     await removeCell(helper);
   }
   const machine = machines.get(cell.machine_id);

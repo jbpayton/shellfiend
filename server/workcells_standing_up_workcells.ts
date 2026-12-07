@@ -343,7 +343,7 @@ function whenAWorkcellThatWasStoodUpEnds(cell: Cell, how: string): void {
   // The summary always goes as a message, also to one that waits in workcell.results: an agent that reads only the
   // states in the answer of that call (with grep, or with the output thrown away) does not lose the summary.
   const text = [
-    `[from workcell ${cell.name}, which you stood up; this is not from the user] It ${how === "finished" ? "finished" : how === "failed" ? "stopped without finishing" : "was killed"}.`,
+    `[from workcell ${cell.name}, which you stood up; this is not from the user] It ${how === "finished" ? "finished" : how === "failed" ? "stopped without finishing" : "was stopped"}.`,
     cell.in_workcell_of ? "It worked on the files of your workspace, so its changes are there now." : "",
     cell.tests ? `Its tests ${cell.tests.passed === true ? "passed" : cell.tests.passed === false ? "failed" : "did not end in time"} when the control plane ran them (${cell.tests.command}).` : "",
     `Its summary:\n${(cell.result ?? "(none)").slice(0, 12000)}`,
@@ -439,7 +439,7 @@ export function registerCapabilitiesForStandingUpWorkcells(): void {
     risk: "write_local", default_gate: "logged",
     describe: (cell, args) => {
       const other = oneOfMine(cell, args.workcell), text = notTooLong(cell, requireString(args, "text", Infinity), "text");
-      if (other.state === "killed") throw new Error(`${other.name} was killed and cannot get a message. If the work is still necessary, make a different workcell.`);
+      if (other.state === "killed") throw new Error(`${other.name} was stopped and cannot get a message. If the work is still necessary, make a different workcell.`);
       if (machines.get(other.machine_id)?.state !== "running") throw new Error(`the machine of ${other.name} is not running`);
       // A workcell that ended and starts again takes a place again.
       const line = countInLine(cell);
@@ -452,7 +452,7 @@ export function registerCapabilitiesForStandingUpWorkcells(): void {
       emit("workcell.told", `${cell.name} to ${other.name}: ${text.replace(/\s+/g, " ").slice(0, 200)}`, { machine_id: other.machine_id, cell_id: other.id }, { from: cell.id, text });
       emit("workcell.told", `To ${other.name}: ${text.replace(/\s+/g, " ").slice(0, 200)}`, { machine_id: cell.machine_id, cell_id: cell.id }, { to: other.id, text });
       if (isRunning(other.id) && deliver(other.id, message)) return { workcell: other.name, delivered: "it reads this before its next step" };
-      if (cells.get(other.id)?.state === "killed") throw new Error(`${other.name} was killed`);
+      if (cells.get(other.id)?.state === "killed") throw new Error(`${other.name} was stopped`);
       startAgent(other.id, message);
       return { workcell: other.name, delivered: "It stopped, and started again with this message. Its new summary comes to you when it stops." };
     },
@@ -476,7 +476,7 @@ export function registerCapabilitiesForStandingUpWorkcells(): void {
       const by = `${cell.name}, which made it`;
       if (signal === "pause") await pause(other.id, by);
       else if (signal === "resume") await resume(other.id, by);
-      else await kill(other.id, `killed by ${by}`);
+      else await kill(other.id, `stopped by ${by}`);
       emit("workcell.signalled", `${cell.name} sent ${signal} to ${other.name}`, { machine_id: cell.machine_id, cell_id: cell.id }, { to: other.id, signal });
       return { workcell: other.name, state: cells.get(other.id)?.state };
     },

@@ -211,6 +211,25 @@ Buttons send signals directly. Typed and spoken instructions are compiled into s
 proposals, each with a sentence saying what it will do. Nothing compiled is applied until the user confirms it.
 Whether a signal widens access is decided by code (`loosens`), not by the model, and is recorded with the signal.
 
+The user confirms with the button, or says so. While a proposal waits in the dock, a sentence of the user can be the
+answer to it. People do not say a bare "yes": they say "yeah, go ahead and do that". So the cockpit tells the model
+which proposal waits (`waits` in `POST /signals/compile`), and the model says if the sentence was a yes or a no to it
+(`answer_to_what_waits`), or something new. A yes applies the proposal as the user saw it, as the button does: the
+model decides only that the user agreed, never what is applied. A no dismisses it. A bare "yes" or "no" is known from
+a short list of words with no wait (`compile` in `ui/src/store.ts`). This is the same for the dock, the Talk button
+and the avatar. On a channel a "yes" does not apply what widens access; in the cockpit it does, because the proposal
+is on the screen of the user (the user's call, 2026-12-06). The risk that stays: the model can take a sentence for a
+yes that was not one.
+
+Two words that the user reads are not the names in the API. The signal `kill` is "stop" on the screen: the agent ends
+for good and stays in the list with its work. `remove` takes an agent and its workcell out of the list. `remove` with
+`stop_first` does both: "shut down the agents" and "get rid of them" compile to that, because a user who says so wants
+the list empty (the user's call, 2026-12-06).
+
+A signal for many agents (`cell: "all"`, a group, a line) can leave some out: `except` with their names, for pause,
+resume, kill, tell and remove. "Remove everyone except signal-hunter" is one signal, not one for each agent. One
+answer of the model carries at most 12 signals; when it wanted more, the user is told that a part is missing.
+
 A `spawn` proposal carries its full plan. "Spawn three workcells to fix this failing test. Let them use public web
 docs through proxy. No secrets. No pushes." becomes one spawn signal with three goals, the public-web profile, no
 credentials and the pull request capability denied, and the user sees that environment before approving it.
@@ -258,7 +277,7 @@ What holds, whatever the agent asks for:
 - **Work moves through the host.** `with_my_work` (the default) starts the new workcell from a checkpoint of the
   parent's workspace; `fetch_work` brings commits back. Both are git bundles carried by the control plane. Homes
   stay private to their Unix users, on one machine or two.
-- **Kill reaches down, pause does not.** Killing a workcell kills what it stood up. Pausing it leaves them
+- **Stop reaches down, pause does not.** Stopping a workcell (the signal `kill`) stops what it stood up. Pausing it leaves them
   running. A parent that calls `finish` while some are still going is told so once.
 - A parent that has ended is not started again by a result arriving. The result is on its timeline.
 
@@ -357,7 +376,7 @@ enough that you watch each member, a raid is too many for that, so you watch sma
   tests, diff, usage, recent events and its controls.
 - **Raid**: one small frame per workcell (state, name, one line of what it is doing, a bar for how much of its
   tightest limit is used), grouped by repository, with a workcell and the workcells it stood up kept together.
-  Each group has its counts and "Pause these" / "Kill these". Clicking a frame puts that workcell's full card
+  Each group has its counts and "Pause these" / "Stop these". Clicking a frame puts that workcell's full card
   in a column that stays in view; double-clicking opens the workcell.
 
 Raid is the default above 8 workcells. The choice is the user's and is remembered by the browser.
@@ -378,7 +397,7 @@ way to talk to the user that skips the boundary, and a stuck agent is the one le
 | has something for you | finished | a workcell the user created finished ("finished, and its tests fail" when they do) |
 
 A workcell stood up by another workcell reports to that workcell: its finishing or failing raises nothing for
-the user, while a decision it waits on, or it going quiet or in circles, does. A killed workcell raises nothing.
+the user, while a decision it waits on, or it going quiet or in circles, does. A stopped workcell raises nothing.
 "Seen" (a button, or opening the workcell's own view in a visible cockpit) hides what can be hidden until
 something new happens. The four numbers are settings.
 
@@ -432,7 +451,7 @@ click, read, speak; the price is that a mishearing reaches the agent, and the us
 default. The other setting ("Speech waits in the box", switched from the line under the box and kept by the
 browser) puts what was heard in the box as text, to be sent with Enter or Send. Telling a workcell, or pressing "Next",
 marks what it had for the user as seen, and "Next" turns the dock to the next one that needs the user, the most
-urgent first. Pausing, killing and changing what a workcell may do stay with the buttons and with the console:
+urgent first. Pausing, stopping and changing what a workcell may do stay with the buttons and with the console:
 an order to an agent can never widen its own boundary, since it is only words to the model. The name on a card,
 or a double click, opens the workcell's own view.
 
@@ -588,7 +607,7 @@ The names of the product and of its themes are names, and they stay.
 ## Agent and workcell: the two words
 
 The product said "workcell" for the actor and for the place, and that confused its user. Since 2026-11-28 the text
-that a person reads keeps them apart. An **agent** is the one that acts: it is started, paused, killed, told, it asks,
+that a person reads keeps them apart. An **agent** is the one that acts: it is started, paused, stopped, told, it asks,
 it finishes. Each card in the cockpit is an agent. A **workcell** is the place: the files, the clone, the diff, the
 checkpoints, the boundary, the posture, the seal. A captain and its helpers are several agents in one workcell.
 Identifiers, routes, signal types, capability names and event types keep the old word (`Cell`, `#/workcells`,
@@ -690,7 +709,7 @@ the agent needs, it says so. Each of these has a test in
 - `nameForAMachine` gives a colour, a stone and a kind of machine (17,280 names), and tries again when a name is in
   use. A spawn and an agent that starts a machine give no name. A name from the user stays. An extension machine
   keeps the name of its extension.
-- The signal `remove_machine` (a name, or "all") kills the agents that use the machine, removes them and their
+- The signal `remove_machine` (a name, or "all") stops the agents that use the machine, removes them and their
   workcells, destroys the container and drops the record. The Machines page does the same. Before this, no signal
   could remove a machine: the Demiurge said that it would and proposed nothing. Its instructions now forbid a
   promise with no signal. `remove` with `cell: "all"` removes each agent that ended.
@@ -726,7 +745,7 @@ agent with the capability sets them for itself (not faster than each 5 minutes, 
 that the user set). Self-set signals are how an agent does work with no end and no plan: it decides when to look
 again, sets the signal and rests. A look each 15 seconds gives what is due. A signal that was due while the Demiurge
 was off comes one time, late, and says how late; the times that were missed are not made up for. Not given: to a
-killed or paused agent, to an agent on a machine that does not run, to an agent at its limit for the day.
+stopped or paused agent, to an agent on a machine that does not run, to an agent at its limit for the day.
 
 One persistent agent gets a memory store of its own at its spawn: a new associative store named "Memory of <name>",
 with its tools, capture and related lines, which the agent is told to curate. The request can say `own_memory: false`.
@@ -940,7 +959,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-06 there are 154 tests in 25 files. In the last full run 153 passed. The one that failed, "a spoken sentence
+2026-12-06 there are 154 tests in 25 files. In the last full run all 154 passed; in the two runs before it 153 passed. The one that failed, "a spoken sentence
 becomes a proposed spawn", depends on the answer of the local model. On 2026-12-06 it failed in two runs of six by
 itself: one time the model left out the repository that is open, so the agents got no repository. On 2026-12-04 it
 failed in one run of four: the model read "three agents" as one agent with helpers. (An earlier full run with one failure is described under "Why a minimal harness".)

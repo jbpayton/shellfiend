@@ -60,7 +60,7 @@ export function CellSignals({ cell, small = true, withoutTell, landEach, without
         {(cell.state === "created" || cell.state === "finished" || cell.state === "failed") && <Button small={small} icon="play" onClick={() => send("start")} title="Start or continue the agent">{cell.state === "created" ? "Start" : "Continue"}</Button>}
         {(cell.state === "running" || cell.state === "waiting") && <Button small={small} icon="pause" onClick={() => send("pause")} title="Pause the agent and the processes of its workcell">Pause</Button>}
         {cell.state === "paused" && <Button small={small} icon="play" onClick={() => send("resume")} title="Continue the paused agent">Resume</Button>}
-        {isLive(cell) && <Sure small={small} icon="stop" sure="Kill it" onConfirm={() => send("kill")} title="Stop the agent. Kill all processes of the workcell.">Kill</Sure>}
+        {isLive(cell) && <Sure small={small} icon="stop" sure="Stop it" onConfirm={() => send("kill")} title="Stop the agent and all processes of its workcell. It does not continue after that. The agent and its work stay in the list until you remove it.">Stop</Sure>}
         {cell.state !== "killed" && !withoutTell && <Button small={small} icon="tell" onClick={() => toggle("tell")} title="Give the agent a message">Tell</Button>}
         {repo && <Button small={small} icon="flag" onClick={() => toggle("checkpoint")} title="Save the workspace outside the machine">Checkpoint</Button>}
         {repo && <Button small={small} icon="fork" onClick={() => toggle("fork")} title="Start another agent. Its workcell starts from the state of this workcell.">Fork</Button>}
@@ -190,7 +190,7 @@ function Card({ cell, machine, sharedWith, events, files, pending, doing, stoodU
 }
 
 /** The state of a persistent agent in words. One that is finished rests. */
-const PERSISTENT_SAYS: Record<CellState, string> = { created: "not started", running: "at work", waiting: "waits for you", paused: "paused", finished: "rests", failed: "failed", killed: "killed" };
+const PERSISTENT_SAYS: Record<CellState, string> = { created: "not started", running: "at work", waiting: "waits for you", paused: "paused", finished: "rests", failed: "failed", killed: "stopped" };
 /** The time signal of an agent that is due first, or none. */
 export const nextTimeSignal = (signals: TimeSignal[] | undefined, cellId: string): TimeSignal | undefined =>
   (signals ?? []).filter((one) => one.cell === cellId && one.on && one.next_at).sort((a, b) => new Date(a.next_at!).getTime() - new Date(b.next_at!).getTime())[0];
@@ -342,7 +342,7 @@ export function GridView() {
   const frame = (cell: Cell) => <Frame key={cell.id} cell={cell} doing={doing[cell.id]} reasons={reasonsOf(cell)} picked={cell.id === pickedId}
     stoodUpBy={cell.stood_up_by ? all.find((other) => other.id === cell.stood_up_by) : undefined} onPick={() => selectCell(cell.id)} />;
   const several = (type: "pause" | "kill", members: Cell[], group: string) =>
-    signalSeveral(members.slice(0, 20).map((cell) => ({ type, cell: cell.id })), `The Demiurge ${type === "pause" ? "paused" : "killed"} ${Math.min(members.length, 20)} agents in ${group}`);
+    signalSeveral(members.slice(0, 20).map((cell) => ({ type, cell: cell.id })), `The Demiurge ${type === "pause" ? "paused" : "stopped"} ${Math.min(members.length, 20)} agents in ${group}`);
 
   return (
     <div className="view">
@@ -367,7 +367,7 @@ export function GridView() {
           <div className="segmented"><button type="button" className={only ? "" : "on"} onClick={() => setOnly(false)}>All</button><button type="button" className={only ? "on" : ""} onClick={() => setOnly(true)}>This repository</button></div>
         )}
         {live.length > 1 && <Button icon="pause" onClick={() => signal({ type: "pause", cell: "all" })} title="Pause all agents that run or wait">Pause all</Button>}
-        {live.length > 1 && <Sure icon="stop" sure={`Kill all ${live.length} agents`} onConfirm={() => signal({ type: "kill", cell: "all" })} title="Kill all agents that are not stopped. The processes of their workcells stop.">Kill all</Sure>}
+        {live.length > 1 && <Sure icon="stop" sure={`Stop all ${live.length} agents`} onConfirm={() => signal({ type: "kill", cell: "all" })} title="Stop all agents that are at work. The processes of their workcells stop.">Stop all</Sure>}
         <Button kind="primary" icon="plus" onClick={() => go("spawn")}>Spawn</Button>
       </div>
       <NeedsYou cells={shown} attention={snapshot.attention} />
@@ -398,7 +398,7 @@ export function GridView() {
                     {needing > 0 && <span className="chip wait">{needing} need{needing === 1 ? "s" : ""} you</span>}
                     <span className="grow" />
                     {liveHere.length > 1 && <Button small icon="pause" onClick={() => void several("pause", liveHere, name)} title={`Pause the ${liveHere.length} agents of ${name} that are not stopped`}>Pause these</Button>}
-                    {liveHere.length > 1 && <Sure small icon="stop" sure={`Kill these ${liveHere.length} agents`} onConfirm={() => void several("kill", liveHere, name)} title={`Kill the ${liveHere.length} agents of ${name} that are not stopped`}>Kill these</Sure>}
+                    {liveHere.length > 1 && <Sure small icon="stop" sure={`Stop these ${liveHere.length} agents`} onConfirm={() => void several("kill", liveHere, name)} title={`Stop the ${liveHere.length} agents of ${name} that are at work`}>Stop these</Sure>}
                   </header>
                   <div className="frames">
                     {inGroup.map((one) => (one.members.length > 1 ? <div key={one.top.id} className="team-frames" title={one.members.slice(1).every((cell) => cell.in_workcell_of) ? `The workcell of ${one.top.name}: ${one.top.name} and its helpers` : `${one.top.name} and the agents that it started`}>{one.members.map(frame)}</div> : frame(one.top)))}

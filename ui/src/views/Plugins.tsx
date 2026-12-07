@@ -68,7 +68,7 @@ function hostFor(id: string, rest: string[], onChange: (tell: () => void) => () 
     },
     /** The conversation of the user with the Demiurge, as the dock shows it. */
     demiurge: {
-      conversation: () => stateNow().console.map((entry) => ({ id: entry.id, at: entry.at, source: entry.source, heard: entry.heard, status: entry.status, reply: entry.reply || entry.unclear || "", proposals: entry.proposals.length, error: entry.error ?? "" })),
+      conversation: () => stateNow().console.map((entry) => ({ id: entry.id, at: entry.at, source: entry.source, heard: entry.heard, status: entry.status, reply: entry.reply || entry.unclear || "", proposals: entry.proposals.length, error: entry.error ?? "", not_done: (entry.results ?? []).filter((result) => !result.ok).length })),
       say: (text: string, source: "typed" | "voice" = "typed") => compile(text, source),
       requestsInLine: () => stateNow().requestsInLine,
       agents: () => (stateNow().snapshot?.cells ?? []).filter((cell) => !cell.extension_id).map((cell) => ({ id: cell.id, name: cell.name, state: cell.state, status_line: cell.status_line })),
@@ -137,5 +137,5 @@ export function PluginView({ id, rest }: { id: string; rest: string[] }) {
   const { place, problem } = usePartOfAPlugin(id, on, "mount", rest);
   if (!plugin) return <div className="view"><Panel><Empty title="There is no such plugin">Look at Extensions, Plugins.</Empty></Panel></div>;
   if (!on) return <div className="view"><div className="view-head"><h1>{plugin.name}</h1></div><Panel><Empty title="This plugin is off">Turn it on in Extensions, Plugins.</Empty><div className="pad"><Button onClick={() => go("extensions", "plugins")}>Open Plugins</Button></div></Panel></div>;
-  return <>{problem && <div className="view"><div className="note bad">The page of the plugin did not load: {problem}</div></div>}<div ref={place} /></>;
+  return <>{problem && <div className="view"><div className="note bad">The page of the plugin did not load: {problem}</div></div>}<div ref={place} style={{ flex: 1, minHeight: 0, overflowY: "auto" }} /></>;
 }

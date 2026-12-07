@@ -30,6 +30,7 @@ const STYLE = `
 .avatar-talk button.hears { background: #ff2b3d; color: #100; box-shadow: 0 0 24px rgba(255,40,60,.8); }
 .avatar-leave { display: none; position: absolute; left: 10px; top: 30px; z-index: 4; }
 .avatar-settings { padding: 12px var(--pad, 16px); }
+.avatar-stage .avatar-settings { display: flex !important; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; width: min(560px, calc(100% - 32px)); padding: 16px; background: #0a0003; border: 1px solid rgba(255,60,75,.45); }
 @media (max-width: 760px) {
   .avatar-full { position: fixed; inset: 0; z-index: 60; height: 100dvh; border: 0; }
   .avatar-full .avatar-leave { display: block; }
@@ -54,6 +55,7 @@ function start(element, host, full) {
   const make = (tag, className, text) => { const made = document.createElement(tag); if (className) made.className = className; if (text !== undefined) made.textContent = text; return made; };
   const stage = make("div", `avatar-stage ${full ? "avatar-full" : ""}`);
   const stateLine = make("div", "avatar-state", STATE_SAYS.loads);
+  let panelOnThePage = null;
   const controls = make("div", "avatar-controls");
   const says = make("div", "avatar-says");
   const voiceButton = make("button", "", "voice");
@@ -183,13 +185,16 @@ function start(element, host, full) {
   const theDemiurgeWorks = () => host.demiurge.conversation().some((entry) => entry.status === "compiling");
   // What was answered before this plugin started is not said again.
   const said = new Set(host.demiurge.conversation().filter((entry) => entry.status !== "compiling").map((entry) => entry.id));
+  const ended = new Set(host.demiurge.conversation().filter((entry) => entry.status === "applied" || entry.status === "dismissed").map((entry) => entry.id));
   function showTheLast(entry) {
     says.textContent = "";
     if (!entry) return;
     if (full) says.append(make("div", "heard", entry.heard));
     if (entry.status === "compiling") return;
     says.append(make("div", "", entry.error || entry.reply || (entry.proposals ? "" : "The Demiurge gave no answer.")));
-    if (entry.status === "proposed" && entry.proposals) says.append(make("div", "waits", `It proposes ${entry.proposals === 1 ? "one change" : `${entry.proposals} changes`} and waits for you. Confirm in the dock.`));
+    if (entry.status === "proposed" && entry.proposals) says.append(make("div", "waits", `It proposes ${entry.proposals === 1 ? "one change" : `${entry.proposals} changes`} and waits for you. Say “yes” to apply, or “no”.`));
+    if (entry.status === "applied") says.append(make("div", "waits", entry.not_done ? "A part of it was not done. Look at the dock." : "Done."));
+    if (entry.status === "dismissed") says.append(make("div", "waits", "Nothing is changed."));
   }
   function conversationChanged() {
     if (closed) return;
@@ -198,6 +203,13 @@ function start(element, host, full) {
     if (last && last.status !== "compiling" && !said.has(last.id)) {
       for (const entry of all) if (entry.status !== "compiling") said.add(entry.id);
       void say(last.error ? "Something went wrong." : last.reply);
+    }
+    // A proposal that the user answered with yes or no: the figure says how it ended, one time.
+    // It can be the turn before the last: "yeah, go ahead" is a turn of its own.
+    for (const entry of all) {
+      if ((entry.status !== "applied" && entry.status !== "dismissed") || ended.has(entry.id)) continue;
+      ended.add(entry.id);
+      void say(entry.status === "dismissed" ? "Nothing is changed." : entry.not_done ? "A part of it was not done." : "Done.");
     }
     if (state === "listens" || state === "speaks" || state === "loads") return;
     setState(theDemiurgeWorks() ? "works" : "idle");
@@ -260,7 +272,8 @@ function start(element, host, full) {
     talk.append(line, hold);
     stage.append(leave, talk);
     stops.push(() => { wanted = false; try { recorder?.stop(); } catch { /* it stopped already */ } });
-    element.append(settingsPanel(host, make, (changed) => { settings = changed; }));
+    panelOnThePage = settingsPanel(host, make, (changed) => { settings = changed; });
+    element.append(panelOnThePage);
   }
 
   // ---- the figure and its room -----------------------------------------------------------------------------------------
@@ -268,7 +281,12 @@ function start(element, host, full) {
     let lib, file;
     try {
       settings = await host.get("settings");
-      if (!settings.file_is_there) { problem(`There is no avatar file at ${settings.file_in_use}. Give the path of a .vrm file on the page of this plugin (Avatar, in the rail).`); return; }
+      if (!settings.file_is_there) {
+        // On the page of the plugin, the field for the file comes to the middle of the stage: there the user looks.
+        if (panelOnThePage) { panelOnThePage.prepend(make("div", "", "No figure is set. Give the path of a .vrm file on the computer that runs Shellfiend.")); stage.append(panelOnThePage); stateLine.textContent = ""; }
+        else problem("No figure is set. Push Avatar in the list on the left, and give the path of a .vrm file there.");
+        return;
+      }
       [lib, file] = await Promise.all([host.module("vendor/three_with_vrm.js"), host.file("+avatar")]);
     } catch (error) { problem(`The figure did not load: ${String(error?.message || error)}`); return; }
     if (closed) return;

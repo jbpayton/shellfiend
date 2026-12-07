@@ -133,7 +133,7 @@ export function giveTheTimeSignalsThatAreDue(at = new Date()): TimeSignal[] {
     const setBy = signal.made_by === "the user" ? "the user set it" : signal.made_by === cell.id ? "you set it for yourself" : "an agent set it";
     const message = `[time signal "${signal.name}": ${setBy}, ${scheduleInWords(signal.schedule)}. It was due at ${clock(due)}${late ? ` and comes ${lateMinutes} minutes late, because the Demiurge was off at that time. Think about whether it is still necessary, or what the delay changes` : ""}. Nobody typed this now.]\n${signal.text}`;
     let result: string;
-    if (cell.state === "killed") result = "not given: the agent was killed";
+    if (cell.state === "killed") result = "not given: the agent was stopped";
     else if (machines.get(cell.machine_id)?.state !== "running") result = "not given: the machine of the agent does not run";
     else if (cell.state === "paused") result = "not given: the agent is paused";
     else if (cell.state === "failed" && overItsDay(cell)) result = "not given: the agent is at its limit of tokens for the day";

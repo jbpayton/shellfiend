@@ -262,7 +262,7 @@ export interface SpawnPlan {
   no_own_memory?: string;
 }
 export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; plan?: SpawnPlan }
-export interface Compiled { heard: string; turn?: string; proposals: Proposal[]; reply?: string; unclear: string | null; seconds?: number }
+export interface Compiled { heard: string; turn?: string; proposals: Proposal[]; reply?: string; unclear: string | null; seconds?: number; /** The sentence was the yes or the no of the user to the proposal that waited. */ answer_to_what_waits?: "yes" | "no" }
 /** One request to a model endpoint: the one that the endpoint serves now (`served_since` is set), or one that waits in the line. */
 export interface RequestInLine { id: number; who: string; cell_id?: string; model: string; since: string; served_since: string | null; first: boolean }
 /** One sentence that the user said to the Demiurge at an earlier time, and what the Demiurge answered. */

@@ -835,7 +835,7 @@ export function tell(cellId: string, text: string): void {
   emit("signal.tell", `To ${cell.name}: ${text.slice(0, 200)}`, { machine_id: cell.machine_id, cell_id: cellId }, { text });
   const run = runs.get(cellId);
   if (run) { keepForTheNextStep(cellId, run, text); return; }
-  if (cell.state === "killed") throw new Error("This agent was killed. To continue from its last checkpoint, fork it.");
+  if (cell.state === "killed") throw new Error("This agent was stopped. To continue from its last checkpoint, fork it.");
   startAgent(cellId, text);
 }
 
@@ -942,7 +942,7 @@ export async function resume(cellId: string, by = "the user"): Promise<void> {
   runs.get(cellId)?.wake?.();
 }
 
-export async function kill(cellId: string, why = "killed by the user"): Promise<void> {
+export async function kill(cellId: string, why = "stopped by the user"): Promise<void> {
   const cell = cells.get(cellId);
   if (!cell) throw new Error(`There is no agent with the id ${cellId}.`);
   const run = runs.get(cellId);
@@ -952,7 +952,7 @@ export async function kill(cellId: string, why = "killed by the user"): Promise<
   if (machines.get(cell.machine_id)?.state === "running") await signalCellProcesses(cell, "KILL").catch(() => {});
   // What it stood up was working for it; with it gone, nobody reads their results.
   for (const other of cells.all()) {
-    if (other.stood_up_by === cellId && !["finished", "failed", "killed"].includes(other.state)) await kill(other.id, `killed because ${cell.name}, which made it, was killed`);
+    if (other.stood_up_by === cellId && !["finished", "failed", "killed"].includes(other.state)) await kill(other.id, `stopped because ${cell.name}, which made it, was stopped`);
   }
 }
 

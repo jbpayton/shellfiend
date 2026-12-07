@@ -57,7 +57,7 @@ export default function start(host) {
   const holderInWords = (item) => {
     if (!item.holder) return "";
     const holder = host.agents.get(item.holder);
-    const ended = holder && ["finished", "failed", "killed"].includes(holder.state) ? `, which ${holder.state === "finished" ? "finished" : holder.state === "failed" ? "failed" : "was killed"}` : "";
+    const ended = holder && ["finished", "failed", "killed"].includes(holder.state) ? `, which ${holder.state === "finished" ? "finished" : holder.state === "failed" ? "failed" : "was stopped"}` : "";
     return `${nameOf(item.holder)}${ended}`;
   };
   /** The items that this item waits for and that are not done. An item that was taken away holds nothing back. */

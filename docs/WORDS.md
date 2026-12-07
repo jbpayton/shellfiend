@@ -90,7 +90,7 @@ name for the same thing.
 
 | Name | What it is |
 |---|---|
-| agent | The one that acts: a model at work. It is what the user sees, talks to, starts, pauses, resumes, kills and tells. An agent runs commands, uses tokens, has limits, asks, waits, finishes, fails, starts helpers and is on channels. Each card in the cockpit is an agent. |
+| agent | The one that acts: a model at work. It is what the user sees, talks to, starts, pauses, resumes, stops and tells. An agent runs commands, uses tokens, has limits, asks, waits, finishes, fails, starts helpers and is on channels. Each card in the cockpit is an agent. |
 | workcell | The place where an agent works: its files (the clone, the diff, checkpoints) and its boundary (posture, seal, network), in a machine. The user changes the boundary of a workcell, looks at its diff and removes it. A captain and its helpers are several agents in one workcell. |
 | machine | The container that one or more workcells run in. |
 | the Demiurge | The Shellfiend process on the user's computer: the thing outside the workcells that makes them, keeps the secrets, decides what crosses a boundary and records it. It replaces "the control plane", "the broker" and "Shellfiend" as the name of what acts. Write it with "the" and a capital letter. "Shellfiend" is the name of the product only. |
@@ -105,7 +105,7 @@ name for the same thing.
 | network profile | The set of rules for what a machine can reach. |
 | posture | The summary of what can leave a workcell (the words are those in `server/policy.ts`). |
 | seal | The list of what a workcell can do and what stops first. |
-| signal | One change that the user orders (pause, resume, kill, grant, and the others). |
+| signal | One change that the user orders (pause, resume, stop, grant, and the others). |
 | signal console | The field where the user types or speaks, and the signals that come from it. |
 | request that needs approval | A request that waits until you, or a deciding agent, allow or refuse it. The page is "Approvals". Do not write "held request" or "the gate holds it": a new user does not know those words. |
 | deciding agent | A model with instructions that approves or refuses requests in your place. The reviewer is the one that ships. |
@@ -133,9 +133,9 @@ name for the same thing.
 | alert | A message that Shellfiend sends out when an agent needs the user. |
 
 The verbs for what the user and the agents do also stay, one verb for one action: spawn (make and start
-agents, each in a workcell), pause, resume, kill (stop an agent and not start it again), land, attach, detach, grant, revoke,
+agents, each in a workcell), pause, resume, stop (end an agent for good; it stays in the list until it is removed; do not write "kill" for the user, although the signal has the name `kill` in the API), remove (the agent and its workcell leave the list), land, attach, detach, grant, revoke,
 allow, deny, store (a credential), remove, put back (a memory store). The states of an agent stay: created,
-running, paused, waiting, finished, failed, killed.
+running, paused, waiting, finished, failed, stopped (the state `killed` in the API).
 
 ## Examples
 
