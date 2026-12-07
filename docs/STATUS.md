@@ -10,7 +10,12 @@ Early software. No loud voice on this page, because this part has to be exact:
   with four helpers on each did a small piece of work from start to diff, with prompt caching, and the Demiurge
   answered on both. Work of many hours on a hosted service is not tried. Gateways are tested against stand-in
   servers only.
-- The Telegram gateway is tested against a stand-in server only, not against Telegram.
+- The Telegram gateway is tested against a stand-in server only, not against Telegram. That is also true for the rule
+  that only one person in a group counts as you.
+- The network boundary has tests that are written as attacks: names that carry data, a name that changes its
+  address, sends with no declared size, hidden WebSockets, raw tunnels. They run with a real machine and the real
+  proxy against stand-in servers and a stand-in resolver on the same computer. Six of them got through when they
+  were written, and those ways are closed ([proof](PROOF.md)). No person from outside has attacked it.
 - With Docker Compose, one agent did one piece of work from start to diff. The two speech servers ran from their
   image. The associative memory store is not in the Compose file.
 - The associative memory store installs its engine from a different repository.

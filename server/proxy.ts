@@ -26,6 +26,8 @@ export async function ensureProxy(): Promise<void> {
   await dockerOk([
     "run", "-d", "--name", PROXY_CONTAINER, "--restart", "unless-stopped", "--user", `${uid}:${gid}`,
     "--label", "shellfiend=proxy", "-e", "HOME=/tmp", "--add-host", "host.docker.internal:host-gateway",
+    // The resolver that the proxy asks. Without the setting it is the resolver that Docker gives each container.
+    ...(process.env.SHELLFIEND_PROXY_DNS ? ["--dns", process.env.SHELLFIEND_PROXY_DNS] : []),
     "-v", `${join(DATA_DIR, "ca")}:/ca`, "-v", `${join(DATA_DIR, "run")}:/run/shellfiend`, PROXY_IMAGE,
   ]);
   for (let i = 0; i < 100 && !existsSync(CA_CERT); i++) await new Promise((r) => setTimeout(r, 100));

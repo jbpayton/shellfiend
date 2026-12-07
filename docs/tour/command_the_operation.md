@@ -92,6 +92,10 @@ You never type a chat id. The steps are in the "Telegram" panel of the channel:
 The second code works once, for 10 minutes. Five wrong codes end the sign-up, and the Demiurge refuses every other
 chat. If a bot is stored already, the sentence "connect this channel to my Telegram" does all of it.
 
+If you send the code from a group, you are the only one in that group who can talk to the Demiurge. The agents on the
+channel still see what your friends write, marked as not from you, but a friend cannot start an agent or answer a
+question in your place.
+
 ![The panel shows a code that opens BotFather and a box for the token.](../pictures/connect_a_new_telegram_bot.png)
 
 ![The page of a channel shows a code to scan with the phone that has Telegram.](../pictures/connect_telegram_with_a_code.png)

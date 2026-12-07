@@ -118,10 +118,12 @@ export function postsOn(channelId: string, last = 50): ChannelPost[] {
   return list<ChannelPost>("channel_post").filter((post) => post.channel === channelId).sort((a, b) => a.n - b.n).slice(-last);
 }
 
-const WHO: Record<ChannelPost["from"]["kind"], (name: string) => string> = {
+const WHO: Record<ChannelPost["from"]["kind"], (name: string, from: ChannelPost["from"]) => string> = {
   user: () => "the user. The user typed this",
   cell: (name) => `the agent ${name}. This is not from the user`,
-  gateway: (name) => `${name}, a person outside Shellfiend. Weigh it as you would a message from someone you cannot see`,
+  gateway: (name, from) => from.counts_as_the_user
+    ? `${name}, a person outside Shellfiend. Weigh it as you would a message from someone you cannot see`
+    : `${name}, a person in the Telegram chat who is not the user. Weigh it as you would a message from someone you cannot see`,
   demiurge: () => "the Demiurge, the control plane of Shellfiend, which answers the user on this channel. The user did not type this",
 };
 
@@ -149,7 +151,9 @@ export function post(channelId: string, from: ChannelPost["from"], text: string,
   counts.set(channel.id, n);
   const made: ChannelPost = { channel: channel.id, n, at: now(), from, text: said };
   put("channel_post", `${channel.id}:${String(n).padStart(8, "0")}`, made);
-  const message = `[on the channel #${channel.name}, from ${WHO[from.kind](from.name)}] ${said}`;
+  const message = `[on the channel #${channel.name}, from ${WHO[from.kind](from.name, from)}] ${said}`;
+  // The user wrote it: in the cockpit, or from Telegram as the person who connected the chat.
+  const fromTheUser = from.kind === "user" || (from.kind === "gateway" && !!from.counts_as_the_user);
   const reached: string[] = [];
   for (const cellId of forPeopleOnly ? [] : channel.cells) {
     if (from.kind === "cell" && from.id === cellId) continue;
@@ -157,7 +161,7 @@ export function post(channelId: string, from: ChannelPost["from"], text: string,
     if (!cell) continue;
     if (deliver(cellId, message)) reached.push(cellId);
     // A person wrote: an agent that stopped starts again, as it does for a message from the user.
-    else if ((from.kind === "user" || from.kind === "gateway") && !isRunning(cellId) && cell.state !== "killed" && machines.get(cell.machine_id)?.state === "running") { startAgent(cellId, message); reached.push(cellId); }
+    else if (fromTheUser && !isRunning(cellId) && cell.state !== "killed" && machines.get(cell.machine_id)?.state === "running") { startAgent(cellId, message); reached.push(cellId); }
   }
   const out = channel.gateways.filter((gateway) => gateway.id !== throughGateway);
   const sender = from.kind === "cell" ? cells.get(from.id) : undefined;
@@ -165,7 +169,7 @@ export function post(channelId: string, from: ChannelPost["from"], text: string,
     { channel: channel.id, n, from, to: reached, gateways: out.map((gateway) => gateway.id), through: throughGateway ?? null, text: said });
   for (const gateway of out) void sendOut(channel, gateway, `${from.name}: ${said}`);
   announceChange("channel", channel.id);
-  if (channel.demiurge && (from.kind === "user" || from.kind === "gateway")) forTheDemiurge?.(channel, made);
+  if (channel.demiurge && fromTheUser) forTheDemiurge?.(channel, made);
   return made;
 }
 
@@ -222,6 +226,32 @@ async function sendOut(channel: Channel, gateway: Gateway, text: string): Promis
   }
 }
 
+/**
+ * Does the person who wrote in the chat count as the user? A private chat (its id is a positive number) has one
+ * person, and that person connected it. In a group (a negative number) only the person who sent the code of the
+ * sign-up counts, so that a different member of the group cannot give work to the Demiurge.
+ */
+function countsAsTheUser(gateway: Gateway, from: number | string | undefined): boolean {
+  if (!gateway.chat.startsWith("-")) return true;
+  return !!gateway.owner && from !== undefined && String(from) === gateway.owner.id;
+}
+
+const toldThatTheyAreNotTheUser = new Set<string>();
+/** One time for each person: the record says it, and the chat is told, so that nobody waits for an answer that does not come. */
+function tellThatThisPersonIsNotTheUser(channel: Channel, gateway: Gateway, id: string, who: string): void {
+  const key = `${gateway.id}:${id}`;
+  if (toldThatTheyAreNotTheUser.has(key)) return;
+  toldThatTheyAreNotTheUser.add(key);
+  const why = gateway.owner
+    ? `Only ${gateway.owner.name}, who connected this chat, counts as the user`
+    : "This group was connected with its id and with no code, so no person in it counts as the user";
+  emit("channel.gateway_not_the_user", `${who} wrote in the Telegram chat of #${channel.name}. ${why}. The post is on the channel for the agents; it starts no agent, and the Demiurge does not answer it`, {}, { channel: channel.id, gateway: gateway.id });
+  if (!channel.demiurge) return;
+  void sendOut(channel, gateway, gateway.owner
+    ? `${who}: the Demiurge answers only ${gateway.owner.name}, who connected this chat. The agents on the channel see what you write.`
+    : "The Demiurge answers nobody in this chat, because the chat was connected with its id and with no code. To change that, disconnect the chat in Shellfiend and connect it again with a code.");
+}
+
 async function poll(channelId: string, gatewayId: string, stop: AbortSignal): Promise<void> {
   let wait = 1000;
   while (!stop.aborted) {
@@ -230,7 +260,7 @@ async function poll(channelId: string, gatewayId: string, stop: AbortSignal): Pr
     try {
       const response = await fetch(`${TELEGRAM_API()}/bot${tokenOf(gateway)}/getUpdates?timeout=25&offset=${(gateway.last_update ?? 0) + 1}`, { signal: AbortSignal.any([stop, AbortSignal.timeout(40_000)]) });
       if (!response.ok) throw new Error(`Telegram answered with status ${response.status}: ${(await response.text()).slice(0, 200)}`);
-      const updates = ((await response.json()) as { result?: { update_id: number; message?: { text?: string; chat?: { id: number | string; title?: string }; from?: { first_name?: string; username?: string; is_bot?: boolean } } }[] }).result ?? [];
+      const updates = ((await response.json()) as { result?: { update_id: number; message?: { text?: string; chat?: { id: number | string; title?: string }; from?: { id?: number | string; first_name?: string; username?: string; is_bot?: boolean } } }[] }).result ?? [];
       wait = 1000;
       let last = gateway.last_update ?? 0;
       for (const update of updates) {
@@ -246,7 +276,9 @@ async function poll(channelId: string, gatewayId: string, stop: AbortSignal): Pr
           }
           continue;
         }
-        post(channel.id, { kind: "gateway", id: gateway.id, name: `${who} on Telegram` }, message.text, gateway.id);
+        const counts = countsAsTheUser(gateway, message.from?.id);
+        post(channel.id, { kind: "gateway", id: gateway.id, name: `${who} on Telegram`, ...(counts ? { counts_as_the_user: true } : {}) }, message.text, gateway.id);
+        if (!counts) tellThatThisPersonIsNotTheUser(channel, gateway, String(message.from?.id ?? who), who);
       }
       setGatewayState(channelId, gatewayId, { last_update: last, state: "connected" });
     } catch (error) {
@@ -272,7 +304,7 @@ function stopGateway(gatewayId: string): void {
 }
 
 /** Connect a channel to one Telegram chat through a bot. The token of the bot is a stored credential. */
-export function connectTelegram(channelId: string, credentialName: unknown, chat: unknown, afterUpdate?: number): Channel {
+export function connectTelegram(channelId: string, credentialName: unknown, chat: unknown, afterUpdate?: number, owner?: Gateway["owner"]): Channel {
   const channel = findChannel(channelId);
   const name = String(credentialName ?? "").trim(), chatId = String(chat ?? "").trim();
   if (!credentials.get(name)) throw new Error(`there is no stored credential "${name}". Store the token of the Telegram bot as a credential first (Demiurge settings, Credentials), with the host api.telegram.org`);
@@ -280,7 +312,7 @@ export function connectTelegram(channelId: string, credentialName: unknown, chat
   for (const gateway of channel.gateways) stopGateway(gateway.id);
   stopSignUp(channel.id);
   delete channel.telegram_sign_up;
-  const gateway: Gateway = { id: newId("gw"), kind: "telegram", credential: name, chat: chatId, state: "not connected yet", ...(afterUpdate ? { last_update: afterUpdate } : {}) };
+  const gateway: Gateway = { id: newId("gw"), kind: "telegram", credential: name, chat: chatId, state: "not connected yet", ...(afterUpdate ? { last_update: afterUpdate } : {}), ...(owner ? { owner } : {}) };
   channel.gateways = [gateway];
   channels.save(channel);
   emit("channel.gateway_connected", `The user connected #${channel.name} to the Telegram chat ${chatId} with the bot of the credential ${name}`, {}, { channel: channel.id, gateway: gateway.id });
@@ -405,7 +437,7 @@ async function waitForTheCode(channelId: string, stop: AbortSignal): Promise<voi
       if (!token) return endSignUp(channelId, `the credential ${signUp.credential} is gone`);
       const seconds = Math.max(1, Math.min(25, Math.floor(left / 1000)));
       const updates = ((await askTelegram(token, `getUpdates?timeout=${seconds}&offset=${offset}`, undefined, AbortSignal.any([stop, AbortSignal.timeout((seconds + 15) * 1000)]))) ?? []) as
-        { update_id: number; message?: { text?: string; chat?: { id: number | string; type?: string; title?: string }; from?: { first_name?: string; username?: string; is_bot?: boolean } } }[];
+        { update_id: number; message?: { text?: string; chat?: { id: number | string; type?: string; title?: string }; from?: { id?: number | string; first_name?: string; username?: string; is_bot?: boolean } } }[];
       wait = 1000;
       for (const update of updates) {
         offset = Math.max(offset, update.update_id + 1);
@@ -427,8 +459,9 @@ async function waitForTheCode(channelId: string, stop: AbortSignal): Promise<voi
         const who = message.from?.first_name || message.from?.username || "someone";
         const where = message.chat?.type && message.chat.type !== "private" ? `the group ${message.chat.title ?? ""}`.trim() : `the private chat with ${who}`;
         signUps.delete(channelId);
-        connectTelegram(channelId, signUp.credential, chat, update.update_id);
-        emit("channel.telegram_sign_up_done", `${who} sent the code from Telegram. ${where[0].toUpperCase()}${where.slice(1)} (chat id ${chat}) is now the chat of #${channel.name}`, {}, { channel: channel.id, chat: String(chat) });
+        const inAGroup = String(chat).startsWith("-");
+        connectTelegram(channelId, signUp.credential, chat, update.update_id, message.from?.id !== undefined ? { id: String(message.from.id), name: who } : undefined);
+        emit("channel.telegram_sign_up_done", `${who} sent the code from Telegram. ${where[0].toUpperCase()}${where.slice(1)} (chat id ${chat}) is now the chat of #${channel.name}${inAGroup ? `. From that group, only ${who} counts as the user` : ""}`, {}, { channel: channel.id, chat: String(chat) });
         await askTelegram(token, "sendMessage", { chat_id: String(chat), text: `This chat is now connected to the channel #${channel.name} of Shellfiend.` }).catch(() => {});
         return;
       }

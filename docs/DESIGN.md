@@ -133,8 +133,17 @@ the one local model. Each deciding agent has its own model setting.
 
 **Reading the web.** Decided by the machine's network profile: `none`, `localhost_only`, `approved_domains`,
 `package_registries_via_proxy`, `public_web_via_proxy`, `open_egress_guarded`. Private, loopback, link-local and
-host addresses are refused after name resolution and again on the address actually connected to, with a
-per-machine allow list for the exceptions.
+host addresses are refused after name resolution, with a per-machine allow list for the exceptions. The proxy keeps
+the answer of a lookup for 20 seconds, and each lookup of its process goes through that one place
+(`loop.getaddrinfo`), so the connection goes to the address that was checked. The check after the connection that
+was here before did nothing: the proxy software does not close a connection for an add-on at that moment. A name
+that the profile refuses is not looked up (`/proxy/name` is asked first). The proxy software is told nothing about
+when to pass a body on (`stream_large_bodies` is not set): the add-on keeps a body until the decision when it is
+small and says its size, and judges it from the headers when it is larger than 32 MB or says no size. An answer is
+always passed on as it comes, and a secret in it is replaced by a mark of the same length, also when the secret is
+cut in two by the end of a piece. A raw connection is stopped in `server_connect` and not in `tcp_start`, because
+the proxy software does not stop a raw connection that an add-on kills in `tcp_start`. A change of protocol
+(status 101) is let through only for a request that was judged as a WebSocket.
 
 **Sending.** Any request with a body, or a query string that carries data, is a send. Small sends count against a
 per-workcell upload budget (2 MB by default). A send over 64 KB, or one that crosses the budget, moves up to the
@@ -341,6 +350,12 @@ not the capability channel of `server/channel.ts`, which is the socket that the 
   reads with `getUpdates` and sends with `sendMessage`; no workcell gets the token. A message from a different chat
   is refused, and the timeline shows the id of that chat one time. `SHELLFIEND_TELEGRAM_API_URL` points the
   gateway at a stand-in.
+- Who counts as the user on a gateway: in a private chat (a positive chat id) the person of the chat. In a group (a
+  negative chat id) only the person who sent the code of the sign-up, kept as `owner` of the gateway with the id
+  that Telegram gives for the account. A post of a different member has no `counts_as_the_user`: it goes to the
+  agents that are at work, with a label that says it is not from the user, it starts no agent, and it does not go to
+  the Demiurge. The chat is told that one time for each person. A group that was connected with `connect_telegram`
+  (its id, no code) has no owner.
 - The usual way to connect a chat is a sign-up with a code (`start_telegram_sign_up`), as OpenClaw and Hermes pair a
   chat: the Demiurge asks Telegram for the name of the bot (`getMe`), makes a code of 8 letters and digits, and the
   cockpit shows the link `https://t.me/<bot>?start=<code>` as a code to scan. The chat that sends `/start <code>`
@@ -991,7 +1006,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-07 there are 162 tests in 26 files. In the last full run all passed; in runs before it one test that uses a real model failed. The one that failed, "a spoken sentence
+2026-12-07 there are 175 tests in 27 files. In the last full run 174 passed and one test that uses a real model failed, as in some runs before it. The one that failed, "a spoken sentence
 becomes a proposed spawn", depends on the answer of the local model. On 2026-12-06 it failed in two runs of six by
 itself: one time the model left out the repository that is open, so the agents got no repository. On 2026-12-04 it
 failed in one run of four: the model read "three agents" as one agent with helpers. (An earlier full run with one failure is described under "Why a minimal harness".)
@@ -999,6 +1014,7 @@ failed in one run of four: the model read "three agents" as one agent with helpe
 | file | what it shows |
 |---|---|
 | `tests/boundary.test.ts` | a machine reaches nothing but the proxy; host, LAN and metadata addresses are refused; curl, Python, Node and git work through the proxy; send metering and the upload budget; "allow for this task"; placeholder credentials; `sf` identity; the `none` profile; workcells cannot read each other's homes; work leaves as a diff, a checkpoint and a branch without touching the user's checkout |
+| `tests/attacks_on_the_network_boundary.test.ts` | written as attacks, with real machines, the real proxy, stand-in servers and a stand-in resolver (`tests/a_stand_in_dns_server.mjs`), and nothing that goes to the internet: a workcell gets no answer from a resolver; a name that the profile refuses is not looked up; DNS rebinding at the decision and at the connection; private addresses in other forms and after a redirect; a Host header with a different name; a send with no declared size, a send of 80 MB in chunks and one with a declared size, each decided before a byte goes out; 15 sends at the same moment against the budget; a WebSocket that is allowed, refused, and hidden in three ways; a server that says 101 to an ordinary request; raw tunnels with and without the profile for them, to a private address, and in a tunnel that was refused; a proxy with no Demiurge |
 | `tests/agent_run_with_local_model.test.ts` | a workcell fixes a failing test with only a bash tool, and the control plane (not the agent) confirms the tests pass |
 | `tests/agent_loop_with_a_scripted_model.test.ts` | the loop against a stand-in model that answers from a script: a finish that claims passing tests is sent back with the real output; a second finish stands with the failure recorded; a command that outlives its timeout is stopped with everything it started; a tool that does not exist is answered and not run; a conversation that outgrows the model's context loses old command output and keeps the goal and the recent turns |
 | `tests/signals_and_spawn_plan.test.ts` | a plan creates nothing; a spawn creates what its plan said; checkpoint, rollback, tests, land, kill, remove; network signals take effect at the proxy on the next request; a spoken sentence becomes a proposed spawn; "stop asking me" in plain words becomes a proposal that changes nothing until it is applied |
@@ -1089,15 +1105,20 @@ Run by hand on the local 27B, 2026-11-25:
   (`SHELLFIEND_GITHUB_GIT_URL`, `SHELLFIEND_GITHUB_API_URL`), never against GitHub.
 - The Anthropic provider in `server/agent/providers.ts` made real calls in the run of thirteen agents (see
   [STATUS](STATUS.md)). Work of many hours on a hosted service was not tried.
-- `open_egress_guarded` (raw TCP through the proxy), WebSocket gating, very large streamed uploads, and the
-  DNS-rebinding note are written and untested.
+- `open_egress_guarded` (raw TCP through the proxy), WebSocket gating, very large streamed uploads and DNS
+  rebinding have tests since 2026-12-07 (`tests/attacks_on_the_network_boundary.test.ts`), against stand-in servers
+  on the same computer. Not done: a count of the bytes in a WebSocket or a raw tunnel, a close of an open channel
+  when the profile changes, a limit of memory for the proxy.
 - Pause is `SIGSTOP` to the workcell's processes. The cgroup freezer is the better mechanism (RESEARCH.md §3.7).
 - A workcell tells the proxy who it is with a token in `Proxy-Authorization`. On a machine where workcells have
   root, one workcell can read another's token. The research recommends per-uid routing stamped by the kernel
   (RESEARCH.md §3.8). Until then: root and mutual distrust do not go on the same machine.
 - Containers drop `NET_RAW` and, without root, set `no-new-privileges`. They do not drop every capability.
 - gVisor and Kata Containers have not been tried: the setting and its check exist, and this host has runc only.
-- DNS as a way out was closed by design (an internal network with no forwarding) and not tested as an attack.
+- DNS as a way out: a workcell gets no answer from a resolver (tested), the proxy does not look up a name that the
+  profile refuses (tested), and the start refuses a Docker older than 28. The test does not record the network of
+  the host, so "no question left the computer" is shown by what came to the resolver of the test and not by a
+  capture of packets.
 - The local model serves one request at a time, so several workcells on it take turns.
 - An approval that is waiting when the control plane stops cannot be answered afterwards: on the next start it is
   marked expired. Seen on 2026-11-25, when a restart to load new code expired a request that had been waiting.
@@ -1161,6 +1182,7 @@ Run by hand on the local 27B, 2026-11-25:
 | `SHELLFIEND_PORT`, `SHELLFIEND_BIND` | where the UI and API listen | `8666`, `127.0.0.1` |
 | `SHELLFIEND_NAME_PREFIX`, `SHELLFIEND_PROXY_NAME` | container names, so a test or dev instance does not collide with the real one | `sf`, `sf-proxy` |
 | `SHELLFIEND_MACHINE_IMAGE`, `SHELLFIEND_PROXY_IMAGE` | images | `shellfiend-machine:dev`, `shellfiend-proxy:dev` |
+| `SHELLFIEND_PROXY_DNS` | the address of the resolver that the proxy asks | the resolver that Docker gives a container |
 | `SHELLFIEND_MODEL_URL`, `SHELLFIEND_MODEL` | the first configured model | the local router |
 | `SHELLFIEND_OTHER_DEVICES` | `1` opens the door for other devices at start-up, whatever the setting says | off |
 | `SHELLFIEND_LAN_ADDRESS` | the address that door listens on, if the one chosen by the route to the internet is wrong | chosen |

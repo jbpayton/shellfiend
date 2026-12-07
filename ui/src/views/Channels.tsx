@@ -177,7 +177,13 @@ function DemiurgeOnChannel({ channel }: { channel: Channel }) {
         <label className="check"><input type="checkbox" checked={!!channel.demiurge} onChange={(e) => void signal({ type: "set_demiurge_on_channel", channel: channel.name, on: e.target.checked })} />The Demiurge listens on this channel</label>
         <div className="dim small-text">
           The Demiurge answers what a person posts here. Answer “yes” to confirm what it proposes. A change that widens access is confirmed only in the cockpit.
-          {channel.gateways.length > 0 && <div style={{ marginTop: 4 }}>Each person in the Telegram chat of this channel can talk to the Demiurge.</div>}
+          {channel.gateways.map((gateway) => (
+            <div key={gateway.id} style={{ marginTop: 4 }}>
+              {!gateway.chat.startsWith("-") ? "The person of the Telegram chat of this channel can talk to the Demiurge."
+                : gateway.owner ? `From the Telegram group of this channel, only ${gateway.owner.name} can talk to the Demiurge: ${gateway.owner.name} connected the group. The agents see what the other persons write.`
+                : "The Telegram group of this channel was connected with its id and with no code, so the Demiurge answers nobody in it. To change that, disconnect the group and connect it again with a code."}
+            </div>
+          ))}
         </div>
       </div>
     </Panel>

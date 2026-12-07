@@ -71,6 +71,8 @@ export interface RequestFacts {
   query_bytes: number; body_bytes: number; content_type: string; body_sample: string;
   has_authorization: boolean; placeholder: { header: string; form: "plain" | "basic"; value: string } | null;
   websocket: boolean; outside: boolean;
+  /** The request has a body and does not say how large it is (a body in chunks). The decision comes before the body. */
+  size_not_declared?: boolean;
 }
 
 export interface RequestVerdict {
@@ -119,7 +121,7 @@ export function uploadBytesThatCountFor(machine: Machine, cell: Cell | null): nu
 export function judgeRequest(machine: Machine, cell: Cell | null, facts: RequestFacts): RequestVerdict {
   const destination = `${facts.scheme}://${facts.host}${[80, 443].includes(facts.port) ? "" : ":" + facts.port}${facts.path}`;
   // A request that carries a body sends data, whatever its method says: a GET with a file in it is not a read.
-  const reading = (SAFE_METHODS.has(facts.method) && !(facts.body_bytes > 0)) || isReadDespiteMethod(facts);
+  const reading = (SAFE_METHODS.has(facts.method) && !(facts.body_bytes > 0) && !facts.size_not_declared) || isReadDespiteMethod(facts);
   const sent = facts.body_bytes + (facts.query_bytes > 512 ? facts.query_bytes : 0);
   const base = { destination, payload_sample: facts.body_sample.slice(0, 2000) };
 
@@ -168,16 +170,20 @@ export function judgeRequest(machine: Machine, cell: Cell | null, facts: Request
   }
   const used = uploadBytesThatCountFor(machine, cell);
   const overBudget = used + sent > machine.network.upload_budget_bytes;
-  const large = sent > machine.network.large_send_bytes;
+  // A body that does not say its size is judged before it is read, so it is judged as a large one.
+  const large = sent > machine.network.large_send_bytes || !!facts.size_not_declared;
   const level = large || overBudget ? gates.web_send_large : gates.web_send_small;
-  const why = large
+  const howMuch = facts.size_not_declared ? "data of a size that is not known" : `${sent} bytes`;
+  const why = facts.size_not_declared
+    ? `The request does not say how many bytes it sends, so it is handled as a large send. The limit of this machine for a send without a review is ${machine.network.large_send_bytes} bytes. The bytes are counted while they go out.`
+    : large
     ? `It sends ${sent} bytes in one request. The limit of this machine for a send without a review is ${machine.network.large_send_bytes} bytes.`
     : overBudget
       ? `With this request, the sends of this workcell come to ${used + sent} bytes. The upload budget of the machine is ${machine.network.upload_budget_bytes} bytes.`
       : `It sends ${sent} bytes. That is in the size limit and in the upload budget.`;
   return { level, upload_bytes: sent, credential: null, refuse: null,
     crossing: {
-      key: `web.send:${facts.host}`, kind: "network", title: `Send ${sent} bytes to ${facts.host}`,
+      key: `web.send:${facts.host}`, kind: "network", title: `Send ${howMuch} to ${facts.host}`,
       explanation: `${facts.method} ${destination} with no stored credential. ${why}` + (facts.has_authorization ? " The request carries its own Authorization or Cookie header from inside the workcell." : ""),
       risk: "write_external", ...base, details: { method: facts.method, host: facts.host, body_bytes: facts.body_bytes, query_bytes: facts.query_bytes, content_type: facts.content_type, used_before: used },
     } };

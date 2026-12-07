@@ -45,7 +45,8 @@ What a machine gets:
 - **No mounts.** Not your home folder, not your repository, not the Docker socket. Files go in and out as copies.
 - **A network of its own with one neighbour: the proxy.** The network is internal and has no address on the host, so
   the host and your local network are not reachable from inside.
-- **Limits** on processes, memory and processors.
+- **Limits** on processes, memory and processors: 1024 processes, 8 GB and 4 processors for one machine, if you set
+  nothing else.
 - **No raw sockets** (`NET_RAW` is dropped). When the workcells have no root, `no-new-privileges` is set.
 
 What a machine does not get, said plainly:
@@ -73,16 +74,29 @@ Each machine has a **network profile**:
 | `approved_domains` | The hosts that you listed. |
 | `package_registries_via_proxy` | Package registries, and the hosts that you listed. |
 | `public_web_via_proxy` | The public web. This is the default. |
-| `open_egress_guarded` | The public web, and connections that are not HTTP. This path is written and not tested. |
+| `open_egress_guarded` | The public web, and connections that are not HTTP (raw tunnels). Private addresses are refused there also. |
 
 On top of the profile, each request is looked at:
 
-- **Where it goes.** The proxy resolves the name itself. Addresses of your computer, your local network and cloud
-  metadata services are refused, before the connection and again after it. You can list a private address and port
-  for a machine. The address of the Demiurge is refused always, and no setting changes that.
+- **Where it goes.** The proxy looks the name up itself, and the connection goes to the address that was checked.
+  So a name that gives a public address to the check and a private address a moment later (DNS rebinding) does not
+  get to the private address. Addresses of your computer, your local network and cloud metadata services are
+  refused, in each form that an address can be written. You can list a private address and port for a machine. The
+  address of the Demiurge is refused always, and no setting changes that. The name in the Host header of a request
+  must be the name of its destination.
+- **Which names are looked up.** A name that the profile refuses is not looked up at all, so an agent cannot put
+  data into a name and let a resolver carry it out. A machine has no resolver of its own for outside names: its
+  network sends no question out. That needs Docker 28 or later, and Shellfiend does not start with an older Docker.
+  With a profile for the public web each name is looked up, as each page can be read.
 - **Whether it reads or sends.** A GET with no body is a read. A request with a body is a send, whatever its method
   says. A send larger than 64 KB is a large send. Each workcell has a budget for small sends (2 MB by default), so
-  that a thousand small sends do not add up to one large one unseen.
+  that a thousand small sends do not add up to one large one unseen. No byte of a send goes out before its
+  decision. A send that does not say its size (a body in chunks) is judged as a large send, and its bytes are
+  counted while they go.
+- **Whether it stays HTTP.** A WebSocket is judged when it opens, as a large send, because the bytes that go
+  through it are not counted. A request that hides that it opens one is judged the same, and a server cannot change
+  an ordinary request into a channel. Bytes that are not HTTP go through only with the profile
+  `open_egress_guarded`.
 - **Who sent it.** Each workcell says its name to the proxy with a token. A request that says no name, or a wrong
   one, gets no rules of its own: it is judged as a request of every workcell of its machine together. If one of them
   has the mark of untrusted data, the request is judged with the mark, and its bytes count for all of them.
@@ -97,6 +111,12 @@ Each kind of crossing has a **gate** with one of five levels:
 | cleared | A deciding agent decides, by your instructions. If it is not sure, or fails, the request comes to you. |
 | approval | It waits until you decide. You see where it goes and the start of what it carries. |
 | never | It is refused. |
+
+An approval is for the one request that waits. The proxy keeps that request, and "allow" lets that request go and
+no other. You decide from the destination, the size and the first 4 KB of what it carries; for a send above 32 MB,
+and for a send that does not say its size, from the destination and the headers. "Allow for this task" is wider
+on purpose: after it, each request of the same kind from that workcell goes with nobody asked (for a send, the same
+host; for a capability, the same capability).
 
 A new machine reads the web and makes small sends as "logged", and large sends as "cleared".
 
@@ -241,8 +261,11 @@ that channel never go to the Demiurge; only posts of people do.
   memory store" on the Boundary tab of an agent, or the Demiurge proposes it for work on all of the memory, and the
   proposal says so. It is read-only. A note can have text in it that reads like an instruction, and a workcell is
   not marked for reading a note.
-- **Everyone in a connected Telegram chat counts as you** for what a channel permits. There is no check of who in the
-  chat is speaking. Connect a chat that only you are in.
+- **In a Telegram group, one person counts as you:** the person who sent the code when the group was connected.
+  What the other members write is a post for the agents on the channel, with a label that says it is not from you.
+  It starts no agent, and the Demiurge does not answer it. A private chat has one person, and that person counts as
+  you. A group that was connected with its id and with no code has no person who counts as you. Telegram says who
+  wrote a message, and Shellfiend believes Telegram in this.
 
 **A "yes" on a channel starts a spawn. This is a choice.** A new agent can come with credentials and a network
 profile, and in the cockpit you see the plan and confirm it. On a channel, the Demiurge says the plan in words and
@@ -342,12 +365,20 @@ The list in one place. Each line is in the text above or in the design.
 - **Prompt injection of an agent.** Not detected. After a workcell read untrusted data its sends need approval, with the
   limits that are named under "Untrusted content". For the rest it is bounded by the wall.
 - **Prompt injection of the Demiurge model** through text that agents wrote. Bounded by your confirmation.
-- **Several people in one Telegram chat.** Each of them counts as you, also for a spawn. See above.
+- **Whoever has your Telegram account** counts as you on a chat that you connected, also for a spawn. See above.
 - **A plugin or a local MCP server** that is hostile. You turned it on.
 - **A device that has the link** for other devices.
 - **Requests that wait for approval do not outlive a restart** of the Demiurge. They expire.
-- Not tested as attacks: DNS as a way out, WebSockets, very large streamed sends, and the profile
-  `open_egress_guarded`.
+- **A channel that was allowed is open until it ends.** The bytes in a WebSocket, and in a raw tunnel of
+  `open_egress_guarded`, are not counted and not read. A change of the network profile does not close a WebSocket
+  or a tunnel that is open. A stop of the agent does.
+- **The headers and the path of a request are not counted** as bytes that were sent, and with a profile for the
+  public web each name is looked up. A read can carry some data out in these. The timeline has each address.
+- **The proxy keeps in memory what waits for a decision.** A very large send that waits uses that much memory of
+  the proxy. The proxy is one process for all machines, and it has no limit of memory of its own.
+- **The tests of the network boundary run on one computer.** They see what comes to the stand-in servers and to the
+  resolver of the test. They do not record the network of the host, and they do not use a real resolver on the
+  internet.
 
 ## Where this is tested
 

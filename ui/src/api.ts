@@ -168,7 +168,7 @@ export interface WaysToBeTold {
 }
 export interface CapabilityInfo { name: string; description: string; arguments: Record<string, string>; risk: string; default_gate: GateLevel; extension_id: string | null }
 export interface SignalInfo { type: string; target: string; what: string; arguments: Record<string, string> }
-export interface Gateway { id: string; kind: "telegram"; credential: string; chat: string; state?: string }
+export interface Gateway { id: string; kind: "telegram"; credential: string; chat: string; state?: string; /** For a group: the one person who counts as the user. */ owner?: { id: string; name: string } }
 export interface ChannelPost { channel: string; n: number; at: string; from: { kind: "user" | "cell" | "gateway" | "demiurge"; id: string; name: string }; text: string }
 /** A named place where agents, the user and a gateway post messages. `team_of` is set on the channel of an agent and its helpers. */
 /** Set while a channel waits for a Telegram chat to send its code. */

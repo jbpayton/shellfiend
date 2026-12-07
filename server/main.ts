@@ -14,6 +14,7 @@ import { registerCapabilitiesForLookingIntoMemoryStores } from "./looking_into_m
 import { startChannel } from "./channel.ts";
 import { registerCapabilitiesForChannels, startGateways } from "./channels_for_agents_people_and_gateways.ts";
 import { ensureProxy } from "./proxy.ts";
+import { dockerThatIsTooOld, OLDEST_DOCKER } from "./docker.ts";
 import { reconcile } from "./machines.ts";
 import { registerCapabilitiesForTimeSignals, registerCapabilityForTellingTheUser, startTimeSignals } from "./persistent_agents_and_time_signals.ts";
 import { startTheDemiurgeOnChannels } from "./the_demiurge_on_a_channel.ts";
@@ -40,6 +41,11 @@ registerCapabilitiesForMemoryStores();
 registerCapabilitiesForLookingIntoMemoryStores();
 registerCapabilitiesForChannels();
 startCapturingForMemoryStores();
+const tooOld = await dockerThatIsTooOld();
+if (tooOld) {
+  console.error(`Shellfiend needs Docker ${OLDEST_DOCKER} or later. This computer has Docker ${tooOld}.\nWith an older Docker, a machine can get past its network boundary: its network has a gateway to this computer, and its resolver can send questions out. Install a later Docker, and start Shellfiend again.`);
+  process.exit(1);
+}
 await startPlugins();
 await startChannel();
 await ensureProxy();

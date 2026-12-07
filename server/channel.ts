@@ -28,12 +28,25 @@ function identify(body: { source?: string; user?: string; token?: string }): Cal
 
 const UNKNOWN_SOURCE = "This connection does not come from a Shellfiend machine.";
 
-// Flows that were allowed, so the response size can be counted against the right workcell.
-const flows = new Map<string, { cell_id: string | null; at: number }>();
+// Flows that were allowed, so the response size can be counted against the right workcell. `counts_what_it_sends` is for
+// a body that did not say its size: its bytes are known only when it went through, and they count for the upload budget.
+const flows = new Map<string, { cell_id: string | null; machine_id: string; counts_what_it_sends: boolean; at: number }>();
 
 type Handler = (body: any) => Promise<Record<string, unknown>> | Record<string, unknown>;
 
 const handlers: Record<string, Handler> = {
+  // Asked before the proxy looks a name up. A name that the network profile refuses is not looked up: the question to
+  // a resolver would carry the name, and with it some data, off this computer.
+  "/proxy/name": (body) => {
+    const { machine, cell } = identify(body);
+    if (!machine) return { action: "deny", reason: UNKNOWN_SOURCE };
+    // Judged as a public destination. If the name gives a private address, the request is judged again with that.
+    const verdict = hostAllowed(machine, { host: body.host, port: body.port, outside: true });
+    if (verdict.allowed) return { action: "allow" };
+    emit("network.denied", `The proxy blocked the connection from ${cell?.name ?? machine.name} to ${body.host}:${body.port}`, { machine_id: machine.id, cell_id: cell?.id }, { host: body.host, port: body.port, reason: verdict.reason, looked_up: false });
+    return { action: "deny", reason: verdict.reason };
+  },
+
   "/proxy/connect": (body) => {
     const { machine, cell } = identify(body);
     if (!machine) return { action: "deny", reason: UNKNOWN_SOURCE };
@@ -94,7 +107,7 @@ const handlers: Record<string, Handler> = {
     // What comes back goes into the workcell. From the web that is untrusted data; with a credential it is, unless the user said that the credential is trusted.
     if (!verdict.credential) for (const one of cell ? [cell] : theyAll) theWorkcellReadUntrustedData(one.id, WEB);
     else if (!verdict.credential.trusted) theWorkcellReadUntrustedData(cell?.id, `${verdict.credential.hosts[0]} (with the credential ${verdict.credential.name})`);
-    flows.set(body.flow, { cell_id: cell?.id ?? null, at: Date.now() });
+    flows.set(body.flow, { cell_id: cell?.id ?? null, machine_id: machine.id, counts_what_it_sends: !!facts.size_not_declared && !verdict.credential, at: Date.now() });
     if (flows.size > 5000) for (const [id, flow] of flows) if (Date.now() - flow.at > 600_000) flows.delete(id);
     const answer: Record<string, unknown> = { action: "allow", private_ok: reach.private_ok };
     if (verdict.credential && facts.placeholder) {
@@ -107,7 +120,7 @@ const handlers: Record<string, Handler> = {
     if (effectiveLevel !== "free" || verdict.credential) {
       const sending = crossing.kind === "credential" || crossing.risk !== "read_only";
       emit(verdict.credential ? "credential.used" : sending ? "network.send" : "network.read",
-        `${who} sent ${facts.method} to ${url}${sending ? ` (${fmtBytes(facts.body_bytes)})` : ""}${verdict.credential ? ` with the credential ${verdict.credential.name}` : ""}`, where,
+        `${who} sent ${facts.method} to ${url}${sending ? ` (${facts.size_not_declared ? "of a size that it did not say" : fmtBytes(facts.body_bytes)})` : ""}${verdict.credential ? ` with the credential ${verdict.credential.name}` : ""}`, where,
         { method: facts.method, url, body_bytes: facts.body_bytes, gate: level, by: outcome.by, flow: body.flow, ...(verdict.credential ? { credential: verdict.credential.name, capability: crossing.key } : {}) });
     }
     return answer;
@@ -118,9 +131,14 @@ const handlers: Record<string, Handler> = {
     if (!flow) return {};
     flows.delete(body.flow);
     const cell = flow.cell_id ? cells.get(flow.cell_id) : undefined;
-    if (cell && body.response_bytes) {
+    const sent = flow.counts_what_it_sends ? Number(body.sent_bytes) || 0 : 0;
+    if (cell && (body.response_bytes || sent)) {
       cell.usage.download_bytes += Number(body.response_bytes) || 0;
+      cell.usage.upload_bytes += sent;
       cells.save(cell);
+    } else if (!cell && sent) {
+      const itsMachine = machines.get(flow.machine_id);
+      if (itsMachine) { itsMachine.upload_bytes_of_no_workcell = (itsMachine.upload_bytes_of_no_workcell ?? 0) + sent; machines.save(itsMachine); }
     }
     return {};
   },
@@ -137,8 +155,12 @@ const handlers: Record<string, Handler> = {
   "/proxy/note": (body) => {
     const { machine } = identify(body);
     const text = body.kind === "rebinding"
-      ? `The proxy blocked ${body.host}. The name gave a public address first, and then the connection went to the private address ${body.address}`
-      : `A client in ${machine?.name ?? body.source} did not accept the certificate of the proxy for ${body.host || "a host with no name"}`;
+      ? `The proxy blocked ${body.host}. The name gave a public address first, and the private address ${body.address} after that`
+      : body.kind === "host_header"
+        ? `The proxy blocked a request from ${machine?.name ?? body.source} to ${body.host}: its Host header named a different host (${String(body.claimed).slice(0, 200)})`
+        : body.kind === "change_of_protocol"
+          ? `The proxy closed a connection from ${machine?.name ?? body.source} to ${body.host}: the server wanted to change it into a channel, and the request was not judged as one`
+          : `A client in ${machine?.name ?? body.source} did not accept the certificate of the proxy for ${body.host || "a host with no name"}`;
     emit(`boundary.${body.kind}`, text, { machine_id: machine?.id }, body);
     return {};
   },

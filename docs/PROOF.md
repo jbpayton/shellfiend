@@ -11,7 +11,7 @@ services, the line of requests, the lookups in the memory stores.
 npm test
 ```
 
-162 tests in 26 files. Some of the claims they prove:
+175 tests in 27 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -22,6 +22,13 @@ npm test
 | A large send waits for a decision, and small sends are counted against a budget | `tests/boundary.test.ts` |
 | Workcells on one machine cannot read the home directories of each other, when the machine gives them no root | `tests/boundary.test.ts` |
 | Your checkout is not touched until you land the work | `tests/boundary.test.ts` |
+| A name that the profile refuses is not looked up, so a name cannot carry data to a resolver; a workcell gets no answer from a resolver | `tests/attacks_on_the_network_boundary.test.ts` |
+| A name that gives a public address first and a private address after that does not get to the private address | `tests/attacks_on_the_network_boundary.test.ts` |
+| A private address is refused in each form: a number, hexadecimal, IPv6 that contains IPv4, a redirect, a Host header with a different name | `tests/attacks_on_the_network_boundary.test.ts` |
+| A send that does not say its size, and a send of 80 MB, wait for a decision before a byte goes out; 15 sends at the same moment do not pass the budget together | `tests/attacks_on_the_network_boundary.test.ts` |
+| A WebSocket waits for a decision, also when the request hides what it is; a server cannot change an ordinary request into a channel | `tests/attacks_on_the_network_boundary.test.ts` |
+| A raw tunnel carries bytes only for the profile that has it, and not to a private address | `tests/attacks_on_the_network_boundary.test.ts` |
+| A proxy that cannot ask the Demiurge refuses each request | `tests/attacks_on_the_network_boundary.test.ts` |
 | No machine can be pointed at the Demiurge, whatever its lists say (a test of the check, with no container) | `tests/the_cockpit_on_other_devices.test.ts` |
 | After a workcell read a web page, its next send to the web waits for you, and a read does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
 | A request that says no workcell gets no way around the mark or the count of bytes, and a GET that carries data is a send | `tests/a_workcell_that_read_untrusted_data.test.ts` |
@@ -34,6 +41,7 @@ npm test
 | An agent that an agent started has no more than that agent has | `tests/workcells_standing_up_workcells.test.ts` |
 | When you stop a captain, its helpers stop | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` |
 | An agent that is not on a channel has no channel tool | `tests/channels_for_agents_people_and_gateways.test.ts` |
+| In a Telegram group only the person who connected it counts as you: a different member gets no answer from the Demiurge and starts no agent | `tests/channels_for_agents_people_and_gateways.test.ts` |
 | A tool that reaches for a host it did not declare cannot pass, whatever the reviewer says | `tests/extension_from_submission_to_call.test.ts` |
 | A deciding agent does not let source leave for a place that the goal did not name | `tests/requests_that_need_approval_and_who_decides_them.test.ts` |
 | A finish that claims passing tests is checked | `tests/agent_loop_with_a_scripted_model.test.ts` |
@@ -63,5 +71,20 @@ Most tests use a scripted model, so the result does not depend on what a model a
 endpoint, and they are skipped when none answers. Two rows of the table are of that kind: the sentence that makes a
 proposal, and the deciding agent that does not let source leave. A real model does not give the same answer each
 time, so one of these can fail in a run and pass in the next.
+
+The file `tests/attacks_on_the_network_boundary.test.ts` is written as attacks: each test is something that an agent
+can try when it wants to send data out with nobody asked. When it was written, on 2026-12-07, six of its attacks got
+through the proxy as it was then. They are closed, and the tests are there so that they stay closed:
+
+- A name that changed its address at the moment of the connection got to a private address.
+- Bytes that were not HTTP went through a tunnel with each profile, and not only with `open_egress_guarded`.
+- A request that did not say `Upgrade: websocket` in the usual words opened a WebSocket and was judged as a read.
+- A Host header with a different name than the destination went through.
+- The proxy looked up a name before it asked if the profile refuses the name, so the name went to a resolver.
+- A send in chunks of 80 MB stopped in the proxy with nobody asked, and the refusal of a send that large broke the
+  connection with no reason given. It did not go out.
+
+Each of these tests goes to stand-in servers on the same computer, and the proxy of the test asks a stand-in
+resolver. None of them goes to the internet.
 
 What each of these claims means, and what is not claimed, is in [the security model](SECURITY_MODEL.md).

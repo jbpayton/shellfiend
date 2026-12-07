@@ -20,6 +20,15 @@ export async function dockerOk(args: string[], options: { input?: string | Buffe
   return ran.stdout;
 }
 
+/** The oldest Docker that keeps the boundary: the network of a machine has no gateway to the host, and its resolver sends no question out. */
+export const OLDEST_DOCKER = 28;
+/** The version of the Docker engine when it is too old for the boundary, or null. Null also when Docker does not answer: the start says that itself. */
+export async function dockerThatIsTooOld(): Promise<string | null> {
+  const version = (await docker(["version", "--format", "{{.Server.Version}}"], { timeout_ms: 20_000 })).stdout.trim();
+  const major = Number(/^(\d+)\./.exec(version)?.[1]);
+  return Number.isFinite(major) && major < OLDEST_DOCKER ? version : null;
+}
+
 export interface ExecOptions {
   user?: string;
   cwd?: string;

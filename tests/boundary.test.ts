@@ -164,13 +164,13 @@ test("a credential is a placeholder inside the workcell and the real secret only
   const read = await sh(alpha, `curl -s -m 10 -D - -H "Authorization: Bearer $TESTAPI_TOKEN" ${base}/with-credential`);
   assert.equal(received.find((r) => r.url === "/with-credential")?.authorization, `Bearer ${SECRET}`, "the destination saw the real secret");
   assert.doesNotMatch(read.output, new RegExp(SECRET), "the secret is removed from what comes back");
-  assert.match(read.output, /redacted by shellfiend/);
+  assert.match(read.output, /\[redacted\]/);
 
   const write = sh(alpha, `curl -s -m 30 -X POST -d 'x=1' -H "Authorization: Bearer $TESTAPI_TOKEN" ${base}/write-with-credential`);
   const approval = await pendingApproval(alpha.id);
   assert.equal(approval.crossing.kind, "credential");
   decideApproval(approval.id, "allow_once");
-  assert.match((await write).output, /redacted by shellfiend/);
+  assert.match((await write).output, /\[redacted\]/);
 
   const stolen = await sh(beta, `curl -s -m 10 -H "Authorization: Bearer sf-placeholder-testapi" ${base}/not-granted`);
   assert.match(stolen.output, /does not have the credential/);

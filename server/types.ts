@@ -182,6 +182,12 @@ export interface Gateway {
   credential: string;
   /** The id of the one Telegram chat that this gateway talks with. Messages from other chats are refused. */
   chat: string;
+  /**
+   * For a group: the one Telegram account that counts as the user, which is the person who sent the code of the
+   * sign-up. What the other persons in the group write is a post for the agents and no more. A private chat has one
+   * person, and that person counts as the user. A group that was connected with its id and no code has no such person.
+   */
+  owner?: { id: string; name: string };
   /** The last update that was read, so that a restart does not read a message again. */
   last_update?: number;
   /** "connected", or what went wrong the last time. */
@@ -222,7 +228,8 @@ export interface ChannelPost {
   channel: string;
   n: number;
   at: string;
-  from: { kind: "user" | "cell" | "gateway" | "demiurge"; id: string; name: string };
+  /** `counts_as_the_user` is for a post from a gateway: the person who wrote it is the person who connected the chat. */
+  from: { kind: "user" | "cell" | "gateway" | "demiurge"; id: string; name: string; counts_as_the_user?: boolean };
   text: string;
 }
 
