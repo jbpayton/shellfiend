@@ -3,9 +3,13 @@
 **Let your agents rage behind a wall, and decide for yourself what gets through it.**
 
 Shellfiend is a control room for agents that work on their own. Each agent gets a shell, a goal and a cell to rage
-in, across as many repositories as you throw at it. Outside every cell stands the Demiurge: the one process that
-makes the cells, keeps the credentials, and passes or stops everything that tries to leave. It is also the agent that
-you talk to, and it answers to you.
+in, across as many repositories as you throw at it.
+
+One agent is not like the others, and that one is the Demiurge. It is an agent too, and it is the one that you talk
+to, but every other agent is shut inside a cell while the Demiurge stands outside all of them, on your side of the
+wall. From there it makes the cells, keeps the credentials, and passes or stops everything that tries to leave, which
+no agent inside a cell can do. Because it has that much reach, it changes nothing by itself: it proposes, and you
+confirm.
 
 Yes, that is the name, and the software is more serious than the name most of the time.
 
@@ -29,8 +33,8 @@ The system has four parts:
 - **The workcell** is where the agent acts: its own Unix user in a container, its own clones of your repositories on
   its own branches, and a boundary around all of it. Inside the boundary the agent does what it wants, which is the
   point of the wall.
-- **The Demiurge** stands outside. It makes the workcells and keeps the credentials, and everything that crosses a
-  boundary goes through it and is written down.
+- **The Demiurge** is the one agent that stands outside. It makes the workcells and keeps the credentials, and
+  everything that crosses a boundary goes through it and is written down.
 - **You** own the boundary. Each workcell shows what it can reach, what can leave and what must ask you first, and
   you change any of that with a switch or a sentence.
 
