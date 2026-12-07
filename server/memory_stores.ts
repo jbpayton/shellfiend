@@ -469,6 +469,7 @@ export function storesInWordsOf(cell: Cell): { id: string; name: string; kind: M
 /** What a workcell is told about its attached stores, in the system prompt or when a store is attached later. */
 export function aboutItsStores(cell: Cell): string {
   const lines: string[] = [];
+  if (cell.memory.reads_all_stores) lines.push("The user gave you every memory store to read. `sf call memory.list_stores` lists them, `sf call memory.read_store store=<name>` reads one a page at a time (ask for the next page until there is no more), and `sf call memory.search_stores text=<words>` finds words in them. You read them; you do not change them with these.");
   for (const a of attachmentsOf(cell)) {
     const store = memoryStores.get(a.store);
     if (!store) continue;
@@ -585,6 +586,8 @@ export async function consolidateStore(storeId: string): Promise<{ started: true
 
 const MOST_FILES = 5000, LARGEST_FILE = 400_000;
 
+/** The markdown files of a store that is a folder, for one who has the id of the store. */
+export const filesOfStore = (storeId: string): { file: string; bytes: number; changed_at: string }[] => markdownFilesOf(findStore(storeId));
 function markdownFilesOf(store: MemoryStore): { file: string; bytes: number; changed_at: string }[] {
   const found: { file: string; bytes: number; changed_at: string }[] = [];
   const walk = (directory: string) => {

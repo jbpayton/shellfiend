@@ -10,6 +10,7 @@ import { registerSkillCapabilities } from "./the_library_of_personas_and_skills.
 import { registerBrowserCapability } from "./browser.ts";
 import { registerCapabilityForAskingTheUser } from "./a_workcell_asks_for_the_user.ts";
 import { registerCapabilitiesForMemoryStores, startCapturingForMemoryStores } from "./memory_stores.ts";
+import { registerCapabilitiesForLookingIntoMemoryStores } from "./looking_into_memory_stores.ts";
 import { startChannel } from "./channel.ts";
 import { registerCapabilitiesForChannels, startGateways } from "./channels_for_agents_people_and_gateways.ts";
 import { ensureProxy } from "./proxy.ts";
@@ -36,6 +37,7 @@ registerCapabilityForTellingTheUser();
 registerBrowserCapability();
 registerCapabilityForAskingTheUser();
 registerCapabilitiesForMemoryStores();
+registerCapabilitiesForLookingIntoMemoryStores();
 registerCapabilitiesForChannels();
 startCapturingForMemoryStores();
 await startPlugins();

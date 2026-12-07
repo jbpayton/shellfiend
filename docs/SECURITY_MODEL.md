@@ -219,7 +219,12 @@ that channel never go to the Demiurge; only posts of people do.
 - **Agent-written text is in the list that the Demiurge model reads.** The goal of an agent, the first part of its
   result, its status line, the title of a request that waits for approval and the text of its question to you are written by agents, and
   they are not marked as untrusted there. An agent could try to talk the Demiurge model into a proposal. The proposal
-  still needs you.
+  still needs you. What the Demiurge reads from a memory store when it looks something up is marked as data for its
+  model, with the same lines as for an agent. That is a label, not a wall.
+- **An agent that reads every memory store reads what every other agent wrote there.** You give that with "Every
+  memory store" on the Boundary tab of an agent, or the Demiurge proposes it for work on all of the memory, and the
+  proposal says so. It is read-only. A note can have text in it that reads like an instruction, and a workcell is
+  not marked for reading a note.
 - **Everyone in a connected Telegram chat counts as you** for what a channel permits. There is no check of who in the
   chat is speaking. Connect a chat that only you are in.
 

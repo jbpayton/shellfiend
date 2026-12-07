@@ -90,6 +90,8 @@ export interface SpawnRequest {
   /** Memory scopes, where they differ from the default (the repository's notes, and the user's to read). */
   memory?: {
     reads?: string[]; writes?: string[];
+    /** "read": these workcells read every memory store, also the stores that are made later. */
+    all_stores?: string | boolean;
     /** Memory stores to attach to each of these workcells: the name or the id of a store, or that with what the workcells get from it. */
     stores?: (string | { store: string; tools?: string; captures?: boolean; injects?: boolean })[];
     /** A new memory store to make for these workcells. It is made one time and attached to each of them. `kind` is associative unless said. */
@@ -178,7 +180,10 @@ async function settle(request: SpawnRequest): Promise<Settled> {
   const open_repositories: Cell["open_repositories"] = [];
   for (const entry of request.open_repositories ?? []) open_repositories.push(repositoryGrant(entry, repo));
   const usual = defaultMemory(repo);
-  const memory: Cell["memory"] = { reads: (request.memory?.reads ?? usual.reads).map(checkScope), writes: (request.memory?.writes ?? usual.writes).map(checkScope), stores };
+  const allStores = String(request.memory?.all_stores ?? "").toLowerCase();
+  if (allStores && !["read", "true", "false", "no", "none"].includes(allStores)) throw new Error('"all_stores" in memory is "read": the agents read every memory store. They cannot be given all stores to write');
+  const readsAllStores = allStores === "read" || allStores === "true";
+  const memory: Cell["memory"] = { reads: (request.memory?.reads ?? usual.reads).map(checkScope), writes: (request.memory?.writes ?? usual.writes).map(checkScope), stores, ...(readsAllStores ? { reads_all_stores: true } : {}) };
   // New notes are a scope: the workcells read it and write it.
   if (newStore?.kind === "notes") { memory.reads = [...new Set([...memory.reads, newStore.name])]; memory.writes = [...new Set([...memory.writes, newStore.name])]; }
   return {

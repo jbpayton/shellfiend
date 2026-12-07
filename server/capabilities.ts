@@ -1,5 +1,7 @@
 // The capabilities that ship with Shellfiend.
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { registerCapability, requireString } from "./broker.ts";
 import { transcriptFor } from "./store.ts";
@@ -110,7 +112,12 @@ export function registerBuiltInCapabilities(): void {
   registerCapability({
     name: "repository.add", description: "Ask for one more repository in your workcell: a clone in a folder of its own. The user decides. Give the path of the repository on the computer of the user.", arguments: { path: "the path of the repository on the computer of the user", why: "why you need it" },
     risk: "read_only", default_gate: "approval",
-    describe: (cell, args) => ({ title: `Give ${cell.name} one more repository: ${requireString(args, "path", 400)}`, explanation: `The agent says: ${String(args.why ?? "(no reason given)").slice(0, 600)}. The Demiurge puts a clone of the repository in the workcell, with a branch of its own. The agent can read all of it.` }),
+    describe: (cell, args) => {
+      // Checked before the gate: nobody should be asked to decide on something that cannot happen.
+      const path = requireString(args, "path", 400);
+      if (!isAbsolute(path) || !existsSync(path)) throw new Error(`there is no folder "${path}" on the computer of the user, so nobody was asked. "path" is the full path of a Git repository there, for example /home/<user>/<repository>. If your goal does not give the path, ask the user for it`);
+      return { title: `Give ${cell.name} one more repository: ${requireString(args, "path", 400)}`, explanation: `The agent says: ${String(args.why ?? "(no reason given)").slice(0, 600)}. The Demiurge puts a clone of the repository in the workcell, with a branch of its own. The agent can read all of it.` };
+    },
     handle: async (cell, args) => { const added = await addRepository(ownerOfTheWorkspace(cell), requireString(args, "path", 400), cell.name); return { repository: added.repo_name, folder: added.path, branch: added.branch }; },
   });
 

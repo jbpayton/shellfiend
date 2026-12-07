@@ -113,7 +113,11 @@ export interface Cell {
   /** Repositories this workcell may push to and change without anyone being asked, each with the stored credential it does that with. */
   open_repositories: { credential: string; repository: string }[];
   /** The memory scopes this workcell reads, and the ones it may write. `stores` are the memory stores of other kinds that are attached to it. */
-  memory: { reads: string[]; writes: string[]; stores?: MemoryStoreAttachment[] };
+  memory: {
+    reads: string[]; writes: string[]; stores?: MemoryStoreAttachment[];
+    /** The user gave this workcell every memory store to read, also the stores that are made later. It reads them with memory.list_stores, memory.read_store and memory.search_stores. */
+    reads_all_stores?: boolean;
+  };
   /** max_workcells_stood_up counts every workcell this one stands up and every one those stand up in turn. It only means something on a workcell that holds a capability to stand workcells up. */
   limits: {
     /**

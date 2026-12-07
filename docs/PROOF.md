@@ -9,7 +9,7 @@ Do not take our word for it. The tests start real containers, put real processes
 npm test
 ```
 
-154 tests in 25 files. Some of the claims they prove:
+160 tests in 26 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -22,6 +22,7 @@ npm test
 | Your checkout is not touched until you land the work | `tests/boundary.test.ts` |
 | No machine can be pointed at the Demiurge, whatever its lists say | `tests/the_cockpit_on_other_devices.test.ts` |
 | After a workcell read a web page, its next send to the web waits for you, and a read does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
+| The Demiurge and the agents read the memory stores a page at a time, and an agent sees only the stores that it was given | `tests/looking_into_memory_stores.test.ts` |
 | What an untrusted MCP server gives back reaches the agent marked as data; a tool that writes needs approval after that, a tool that only reads does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
 | The boundary applies to the browser in a workcell too | `tests/browser_in_a_workcell.test.ts` |
 | A signal that widens access is marked by the code, not by the model | `tests/signals_and_spawn_plan.test.ts` |

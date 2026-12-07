@@ -24,6 +24,11 @@ Early software. No loud voice on this page, because this part has to be exact:
   login, a token that is renewed, a login that the service forgot, and one agent on a local model that used the
   tools. No real service was tried, and real services differ in how they follow the specification. The login must be
   done in the browser of the computer that runs Shellfiend. Tools only: no resources and no prompts.
+- The Demiurge and the agents look into the memory stores a page at a time. This is tested with a stand-in for the
+  model, and one agent on a local model read seven stores on staging and wrote them to one HTML file. Only the
+  memory stores can be looked up this way: agents, machines and the timeline are still listed in full for the
+  model of the Demiurge with each sentence. A search in all stores asks each associative store in turn, which is
+  slow when there are many. An associative store is read by views and ranges of dates, not by numbered pages.
 - The approval of sends after untrusted data is tested with a real machine and the real proxy against stand-in servers
   on the same computer, with the commands of an agent and no model. How much it asks you in long work on the open
   web is not known yet. It does not see untrusted text in a repository, in Telegram or in a post of a different

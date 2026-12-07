@@ -545,6 +545,11 @@ function MemoryScopesPanel({ cell, snapshot }: { cell: Cell; snapshot: Snapshot 
                 <td><input type="checkbox" checked={memory.writes.includes(scope)} onChange={(e) => toggle("writes", scope, e.target.checked)} aria-label={`writes ${scope}`} /></td>
               </tr>
             ))}
+            <tr>
+              <td>Every memory store<div className="faint small-text">All the notes and all the other stores, also the ones that are made later. The agent lists and reads them a page at a time.</div></td>
+              <td><input type="checkbox" checked={memory.reads_all_stores === true} onChange={(e) => void signal({ type: "set_memory_scopes", cell: cell.id, all_stores: e.target.checked ? "read" : "none" })} aria-label="reads every memory store" /></td>
+              <td className="faint">no</td>
+            </tr>
           </tbody>
         </table>
         <form className="row" onSubmit={(e) => { e.preventDefault(); const name = fresh.trim().toLowerCase(); if (!name) return; setFresh(""); void signal({ type: "set_memory_scopes", cell: cell.id, reads: [...new Set([...memory.reads, name])], writes: [...new Set([...memory.writes, name])] }); }}>

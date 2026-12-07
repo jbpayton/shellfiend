@@ -31,7 +31,7 @@ export interface Cell {
   /** The group the user put it in, or null. */
   group: string | null;
   open_repositories: { credential: string; repository: string }[];
-  memory: { reads: string[]; writes: string[]; stores?: StoreAttachment[] };
+  memory: { reads: string[]; writes: string[]; stores?: StoreAttachment[]; /** It reads every memory store, also the ones that are made later. */ reads_all_stores?: boolean };
   /** max_workcells_stood_up counts for a whole line of workcells and is read from the one at the top of it. */
   limits: { max_turns: number; max_minutes: number; max_tokens: number; max_workcells_stood_up: number; max_tokens_with_helpers?: number; /** For a persistent agent: the tokens of one day. */ max_tokens_per_day?: number };
   state: CellState; status_line: string; waiting_on: string | null;
@@ -251,7 +251,7 @@ export interface SpawnPlan {
   who_decides: Record<string, string>; who_decides_in_words: Record<string, string>;
   /** The group they would be in, and what that group says about who decides. */
   group: string | null; group_says: { key: string; in_words: string; who: string }[];
-  open_repositories: { credential: string; repository: string }[]; memory: { reads: string[]; writes: string[]; stores?: StoreAttachment[] };
+  open_repositories: { credential: string; repository: string }[]; memory: { reads: string[]; writes: string[]; stores?: StoreAttachment[]; reads_all_stores?: boolean };
   /** The memory stores these workcells get. One that is new is made when the workcells are made. */
   memory_stores?: { name: string; kind: KindOfStore; kind_name: string; is_new: boolean; tools: ToolsOfAStore; captures: boolean; injects: boolean }[];
   /** The name of the persona that these agents get, and the ids of their skills with the ones that each new agent gets. */

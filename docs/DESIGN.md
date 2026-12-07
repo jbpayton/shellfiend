@@ -622,6 +622,25 @@ other one" has a meaning. The turns are kept in the record `demiurge/conversatio
 model reads lists each agent with its limits, its result and its network profile, so it can answer questions and not
 only change things. Nothing changes without the user's confirmation, as before.
 
+**The Demiurge looks things up.** The state that the model reads with each sentence does not grow with what the
+system holds: it does not list the memory stores or what is in them. When an answer needs that, the model answers
+`{"look_up": [...]}` and not `{"reply", "signals"}`. The Demiurge runs the lookups, gives the model what they found,
+and asks again; after six rounds the model must answer. The lookups only read, so nobody is asked. They are in
+`server/looking_into_memory_stores.ts`: a page of the list of stores, a page of what one store holds (notes with
+their text; the files of a folder, or one file; a view of an associative store), and a search in one store or in
+all. A page is cut by how much text it has, and a note is not cut in two. What a lookup found goes to the model
+between the lines that mark data (the same lines as for an agent that read an untrusted source), because agents
+wrote most of it. The event `demiurge.heard` says how many times it looked and at what.
+
+The agents have the same three lookups as capabilities (`memory.list_stores`, `memory.read_store`,
+`memory.search_stores`, each read-only and with no gate). An agent sees the notes that its workcell reads and the
+stores attached to it. `reads_all_stores` in the memory of a workcell lets it see every store, also the ones made
+later: a spawn sets it with `memory: {"all_stores": "read"}`, and the signal `set_memory_scopes` with `all_stores`
+sets it for an agent that exists (the checkbox "Every memory store" on its Boundary tab). So "make a file out of all
+the memory" is one agent that lists the stores and reads each one to its last page; no one writes the names of the
+stores into its goal. The memory lookups are the first ones. Agents, machines and the timeline are still in the
+state of each sentence, and that list grows with their number.
+
 The Demiurge can have a **persona** from the library (`setting/persona_of_the_demiurge`, the signal
 `set_persona_of_the_demiurge`, or the Personas page). The text of the persona is the last thing in its instructions
 and it is told to change only the words of `reply`.
@@ -709,7 +728,7 @@ the agent needs, it says so. Each of these has a test in
 - `nameForAMachine` gives a colour, a stone and a kind of machine (17,280 names), and tries again when a name is in
   use. A spawn and an agent that starts a machine give no name. A name from the user stays. An extension machine
   keeps the name of its extension.
-- The signal `remove_machine` (a name, or "all") stops the agents that use the machine, removes them and their
+- The signal `remove_machine` (a name, "unused" for each machine that no agent uses, or "all") stops the agents that use the machine, removes them and their
   workcells, destroys the container and drops the record. The Machines page does the same. Before this, no signal
   could remove a machine: the Demiurge said that it would and proposed nothing. Its instructions now forbid a
   promise with no signal. `remove` with `cell: "all"` removes each agent that ended.
@@ -959,7 +978,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-06 there are 154 tests in 25 files. In the last full run all 154 passed; in the two runs before it 153 passed. The one that failed, "a spoken sentence
+2026-12-06 there are 160 tests in 26 files. In the last full run all passed; in two runs earlier that day one failed. The one that failed, "a spoken sentence
 becomes a proposed spawn", depends on the answer of the local model. On 2026-12-06 it failed in two runs of six by
 itself: one time the model left out the repository that is open, so the agents got no repository. On 2026-12-04 it
 failed in one run of four: the model read "three agents" as one agent with helpers. (An earlier full run with one failure is described under "Why a minimal harness".)
@@ -976,6 +995,7 @@ failed in one run of four: the model read "three agents" as one agent with helpe
 | `tests/workcells_standing_up_workcells.test.ts` | with a scripted model and real machines: none of it is possible unless given; one stood up beside its parent, with the parent's work, no more than the parent has, and its work brought back; the count for the whole line; kill reaches down and pause does not; one on a machine of its own, with approval asked first; a finish while stood-up workcells run is sent back once; the setting in a spawn, as a default, and across a fork |
 | `tests/what_an_agent_is_given_and_told_so_that_it_can_do_its_work.test.ts` | with a scripted model and a real machine: a fork has the ignored files, the files outside the repository and the conversation of the first agent, with its own token; the limits are in the system prompt, the warning comes one time, and the last message is in the result; a rollback and a landing are said to an agent that ended, and do not start it; a test that failed at the start is said to the agent, and the work (also files that are not committed and ignored files) is as before |
 | `tests/the_login_of_an_mcp_server_in_a_browser.test.ts` | against a stand-in weather service with a login service of its own: a server that wants a login stays in the list with no tools; after the login its tools wait at the gate and the token is a stored credential and is in no record or event; the return address works one time; a token that ran out is renewed with nobody asked, one time for two calls at the same time; a login that the service forgot is asked for again; a client id from the user where a program cannot register; the tokens go when the server is removed |
+| `tests/looking_into_memory_stores.test.ts` | with no machine and a stand-in for the model of the Demiurge: the list of stores and the notes of a store come a page at a time and no note is cut in two; a search finds words in notes and in files; an agent sees only the stores that it reads, and all of them when the user gave it all; the Demiurge looks before it answers, and what it found comes to it marked as data and is not in the state that each sentence gets; a spawn gives its agents every store to read; the unused machines are one signal; nobody is asked about a repository that is not on the computer |
 | `tests/a_workcell_that_read_untrusted_data.test.ts` | with a real machine and the real proxy, against a stand-in for the web and a stand-in MCP server: a workcell that read a web page is marked, its next send needs the approval of the user and says why, a read does not, the posture, the map and `sf whoami` show it; "allow for this task" and the setting turn the approval off; the result of an untrusted MCP server is marked as data for the agent, a tool that only reads needs no approval and a tool that writes does, the user can change which it is, a trusted server marks nothing; a post on a channel sends data off this computer only with a gateway |
 | `tests/plugins_and_the_work_list.test.ts` | with a scripted model and a real machine: a plugin that is off does not exist for an agent, and turned on, an agent that existed before has its commands and is told one time; the work list gives small answers, the agent that had an item is refused at a state with the rule and its helper moves it, and the user moves items through the paths of the plugin; a plugin written into the data folder during the test is found, started, changed and read again, and one that does not start says why |
 | `tests/workcells_that_need_attention.test.ts` | each reason from the records alone (quiet, repeating, nearly out, refused, a decision waiting, finished, failed) and when it does not apply (waiting for its own workcells, stood up by another, killed, marked seen); each reason raised once and delivered to a local listener in the four forms and to a command through its environment; a way that fails is recorded; text an agent wrote never leaves; the settings are checked; plain words change when a way is used |

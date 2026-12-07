@@ -317,7 +317,7 @@ install -d -o ${unixUser} -g ${unixUser} -m 700 /home/${unixUser}/.shellfiend
     if (workspacesOf(cell).some((one) => one.repo_path === top)) continue;
     (cell.more_workspaces ??= []).push(await importWorkspace(machine, cell, top, undefined, folderForOneMore(cell, top)));
   }
-  cell.memory = request.memory ? { reads: [...request.memory.reads], writes: [...request.memory.writes] } : defaultMemory(cell.workspace?.repo_path);
+  cell.memory = request.memory ? { reads: [...request.memory.reads], writes: [...request.memory.writes], ...(request.memory.reads_all_stores ? { reads_all_stores: true } : {}) } : defaultMemory(cell.workspace?.repo_path);
   if (!request.memory) for (const more of cell.more_workspaces ?? []) {
     const scope = scopeOfRepository(more.repo_path);
     if (!cell.memory.reads.includes(scope)) cell.memory.reads.push(scope);

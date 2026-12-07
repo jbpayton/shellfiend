@@ -87,6 +87,8 @@ yours when an agent that changed the repository finishes, and the cockpit shows 
 
 ## And more
 
+- **Ask about the memory.** "What do the notes say about the release key?" The Demiurge looks through the stores
+  and answers. "Make one HTML file out of all the memory" gets an agent that reads every store, page by page.
 - **Memory stores.** Notes that Git keeps, a folder of markdown files, or an associative memory. Attach a store to
   one agent or to many, read only or read and write.
 - **A browser for each agent,** which you can watch and drive on the browser wall.

@@ -60,7 +60,7 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | request | body | what it does |
 |---|---|---|
 | `POST /spawn/plan` | a spawn request | says what a spawn would create, and creates nothing |
-| `POST /signals/compile` | `{text, repo_path?, waits?}` | one turn with the Demiurge: `{heard, turn, reply, proposals, seconds, answer_to_what_waits?}`; changes nothing. `waits` is the id of the turn whose proposal the user did not answer yet; then `answer_to_what_waits` is `yes` or `no` when the sentence was the answer of the user to it, and the caller applies or dismisses that proposal |
+| `POST /signals/compile` | `{text, repo_path?, waits?}` | one turn with the Demiurge: `{heard, turn, reply, proposals, seconds, answer_to_what_waits?, looked_at?}`; changes nothing. `looked_at` says what the Demiurge looked up in the memory stores before it answered. `waits` is the id of the turn whose proposal the user did not answer yet; then `answer_to_what_waits` is `yes` or `no` when the sentence was the answer of the user to it, and the caller applies or dismisses that proposal |
 | `POST /signals/apply` | `{signals, turn?}` | applies confirmed signals; with `turn`, the Demiurge reads what was applied with the next sentence |
 | `GET /demiurge/conversation`, `DELETE /demiurge/conversation` | | the turns with the Demiurge; forget them |
 | `POST /library/personas`, `DELETE /library/personas/<id>` | `{id?, name, description, text}` | make, change or remove a persona |
@@ -118,7 +118,7 @@ The signals (`SIGNALS` in `server/signals.ts`; `GET /state` carries the same lis
 | `decide` | an approval | `approval`, `decision`, `note?` |
 | `allow_repository` | a workcell | `repository` (`owner/name`, or `origin` for the one it works on), `credential?` |
 | `revoke_repository` | a workcell | `repository` |
-| `set_memory_scopes` | a workcell | `reads`, `writes` (lists of `user`, `repo` or a short name) |
+| `set_memory_scopes` | a workcell | `reads`, `writes` (lists of `user`, `repo` or a short name); `all_stores` (`read`: the agent reads every memory store, also the ones made later; `none` takes that away) |
 | `set_who_decides` | a workcell, a workcell and those it stands up (`with_those_it_stood_up: true`), a group (`group`), or everything | `about` (`everything`, `web`, a capability, a credential, or a crossing key), `who` (`me`, `nobody`, a deciding agent, or `default` to take the rule away) |
 | `set_standing_up_workcells` | a workcell, or everything | `where` (`no`, `beside_it`, `on_their_own_machines`, `both`), `gate?` (default `logged`), `at_most?` (for one workcell: how many its whole line may stand up) |
 | `set_how_i_am_told` | everything | `way` (`sound`, `desktop_notification`, `spoken`, `command`, or the name of a web address that exists), `about` (`nothing`, `waiting_on_me`, `trouble`, `everything`). Changes when a way is used, never where it points |
@@ -208,7 +208,8 @@ There is no route from a machine to the interface's API.
 `sf` in the machine image wraps these: `sf caps`, `sf whoami`, `sf call <capability> key=value …` (also `--json`,
 `--file key=path`), `sf status "…"`, `sf extension new <name>`, `sf extension submit <directory>`.
 
-Built-in capabilities: `status.report`, `memory.read`, `memory.write`, `memory.remove`, `workspace.checkpoint`,
+Built-in capabilities: `status.report`, `memory.read`, `memory.write`, `memory.remove`, `memory.list_stores`,
+`memory.read_store`, `memory.search_stores` (the three read the stores that the workcell can read, a page at a time), `workspace.checkpoint`,
 `github.pr.create_draft`, `browser.report`, `extension.submit`. An installed extension adds `<extension>.<name>`.
 An attached memory store adds the tools of its kind (`memory.recall` and the others for an associative store,
 `memory.files.*` for a folder), to the level of the attachment; `store=<name>` says which store when there is more
