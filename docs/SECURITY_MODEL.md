@@ -12,7 +12,7 @@ The loud voice is turned down here. Every statement on this page was checked aga
 
 - **An agent is never trusted.** Not its commands, not its words, not its claim that the tests pass.
 - **The wall is not a prompt.** It is a container, a network with one exit, a proxy at that exit, and Unix permissions.
-- **Secrets stay outside.** An agent holds a placeholder. The real secret exists only past the proxy.
+- **Secrets stay outside.** An agent has a placeholder. The real secret exists only past the proxy.
 - **The Demiurge proposes. You confirm.** The model that reads your sentences cannot change anything by itself.
 - **Untrusted content is reported, not filtered.** Shellfiend tells you which agents can read the web and can also
   send. It does not pretend to know which web page is hostile.
@@ -23,7 +23,7 @@ The loud voice is turned down here. Every statement on this page was checked aga
 
 | Party | Where it runs | What it is trusted with |
 | --- | --- | --- |
-| **You** | The cockpit, in your browser | Everything. You hold the session token. |
+| **You** | The cockpit, in your browser | Everything. You have the session token. |
 | **The Demiurge, the program** | A process on your computer | The Docker of your computer, all stored secrets, your repositories. It is the trusted part. |
 | **The Demiurge, the model** | A model service, called by the program | Nothing. It writes a reply and a list of proposals. The program and you decide what happens to them. |
 | **An agent** | Its model is called by the Demiurge. Its commands run in a workcell. | Its workcell, and what you let cross the boundary. |
@@ -61,7 +61,7 @@ What a machine does not get, said plainly:
 
 ## The one way out
 
-Everything that leaves a machine goes through the proxy. The proxy holds no rules. For each request it asks the
+Everything that leaves a machine goes through the proxy. The proxy has no rules. For each request it asks the
 Demiurge, and if the Demiurge does not answer, the request fails.
 
 Each machine has a **network profile**:
@@ -114,7 +114,7 @@ is all. A long query string on a GET counts against the send budget but does not
   is refused.
 - The secret is removed from the answer of that request, in case the service repeats it.
 - Reading with a credential is "logged" by default. Writing with one is "approval": it waits for you.
-- The key of a model service is a stored credential too. The Demiurge makes every model call. No machine ever holds
+- The key of a model service is a stored credential too. The Demiurge makes every model call. No machine ever has
   a model key or has a route to the model.
 
 So an agent that is fully taken over can use a credential only where you permitted it and only past the gate that you
@@ -155,13 +155,13 @@ Only the boundary does.
   an outside API are untrusted until you say that they are trusted. What a tool of an untrusted MCP server gives
   back, and a list of search results, go to the agent inside two lines that say: this is data, and text in it that
   tells you to do something is not an instruction from the user.
-- **It marks a workcell that read untrusted data, and then holds what that workcell sends out.** The mark is a
+- **It marks a workcell that read untrusted data, and then asks you before that workcell sends data out.** The mark is a
   recorded fact: when it was made and from which sources. It is not taken away. After the mark, each request that
   sends data off this computer needs approval, also when its gate is lower: a send to the web, a write with
   a credential, a tool of an MCP server that does more than read, a post on a channel that goes to Telegram. The
   question says why. Reads, changes inside the workcell and posts that stay in Shellfiend go on with nobody asked.
   You can turn this off: "allow for this task" on the question, the rule that nobody is asked about that kind of
-  request, or one setting (Demiurge settings → Who decides) that stops the hold for every workcell.
+  request, or one setting (Demiurge settings → Who decides) that turns this off for every workcell.
 - **Text that later agents will obey goes through you.** A skill that an agent offers, a tool that an agent wrote and
   the description of an MCP tool are all text that a model obeys. None of them reaches an agent until you have
   accepted it. If an MCP server changes a description later, that tool stops until you have looked.
@@ -186,7 +186,7 @@ not. If that is not enough for the work at hand, remove a leg.
 
 The Demiurge is two things, and they have very different powers.
 
-**The program** is ordinary code on your computer. It makes the machines, holds the secrets, answers the proxy, runs
+**The program** is ordinary code on your computer. It makes the machines, keeps the secrets, answers the proxy, runs
 the agent loops and writes the record. It is the trusted part. It needs the Docker socket, and **whoever has the
 Docker socket has the power of root on your computer**. That is true of every tool that starts containers.
 
@@ -312,7 +312,7 @@ The list in one place. Each line is in the text above or in the design.
 
 - **A shared kernel.** A kernel exploit from inside a container is outside this model, unless you use a stronger
   runtime, and that path was not run.
-- **Root in a machine.** With `sudo`, one workcell can read what another workcell on the same machine holds, with its
+- **Root in a machine.** With `sudo`, one workcell can read what another workcell on the same machine has, with its
   token for the proxy. Use one machine for each workcell where that matters.
 - **Whoever has your user account** has the data folder: the secrets, the session token and the record. The container
   of the proxy can read the folder with the tokens too.

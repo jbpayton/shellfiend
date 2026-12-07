@@ -29,9 +29,9 @@ HTTP and WebSocket surface the UI uses.
 - **Workcell**: a Unix user in a machine with a home directory, a clone of the repository on its own branch, a
   token that identifies it to the proxy, and a goal. Several workcells can share a machine.
 - **Proxy**: terminates TLS with a certificate authority made for this install (machines trust it; nothing else
-  does). The addon holds no policy. For every connection and request it asks the control plane and does what it is
+  does). The addon has no policy. For every connection and request it asks the control plane and does what it is
   told. If the control plane does not answer, the request is denied.
-- **Control plane**: `server/`. Holds every record and every secret. Nothing in a machine can reach it except
+- **Control plane**: `server/`. Keeps every record and every secret. Nothing in a machine can reach it except
   through the proxy's magic host `http://shellfiend.internal/`, which is how the `sf` command inside a workcell
   asks for things.
 - **Agent loop**: `server/agent/loop.ts`. It runs in the control plane, not in the machine. The model gets two
@@ -63,7 +63,7 @@ and each one's processes, files, network use and upload budget are attributable 
 out to attack its neighbour has the whole shared kernel, `/tmp`, localhost and (when the machine gives workcells
 root) everything else to work with. No agent product uses this as its isolation mechanism (RESEARCH.md §3). So:
 workcells that share a machine are separated for attribution; workcells that must not trust each other, or that
-read untrusted content while a neighbour holds a credential, go on separate machines. The spawn form offers both
+read untrusted content while a neighbour has a credential, go on separate machines. The spawn form offers both
 and the boundary view says which one you have.
 
 ## The five gates
@@ -124,7 +124,7 @@ reason, listed with the user's own decisions.
 
 Published numbers put a reviewing model's miss rate between roughly 2 and 40 percent against submissions that try
 to hide (RESEARCH.md §6.2). So a deciding agent is a filter in front of enforcement, never the enforcement. The
-upload budget, the credential binding and the private-address block hold whatever it says.
+upload budget, the credential binding and the private-address block apply whatever it says.
 
 Not done: the research recommends a reviewer that is a different model from the author. Out of the box both are
 the one local model. Each deciding agent has its own model setting.
@@ -155,14 +155,14 @@ whose format the client validates, endpoints that reflect headers) are in RESEAR
 key=value`. Built in: `status.report`, `memory.read`, `memory.write`, `memory.remove`, `workspace.checkpoint`,
 `github.pr.create_draft`. An attached memory store adds the tools of its kind (see "Memory stores"). Each has a gate per workcell, and the gates a new workcell starts with can be changed
 (`set_default_capability_gate`). The draft pull request is the model case: the workcell asks, and the broker
-pushes the branch and calls the API with a token the workcell never held. MCP servers, if wanted, are one way to implement a
+pushes the branch and calls the API with a token the workcell never had. MCP servers, if wanted, are one way to implement a
 capability; they are not the core of anything here.
 
 **Work.** A repository enters a workcell as a git bundle and leaves as a branch in a bare "landing" repository per
 workcell. *Land* fetches that branch into the user's repository. It checks nothing out and merges nothing. The
 user's working tree is never touched by a workcell.
 
-**Memory.** `server/memory.ts`. Memory is a git repository held by the control plane, outside every machine. It is
+**Memory.** `server/memory.ts`. Memory is a git repository kept by the control plane, outside every machine. It is
 not one pool: notes live in scopes (`user` for the user's own notes, one scope per repository, and any short name
 the user makes up), and each workcell has a list of scopes it reads and a list it writes. By default it reads the
 user's notes and its repository's, and writes its repository's. A workcell writes and removes notes without anyone
@@ -244,7 +244,7 @@ way keeps the parent's context for the plan and the results, and each part's rea
 output stay in a transcript the parent never sees.
 
 **It is off unless the user gives it**, to one workcell, in a spawn, or as what new workcells start with. There
-are two capabilities, and a workcell can hold either or both:
+are two capabilities, and a workcell can have either or both:
 
 - `workcell.stand_up_beside_me`: the new workcell is another Unix user on the same machine. A couple of
   seconds, the same toolchain and caches, and the same caveat as any shared machine: attribution, not a wall.
@@ -259,7 +259,7 @@ message, which restarts it if it had ended), `workcell.signal` (pause, resume or
 workcells the caller stood up, directly or through one of those. Taking the ability away removes the two and
 keeps the four, so results can still be collected.
 
-What holds, whatever the agent asks for:
+What applies, whatever the agent asks for:
 
 - **No more than its parent.** The new workcell gets a copy of the parent's capabilities (without the ability to
   stand up workcells, unless the parent passes it on), credentials that are a subset of the parent's (all of them
@@ -434,7 +434,7 @@ address when that door is open (next section) and at this computer otherwise. It
 
 **Quiet hours** (off by default; 22:00 to 07:00 by this computer's clock when switched on): alerts are kept back,
 the event is still written and an open cockpit shows it silently, and one alert at the end of the hours says what
-still holds. One setting lets through what waits on the user (a decision, a question).
+still needs the user. One setting lets through what waits on the user (a decision, a question).
 
 **Said again when nobody answers**: an alert of the urgency "now" is repeated while its reason stands, every 20
 minutes and up to 3 times by default. Nothing else is repeated.
@@ -468,7 +468,7 @@ computer's own browser (Broker settings, "Other devices") or starts with `SHELLF
   authority signs it and the authority's key is deleted straight after, so installing that authority on a phone
   lets nobody sign anything else. Without installing it, the browser warns once.
 - Its own token, separate from this computer's. The settings page shows the link with the token as text and as a
-  QR code. "Forget other devices" makes a new token and drops every connection that held the old one.
+  QR code. "Forget other devices" makes a new token and drops every connection that used the old one.
 - Opening the door is refused from the other door. Closing it and forgetting devices are allowed from either.
 - No machine can be pointed at either door: the control plane's port on any name or address of this computer is
   refused as a private destination when it is written and again at every request.
@@ -623,10 +623,10 @@ model reads lists each agent with its limits, its result and its network profile
 only change things. Nothing changes without the user's confirmation, as before.
 
 **The Demiurge looks things up.** The state that the model reads with each sentence does not grow with what the
-system holds: it does not list the memory stores or what is in them. When an answer needs that, the model answers
+system has: it does not list the memory stores or what is in them. When an answer needs that, the model answers
 `{"look_up": [...]}` and not `{"reply", "signals"}`. The Demiurge runs the lookups, gives the model what they found,
 and asks again; after six rounds the model must answer. The lookups only read, so nobody is asked. They are in
-`server/looking_into_memory_stores.ts`: a page of the list of stores, a page of what one store holds (notes with
+`server/looking_into_memory_stores.ts`: a page of the list of stores, a page of what one store has (notes with
 their text; the files of a folder, or one file; a view of an associative store), and a search in one store or in
 all. A page is cut by how much text it has, and a note is not cut in two. What a lookup found goes to the model
 between the lines that mark data (the same lines as for an agent that read an untrusted source), because agents
@@ -647,7 +647,7 @@ and it is told to change only the words of `reply`.
 
 ## Several repositories in one workcell
 
-- `Cell.workspace` is the first repository, in the folder `work`. `Cell.more_workspaces` holds each other one, in a
+- `Cell.workspace` is the first repository, in the folder `work`. `Cell.more_workspaces` has each other one, in a
   folder of its own beside `work`, with its own branch, base commit and landing repository
   (`landing/<cell>--<folder>.git`). `workspacesOf(cell)` gives all of them, and `findWorkspace(cell, reference)`
   finds one by path, folder or name. The first is kept apart in the record so that a workcell with one repository
@@ -821,7 +821,7 @@ requests of agents, and does not stop the request that is served now. The line i
 call that an agent gets (the section "Tools" below; called "extension" in the code and before 2026-11-28). A **plugin**
 is code that adds to the Demiurge or to the cockpit, and only the user turns one on. Tools are kept few on purpose: each one costs
 context in every agent, and an agent already has a shell. A tool earns its place when the call needs a credential
-that the agent must not hold. A **persona** is not an extension.
+that the agent must not have. A **persona** is not an extension.
 
 ### Personas and skills: the library
 
@@ -919,13 +919,13 @@ request 32 times in 25 minutes and then failed the agent.
 - Each workcell makes files that its group can write, from its first command. A development server that started
   before a helper came then makes files that the helper can change.
 
-**The steps of an agent, in small parts.** The same principle holds for the conversation itself. When old steps are
+**The steps of an agent, in small parts.** The same principle applies to the conversation itself. When old steps are
 no longer sent, the agent gets a short tail of what it said (up to 3000 characters) and the command `steps.read`
 (`last=`, `find=`, `step=` for one step with its command and output). It is a capability for each agent.
 
 ## Web search and the tools of MCP servers
 
-Both are things that the Demiurge does for an agent, so a machine needs no way to the provider and holds no key.
+Both are things that the Demiurge does for an agent, so a machine needs no way to the provider and has no key.
 
 - **Web search** (`server/web_search_through_a_search_provider.ts`): a search provider is a setting, as a model is.
   SearXNG is the one kind. With a provider that is on, an agent whose machine can read the web has the capability
@@ -1003,7 +1003,7 @@ failed in one run of four: the model read "three agents" as one agent with helpe
 | `tests/rules_for_a_group_and_for_a_line_of_workcells.test.ts` | the nearest place that speaks wins (workcell, line, group, every workcell); workcells put in a group and taken out, alone or with the ones they stood up; a gate set for a group or a line at once, and kept by the group for workcells created in it later |
 | `tests/memory_stores_and_what_workcells_get_from_them.test.ts` | a folder becomes a store with nothing written into it, and a workcell has its tools only while the store is attached and only to the level given; a spawn attaches a store that exists and makes a new one one time for all its workcells; a new name changes nothing else; a workcell at work is told one time; with the engine and the embedding model present: the work of a workcell is kept with no tool call, a second workcell finds it with a tool and gets related lines with its message, each change is in the history with its author, the store is put back before and after a change, and removal detaches it and keeps its files |
 | `tests/model_endpoints_in_the_openai_and_anthropic_formats.test.ts` | against a scripted server and with no Docker: the forms of an address for the two kinds; the key header and no header with no key; `extra_headers` with `{key}`; `max_completion_tokens` and no temperature after the endpoint refuses the usual field; a 401 is not sent again; one tool round trip in the Anthropic format with the reasoning block sent back unchanged, and not sent to a different endpoint; one more try without reasoning blocks after a refused signature; answers that were cut off or refused |
-| `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` | with a scripted model and a real machine: no helper unless the user lets it; a helper is a different Unix user on the files of its captain, each reads and changes what the other wrote, and a commit of the captain holds the work of both; a helper with no memory; a maximum of tokens for a helper and one for a captain with its helpers together; a helper is killed alone, and with its captain; a helper is removed with its captain |
+| `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` | with a scripted model and a real machine: no helper unless the user lets it; a helper is a different Unix user on the files of its captain, each reads and changes what the other wrote, and a commit of the captain has the work of both; a helper with no memory; a maximum of tokens for a helper and one for a captain with its helpers together; a helper is killed alone, and with its captain; a helper is removed with its captain |
 | `tests/channels_for_agents_people_and_gateways.test.ts` | with a scripted model, a real machine and a stand-in for Telegram: agents on a channel get what the others post and an agent that is not on it has no channel tool; a post of the user starts agents again that stopped; a message from the chat of the gateway is a post and starts the agent, the post of the agent goes to the chat, a different chat is refused, the token is in no record; a chat is connected with a code that is good one time, and five wrong codes end the sign-up; the posture counts the gateway; a team gets a channel; a spawn puts its workcells on a channel |
 | `tests/the_cockpit_on_other_devices.test.ts` | until switched on there is one door, on this computer only; no machine can be pointed at the control plane; switched on, a second door on the local network's address only, over HTTPS, with its own token; forgetting other devices shuts every one out at once, and closing the door stops the listening |
 | `tests/persistent_agents_and_time_signals.test.ts` | with a scripted model and a real machine: a persistent agent rests and a signal starts it again with its conversation; a time signal that was due while nothing could give it comes late, one time, and says so; an agent sets time signals for itself within limits and cannot touch one that the user set; the limit of tokens for one day; the Demiurge on a channel, where a change that widens access is not applied; ended agents and machines are removed; a machine gets a random name of three words |
@@ -1053,8 +1053,8 @@ Run by hand on the local 27B, 2026-11-25:
   store (new file, edit, search) were rendered and not pressed. The 103 descriptions of the engine's settings are the engine's own sentences with only the names
   replaced, so they are not in Simplified Technical English. The card "Last line captured" of the visualizer shows
   the id of a workcell and not its name. The refusal for a store tool that a workcell does not have says "The user
-  can grant it from the capability map", although the usual way is to attach a store. What the list shows a store
-  holds is counted at each change; a count from before a restart can be old until the next change. A store with
+  can grant it from the capability map", although the usual way is to attach a store. What the list shows that a store
+  has is counted at each change; a count from before a restart can be old until the next change. A store with
   many attached workcells takes captures from each of them with no limit on its size. The engine's models are
   the local ones; no other model server was tried. The store of the user's Hermes profile was not opened, attached
   or changed at any time.

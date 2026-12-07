@@ -12,7 +12,7 @@ Nothing a workcell can reach is in the first list.
 ## The interface's API
 
 Everything is under `/api/` on `http://127.0.0.1:8666` (`SHELLFIEND_PORT`, `SHELLFIEND_BIND`). Requests and answers
-are JSON. A request is admitted only if all three hold:
+are JSON. A request is admitted only if all three are true:
 
 - its `Host` is the control plane's own address,
 - its `Origin`, when there is one, is that same address (or `SHELLFIEND_DEV_ORIGIN`),
@@ -31,13 +31,13 @@ address given in `GET /other-devices`.
 |---|---|---|
 | `GET /other-devices` | | `{wanted, open, problem, address, also_as, certificate {fingerprint, shown_by_a_browser, expires, authority}, asked_from, link}`. `link` carries the token and is given only here, never in `/state` |
 | `POST /other-devices` | `{on}` | opens or closes the door. Opening is refused (403) unless asked from this computer's own door |
-| `POST /other-devices/forget` | | makes a new token and drops every connection that held the old one |
+| `POST /other-devices/forget` | | makes a new token and drops every connection that used the old one |
 
 ### Reading
 
 | request | answer |
 |---|---|
-| `GET /state` | the whole picture: `machines`, `cells`, `approvals {pending, recent}`, `credentials` (never the secrets), `models`, `memory {scopes, head}` (`head` changes whenever a note does), `deciding_agents`, `standing {who_decides, capability_gates}` (what holds for every workcell), `new_workcell_capabilities` (the gates a workcell created now would start with), `who_decides_in_words` (a sentence for every rule key in use), `extensions`, `capabilities`, `settings {clearance_model, signal_model, stt_url, recent_repos}`, and `vocabulary {gate_levels, network_profiles, signals}` so the interface does not keep its own copy of the lists |
+| `GET /state` | the whole picture: `machines`, `cells`, `approvals {pending, recent}`, `credentials` (never the secrets), `models`, `memory {scopes, head}` (`head` changes whenever a note does), `deciding_agents`, `standing {who_decides, capability_gates}` (what applies to every workcell), `new_workcell_capabilities` (the gates a workcell created now would start with), `who_decides_in_words` (a sentence for every rule key in use), `extensions`, `capabilities`, `settings {clearance_model, signal_model, stt_url, recent_repos}`, and `vocabulary {gate_levels, network_profiles, signals}` so the interface does not keep its own copy of the lists |
 | `GET /state` → `attention` | `by_workcell` (workcell id to its reasons, most urgent first: `{key, kind, urgency, since, says, detail, can_be_marked_seen}`; `says` is the control plane's line, `detail` may quote an agent and is for the cockpit only), `ways` (the settings below), `quiet_hours_now`, and the words for urgencies and thresholds. `kind` is one of `waiting_for_your_decision`, `asks_for_you`, `failed`, `finished`, `quiet`, `repeating_itself`, `nearly_out`, `refused_at_the_boundary` |
 | `GET /state` → `groups`, `questions` | `groups`: `[{name, workcells, who_decides, capability_gates}]`. `questions`: the open ones, `[{id, cell_id, machine_id, question, asked_at, status, answer, ended_at, the_workcell_waits}]`; `the_workcell_waits` is whether its call is still waiting to read the answer |
 | `GET /events?cell=&machine=&type=&after=&limit=&search=` | events from the log, oldest first. `type` is a prefix (`net.`, `capability.`), `after` an event number, `limit` at most 1000 |
@@ -130,7 +130,7 @@ The signals (`SIGNALS` in `server/signals.ts`; `GET /state` carries the same lis
 | `detach_memory_store` | a workcell | `store` |
 
 A signal names its target with `cell` or `machine` (an id or a name) or `approval`; the ones aimed at everything
-name none, and `set_who_decides` with no `cell` holds for every workcell, now and later; `set_standing_up_workcells`
+name none, and `set_who_decides` with no `cell` applies to every workcell, now and later; `set_standing_up_workcells`
 with no `cell` sets what workcells created from now on start with. A spawn request takes `group`. Who approves a request that needs approval is looked up nearest first: the workcell's own rule,
 the rule of its line, its group's, the standing one. Gate levels are `free`,
 `logged`, `cleared`, `approval`, `never`. Whether a signal widens access (`loosens`) is worked out by code from the
@@ -145,7 +145,7 @@ The rest are the broker's own records, changed directly and written to the event
 | `DELETE /machines/:id` | | kills its workcells and destroys it. Refused for a machine that runs an installed extension |
 | `POST /cells/:id/browser` | `{command, args}` | the user acting in a workcell's browser: `open`, `click_at`, `keys`, `press`, `scroll`, `back`, `close` |
 | `POST /credentials` | `{name, hosts, secret, description?, gates?, rules?}` | stores or changes a credential. `secret` may be left out when changing. The answer never contains it |
-| `DELETE /credentials/:name` | | removes it and takes it from every workcell that held it |
+| `DELETE /credentials/:name` | | removes it and takes it from every workcell that had it |
 | `POST /models` | `{id, provider, base_url, model, key_credential?, context_tokens?, extra_body?, extra_headers?}` | `provider` is the wire format: `openai_compatible` or `anthropic`. `base_url` can be the root, the root with `/v1`, or the full path. The key is the name of a stored credential, and is not given here. `extra_body` is added to each request. `extra_headers` is added to the headers, and a value that contains `{key}` gets the key. An existing `id` replaces that endpoint |
 | `DELETE /models/:id` | | refused for the last model |
 | `POST /settings` | `{clearance_model?, signal_model?, stt_url?}` | `clearance_model` is the model of the deciding agent that ships, the reviewer |

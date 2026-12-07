@@ -1,66 +1,74 @@
 <h1><img src="docs/pictures/shellfiend_header_with_the_sigil.svg" alt="Shellfiend: Doomroom Overdrive" width="100%"></h1>
 
-**Unleash the agents. Hold the gates.**
+**Let your agents rage behind a wall, and decide for yourself what gets through it.**
 
-Your agents get a shell, a goal and a cell to rage in, across as many repositories as you throw at them. Nothing
-crosses the wall unless the Demiurge lets it through. The Demiurge answers to you.
+Shellfiend is a control room for agents that work on their own. Each agent gets a shell, a goal and a cell to rage
+in, across as many repositories as you throw at it. Outside every cell stands the Demiurge: the one process that
+makes the cells, keeps the credentials, and passes or stops everything that tries to leave. It is also the agent that
+you talk to, and it answers to you.
 
-Yes, that is the name. The software is more serious than the name. Mostly.
+Yes, that is the name, and the software is more serious than the name most of the time.
 
 ![The map fills: thirteen agents on three models start their work, one asks a question, and the Demiurge says what each one does.](docs/pictures/thirteen_agents_on_three_models_fill_the_map.gif)
 
 *A real run, at about sixteen times the speed. Thirteen agents build a roguelike, a browser synth, a star map and
-a dossier of unexplained signals from space, on Claude, GPT and a model on this computer, all at once. One of them
-stops to ask you a question. The Demiurge tells you what everyone is doing.*
+a dossier of unexplained signals from space, on Claude, GPT and a model on this computer, all at once, while one of
+them stops to ask you a question and the Demiurge tells you what everyone is doing.*
 
 ## The idea
 
-Most agent tools try to make the agent behave. They scan its commands, nag you at each step, or hand it a short list
-of approved toys. Shellfiend does none of that. It builds a wall and lets the agent loose behind it.
+Most agent tools try to make the agent behave: they scan its commands, nag you at each step, or hand it a short list
+of approved toys. Shellfiend builds a wall and lets the agent loose behind it. The wall is made of the network, a
+proxy and Unix permissions, so nothing depends on a guess about which commands look dangerous, and nothing an agent
+writes is trusted because an agent wrote it.
 
-- **The agent acts.** A model, a shell and a goal. No job titles. You start it, talk to it, pause it, stop it.
-- **The workcell is where it acts.** Its own Unix user in a container, its own clones of your repositories on its own
-  branches, and a boundary. Inside, the agent does what it wants. That is the point.
-- **The Demiurge stands outside.** It makes the workcells and holds the credentials. Everything that crosses a
-  boundary goes through it, and it writes every crossing down.
-- **You own the boundary.** Each workcell shows what it can reach, what can leave, and what stops first. Flip a
-  switch or say a sentence to change it.
+The system has four parts:
+
+- **The agent** is a model with a shell and a goal, and it has no job title. You start it, talk to it, pause it and
+  stop it.
+- **The workcell** is where the agent acts: its own Unix user in a container, its own clones of your repositories on
+  its own branches, and a boundary around all of it. Inside the boundary the agent does what it wants, which is the
+  point of the wall.
+- **The Demiurge** stands outside. It makes the workcells and keeps the credentials, and everything that crosses a
+  boundary goes through it and is written down.
+- **You** own the boundary. Each workcell shows what it can reach, what can leave and what must ask you first, and
+  you change any of that with a switch or a sentence.
 
 ![The agents. One of them waits for an answer from you.](docs/pictures/the_grid_with_a_request_that_waits_for_you.png)
 
-*The same run as cards. `ashfall-crawler` and `voidchoir` each lead four helpers. `deadreckoner` does nothing until
-you answer it. `signal-hunter` stays on and rests until someone calls.*
-
-Nothing an agent writes is trusted because an agent wrote it. The network, the proxy and Unix permissions do the
-work. Not a regex with opinions about `rm`.
+*The same run as cards. `ashfall-crawler` and `voidchoir` each lead four helpers, `deadreckoner` does nothing until
+you answer it, and `signal-hunter` stays on and rests until someone calls.*
 
 ## What you get
 
-**A Demiurge you can talk to.** Type or speak. Ask what the agents are doing. Tell it what you want and it comes back
-with a plan. Nothing happens until you confirm.
+**Talk to the Demiurge.** Type or speak to it to ask what the agents are doing, or tell it what you want and it comes
+back with a plan that does nothing until you confirm it.
 
 <img src="docs/pictures/one_sentence_to_the_demiurge.png" width="371" alt="A sentence to the Demiurge, its reply, and the plan that it proposes.">
 
-**The map.** Agents and their helpers in the middle. Models, memory, credentials, repositories, machines and the web
-on the right. You and the channels on the left. A line lights up when something crosses it.
+**See the whole operation on the map.** The agents and their helpers are in the middle, with the models, memory,
+credentials, repositories, machines and the web on the right, and you and the channels on the left. A line lights up
+when something crosses it.
 
 ![The map, with thirteen agents, three models, four repositories and five machines.](docs/pictures/the_map.png)
 
-**Gates you hold.** An agent gets a placeholder, never the secret. A request that needs your word stops at the
-boundary and waits. You see where it goes and what it carries, and then you decide.
+**Decide what gets out.** An agent never sees a real secret, only a placeholder that the Demiurge swaps for the real
+thing on the way out. When a request needs your word, it stops at the boundary and waits while you look at where it
+is going and what it carries.
 
-![A request with a credential, stopped at the boundary until the user says yes.](docs/pictures/a_request_held_at_the_boundary.png)
+![A request with a credential, stopped at the boundary until the user says yes.](docs/pictures/a_request_that_waits_at_the_boundary.png)
 
 **And the rest:**
 
-- Any model service: hosted, a gateway, or a server under your desk. Many at once.
-- One workcell holds as many repositories as the work needs. Work comes back as a diff that you land.
-- Agents that start their own helpers, with one limit of tokens and minutes for the whole team.
-- Agents that stay, rest, and wake on a message or a time signal.
-- Channels for agents and people, and Telegram, so the whole room fits in your pocket.
-- The Demiurge with a face and a voice, on your phone, if you are that kind of person.
-- MCP servers, plugins, personas, skills, and tools that agents write. Each one behind a gate.
-- Every command, request and decision on a timeline.
+- Any model service works, whether it is hosted, a gateway, or a server under your desk, and you can use many at
+  once.
+- One workcell takes as many repositories as the work needs, and the work comes back as a diff that you land.
+- Agents start their own helpers, with one limit of tokens and minutes for the whole team.
+- Agents can stay on, rest when their work is done, and wake on a message or a time signal.
+- Channels connect agents and people, and Telegram puts the whole room in your pocket.
+- The Demiurge can have a face and a voice on your phone, if you are that kind of person.
+- MCP servers, plugins, personas, skills and the tools that agents write are all here, each one behind a gate.
+- Every command, request and decision is on a timeline.
 
 ## Start it
 
@@ -97,25 +105,24 @@ Shellfiend prints an address with a token. Open it in a browser. Then give it a 
 | | |
 | --- | --- |
 | [**The tour**](docs/tour/README.md) | Every feature, with pictures: [command the operation](docs/tour/command_the_operation.md), [agents and their work](docs/tour/agents_and_their_work.md), [connect models, tools and people](docs/tour/connect_models_tools_and_people.md). |
-| [**The security model**](docs/SECURITY_MODEL.md) | What the wall is made of. What untrusted content is. What the Demiurge can and cannot do. What is not protected. |
-| [**Proof**](docs/PROOF.md) | 160 tests that start real containers and try to break out. Which test proves which claim. |
-| [**Status**](docs/STATUS.md) | What was run, and what was not. Exact, and not loud. |
+| [**The security model**](docs/SECURITY_MODEL.md) | What the wall is made of, what counts as untrusted content, what the Demiurge can and cannot do, and what is not protected. |
+| [**Proof**](docs/PROOF.md) | 160 tests that start real containers and try to break out, with a list of which test proves which claim. |
+| [**Status**](docs/STATUS.md) | What was run and what was not, stated exactly and without the noise. |
 | [**Design**](docs/DESIGN.md) | The full design, for people who read those. The words of the product are in [WORDS](docs/WORDS.md), the API in [API](docs/API.md). |
 
 ## What this is not
 
-- Not a chat window with a terminal bolted on.
-- Not a canvas where you wire boxes together.
-- Not a cast of agents with job titles. An agent is a model with a shell and a goal.
-- Not a command scanner that calls itself safety.
+Shellfiend has no chat window with a terminal bolted on and no canvas where you wire boxes together. It has no cast
+of agents with job titles either, because an agent is a model with a shell and a goal. It does not scan commands and
+call that safety.
 
 ## Status
 
-Early software, and this part is exact. It ran on one Linux computer. Agents did real work on a model on that
-computer and on the hosted services of OpenAI and Anthropic. Work of many hours on a hosted service is not tried, and
-Telegram is tested against a stand-in server only. The full list of what was run and what was not is in
+This is early software, and this section is exact about it. It ran on one Linux computer, where agents did real work
+on a local model and on the hosted services of OpenAI and Anthropic. Work of many hours on a hosted service is not
+tried, and Telegram is tested against a stand-in server only. The full list of what was run and what was not is in
 [docs/STATUS.md](docs/STATUS.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Take it. Use it. Unleash something.
+MIT, in [LICENSE](LICENSE): take it, use it, and unleash something of your own.

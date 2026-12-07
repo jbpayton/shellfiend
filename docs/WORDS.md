@@ -120,7 +120,7 @@ name for the same thing.
 | signal (to an agent) | What starts an agent or reaches it at work: a message from the user, a post on a channel, a time signal. (A "signal" to the Demiurge is a change that the user asks for. The context says which.) |
 | time signal | A schedule, a text and the agent that gets it. Say "set" and "remove" for a time signal, and "given" when it reached the agent. Do not say "cron job" or "reminder". |
 | persona | Who an agent is: a text from the library that goes into its system prompt. An agent has one or none. A persona is not an extension. |
-| library | The folder on the user's computer that holds the personas and the skills as files. |
+| library | The folder on the user's computer that has the personas and the skills as files. |
 | memory store | A named store that agents can be attached to. Its kinds are Notes, Associative memory, Folder of markdown files. |
 | model endpoint | An address that answers model requests, with its model name and its key. |
 | workspace | The directory that a workcell works in. A checkpoint is a commit of the workspace. |

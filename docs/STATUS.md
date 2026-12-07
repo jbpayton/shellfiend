@@ -32,7 +32,7 @@ Early software. No loud voice on this page, because this part has to be exact:
 - The approval of sends after untrusted data is tested with a real machine and the real proxy against stand-in servers
   on the same computer, with the commands of an agent and no model. How much it asks you in long work on the open
   web is not known yet. It does not see untrusted text in a repository, in Telegram or in a post of a different
-  agent, and it does not hold a read. See [the security model](SECURITY_MODEL.md#untrusted-content).
+  agent, and it does not stop a read. See [the security model](SECURITY_MODEL.md#untrusted-content).
 - A machine can get a stronger runtime of Docker (gVisor or Kata Containers), and
   `machine/install_a_stronger_runtime.sh` installs one. This was run with the standard runtime only, and the cockpit
   has no control for it.
