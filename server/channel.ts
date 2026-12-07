@@ -57,6 +57,9 @@ const handlers: Record<string, Handler> = {
       emit("network.denied", `The proxy blocked the request from ${who}: ${facts.method} ${url}`, where, { method: facts.method, url, addresses: body.addresses, reason: reach.reason });
       return { action: "deny", reason: reach.reason };
     }
+    // A request that says no workcell, or a wrong one, is from one of the workcells of this machine, and nobody knows which.
+    // So it gets the rules of all of them: the mark of each one, and one count of bytes for the machine.
+    const theyAll = cell ? [] : cellsOf(machine.id);
     const verdict = judgeRequest(machine, cell, facts);
     if (verdict.refuse) {
       emit("boundary.denied", `The Demiurge refused the request from ${who}: ${verdict.crossing.title}`, where, { crossing: verdict.crossing, reason: verdict.refuse });
@@ -71,7 +74,7 @@ const handlers: Record<string, Handler> = {
         explanation: `${url}. A WebSocket is a channel in two directions. The upload budget does not count the data that goes through it.` };
     }
     // After untrusted data, a request that is not a read needs approval. A write to a repository that the user opened to this workcell stays open.
-    ({ level, crossing } = gateAfterUntrustedData(level, crossing, cell, crossing.risk !== "read_only" && !crossing.key.startsWith("repository:")));
+    ({ level, crossing } = gateAfterUntrustedData(level, crossing, cell ?? theyAll.find((one) => one.read_untrusted_data) ?? null, crossing.risk !== "read_only" && !crossing.key.startsWith("repository:")));
     const outcome = await passGate(level, crossing, cell, machine);
     if (!outcome.allowed) {
       emit("network.denied", `A gate stopped the request from ${who}: ${crossing.title}`, where, { method: facts.method, url, by: outcome.by, reason: outcome.reason });
@@ -84,9 +87,12 @@ const handlers: Record<string, Handler> = {
       cells.save(current);
       // For the map: something went from this workcell to the web. Not kept.
       publish("traffic", { kind: "web", host: facts.host, method: facts.method }, current.id);
+    } else if (verdict.upload_bytes > 0) {
+      const itsMachine = machines.get(machine.id);
+      if (itsMachine) { itsMachine.upload_bytes_of_no_workcell = (itsMachine.upload_bytes_of_no_workcell ?? 0) + verdict.upload_bytes; machines.save(itsMachine); }
     }
     // What comes back goes into the workcell. From the web that is untrusted data; with a credential it is, unless the user said that the credential is trusted.
-    if (!verdict.credential) theWorkcellReadUntrustedData(cell?.id, WEB);
+    if (!verdict.credential) for (const one of cell ? [cell] : theyAll) theWorkcellReadUntrustedData(one.id, WEB);
     else if (!verdict.credential.trusted) theWorkcellReadUntrustedData(cell?.id, `${verdict.credential.hosts[0]} (with the credential ${verdict.credential.name})`);
     flows.set(body.flow, { cell_id: cell?.id ?? null, at: Date.now() });
     if (flows.size > 5000) for (const [id, flow] of flows) if (Date.now() - flow.at > 600_000) flows.delete(id);

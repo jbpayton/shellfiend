@@ -3,7 +3,7 @@
 // and broker enforce, so the picture cannot drift from the behaviour.
 import { gateAfterUntrustedData, sendsNeedApprovalAfterUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
 import { isADoorOfTheControlPlane } from "./the_cockpit_on_other_devices.ts";
-import { cells, channels, credentials, machines } from "./registry.ts";
+import { cells, cellsOf, channels, credentials, machines } from "./registry.ts";
 import { deciderInWords, NOBODY, whereItWasSet, whoDecides } from "./deciders.ts";
 import { scopeInWords } from "./memory.ts";
 import { isAToolOfAMemoryStore, storesInWordsOf } from "./memory_stores.ts";
@@ -104,10 +104,22 @@ export function pathIsInRepository(path: string, repository: string): boolean {
   return after === "" || after.startsWith("/") || after === ".git" || after.startsWith(".git/");
 }
 
+/**
+ * The bytes that count against the upload budget for this request. A request that says no workcell (or a wrong one)
+ * gets no budget of its own: what it sent counts for each workcell of the machine, and it is itself counted with
+ * all that the workcells of the machine sent. So a workcell cannot send more by leaving its name out.
+ */
+export function uploadBytesThatCountFor(machine: Machine, cell: Cell | null): number {
+  const ofNoWorkcell = machines.get(machine.id)?.upload_bytes_of_no_workcell ?? machine.upload_bytes_of_no_workcell ?? 0;
+  if (cell) return (cells.get(cell.id) ?? cell).usage.upload_bytes + ofNoWorkcell;
+  return cellsOf(machine.id).reduce((sum, one) => sum + one.usage.upload_bytes, 0) + ofNoWorkcell;
+}
+
 /** Classify one outbound HTTP request and say which gate it must pass. */
 export function judgeRequest(machine: Machine, cell: Cell | null, facts: RequestFacts): RequestVerdict {
   const destination = `${facts.scheme}://${facts.host}${[80, 443].includes(facts.port) ? "" : ":" + facts.port}${facts.path}`;
-  const reading = SAFE_METHODS.has(facts.method) || isReadDespiteMethod(facts);
+  // A request that carries a body sends data, whatever its method says: a GET with a file in it is not a read.
+  const reading = (SAFE_METHODS.has(facts.method) && !(facts.body_bytes > 0)) || isReadDespiteMethod(facts);
   const sent = facts.body_bytes + (facts.query_bytes > 512 ? facts.query_bytes : 0);
   const base = { destination, payload_sample: facts.body_sample.slice(0, 2000) };
 
@@ -154,7 +166,7 @@ export function judgeRequest(machine: Machine, cell: Cell | null, facts: Request
     return { level: gates.web_read, upload_bytes: sent, credential: null, refuse: null,
       crossing: { key: `web.read:${facts.host}`, kind: "network", title: `Read ${facts.host}`, explanation: `${facts.method} ${destination}`, risk: "read_only", ...base, details: { method: facts.method, host: facts.host } } };
   }
-  const used = cell?.usage.upload_bytes ?? 0;
+  const used = uploadBytesThatCountFor(machine, cell);
   const overBudget = used + sent > machine.network.upload_budget_bytes;
   const large = sent > machine.network.large_send_bytes;
   const level = large || overBudget ? gates.web_send_large : gates.web_send_small;
@@ -311,6 +323,11 @@ export function posture(machine: Machine, cell: Cell): Posture {
     out.push(`writes as ${name} (${gate === "cleared" || gate === "approval" ? `decided by ${deciderInWords(whoDecides(cell, `capability:${name}.write`, gate))}` : gate === "never" ? "refused" : "nobody asked"})`);
   }
   for (const grant of cell.open_repositories ?? []) out.push(`anything in the repository ${grant.repository} as ${grant.credential}`);
+  // The draft pull request goes to the GitHub remote of a repository of the workcell, with the token that the Demiurge keeps.
+  const pullRequest = cell.capabilities["github.pr.create_draft"];
+  if ((cell.workspace || cell.more_workspaces?.length) && pullRequest && pullRequest !== "never" && credentials.get("github")) {
+    out.push(`a draft pull request on the GitHub remote of its repository (${pullRequest === "cleared" || pullRequest === "approval" ? `decided by ${deciderInWords(whoDecides(cell, "capability:github.pr.create_draft", pullRequest))}` : "with no approval"})`);
+  }
   // A channel is a way through the boundary when a different member can send data out, or a gateway is connected.
   for (const channel of channels.all().filter((one) => one.cells.includes(cell.id))) {
     const withTheWeb = channel.cells.filter((id) => id !== cell.id).map((id) => cells.get(id)).filter((other): other is Cell => !!other && !["none", "localhost_only"].includes(machines.get(other.machine_id)?.network.profile ?? "none"));
@@ -323,7 +340,7 @@ export function posture(machine: Machine, cell: Cell): Posture {
     ? "Nothing that this workcell reads can leave the machine. The only route out is a request to the Demiurge."
     : three
       ? `This workcell can read ${privateData[0]} and can also send data out. No secret is in the workcell, but the source can leave through ${out.join(", and ")}. ` +
-        (webOpen && net.profile !== "approved_domains" ? "A web page that it reads can tell it to do that. To prevent this, change the profile to approved domains or package registries." : "It can send only to the destinations in the approved list.")
+        (webOpen && net.profile !== "approved_domains" ? "A web page that it reads can tell it to do that. To prevent this, change the profile to approved domains." : "It can send only to the destinations in the approved list.")
       : `The ways out are ${out.join(", and ")}.`;
   return {
     private_data: { present: privateData.length > 0, what: privateData },

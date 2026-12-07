@@ -39,6 +39,8 @@ export interface Machine {
   created_at: string;
   next_uid: number;
   error?: string;
+  /** The bytes that went out of this machine in requests that said no workcell, or a wrong one. They count for each workcell of the machine. */
+  upload_bytes_of_no_workcell?: number;
   /** The Docker runtime that the machine was made with, when it is not the standard one of Docker. */
   runtime?: string;
   /** Set on a machine that exists only to run one installed extension. */

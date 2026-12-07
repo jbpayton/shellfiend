@@ -157,7 +157,7 @@ test("an answer that comes after the workcell finished starts it again with the 
   assert.ok(!reasons(cell).some((reason) => reason.startsWith("asks_for_you")));
 });
 
-test("a question is taken back by the workcell, closed by the user, or closed because the workcell was killed", { timeout: 120_000 }, async () => {
+test("a question is taken back by the workcell, closed by the user, or closed because the workcell was stopped", { timeout: 120_000 }, async () => {
   const cell = await begin("changes-its-mind", [
     { bash: 'sf call user.ask question="First question?" wait_seconds=0' },
     { bash: "sf call user.ask withdraw=true" },

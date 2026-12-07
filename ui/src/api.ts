@@ -205,7 +205,7 @@ export interface Snapshot {
     /** The search provider behind the tool web.search of the agents. null: none is set, and the agents have no web search. */
     web_search?: { kind: string; url: string; on: boolean } | null; kinds_of_search_provider?: string[];
     /** If each of the two speech servers answers now, and the voices that the server that speaks has. Not there on an older server. */
-    speech?: { listens: boolean; speaks: boolean; voices: string[] };
+    speech?: { listens: boolean; speaks: boolean; voices: string[]; /** The Demiurge can start the speech servers itself: their addresses are on this computer. */ can_start?: boolean; /** How far a start of the speech servers by the Demiurge is. */ start?: { step: "none" | "builds" | "starts" | "ready" | "failed"; says: string }; size_of_the_models?: string };
   };
   /** Which workcells need you (by workcell id, the most urgent reason first) and how you are told. */
   attention: { by_workcell: Record<string, ReasonForAttention[]>; ways: WaysToBeTold; quiet_hours_now: boolean; urgencies: Urgency[]; urgency_in_words: Record<Urgency, string>; tell_in_words: Record<Tell, string>; formats_of_a_post: string[] };

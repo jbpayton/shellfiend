@@ -184,7 +184,7 @@ test("a helper can start with no memory, with a maximum of tokens of its own, an
   assert.match(cells.get(lead.id)!.result ?? "", /Both helpers stopped|the limit of 1200 tokens for you and the agents that you started, together/);
 });
 
-test("when a captain is killed, its helper is killed, and only the helper stops when the helper is killed", { timeout: 180_000 }, async () => {
+test("when a captain is stopped, its helper is stopped, and only the helper stops when the helper is stopped", { timeout: 180_000 }, async () => {
   helper("HELPER-SLOW-ONE", [{ bash: "sleep 300", timeout_seconds: 600 }]);
   helper("HELPER-SLOW-TWO", [{ bash: "sleep 300", timeout_seconds: 600 }]);
   const lead = await captain("kiwi-captain", "CAPTAIN-KIWI", [

@@ -400,6 +400,8 @@ export async function writeCellEnvironment(cell: Cell): Promise<void> {
     `git config --global user.email ${user}@shellfiend.invalid`,
     "git config --global init.defaultBranch main",
     "git config --global advice.detachedHead false",
+    // Git says who it is to a proxy only after the proxy asks, and this proxy does not ask. With this, git sends the name of the workcell with its first request.
+    "git config --global http.proxyAuthMethod basic",
     // Caches that tools make are not work: they stay out of the commits and the diff of the agent.
     "mkdir -p ~/.shellfiend && printf '__pycache__/\\n*.pyc\\n.pytest_cache/\\n.mypy_cache/\\n.ruff_cache/\\n' > ~/.shellfiend/gitignore && git config --global core.excludesFile ~/.shellfiend/gitignore",
     // Git refuses a repository that a different user owns unless it is named here.

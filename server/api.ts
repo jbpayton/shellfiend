@@ -43,6 +43,7 @@ import { browserCommand, browserFrame } from "./browser.ts";
 import { attachTerminal } from "./terminal.ts";
 import { KINDS_OF_SEARCH_PROVIDER, searchProvider, setSearchProvider } from "./web_search_through_a_search_provider.ts";
 import { checkedRuntime, runtimesOfDocker, setRuntimeOfNewMachines } from "./the_runtime_of_a_machine.ts";
+import { SIZE_OF_THE_MODELS, startOfTheSpeechServers, startTheSpeechServers, theSpeechServersCanStartHere } from "./the_speech_servers.ts";
 import { mcpServersForTheCockpit, readTheToolsAgain, removeMcpServer, setIfAnMcpServerIsTrusted, setMcpServer, setToolOfAnMcpServer, startTheLoginOfAnMcpServer, theLoginOfAnMcpServerCameBack } from "./tools_of_mcp_servers.ts";
 import { fileOfAWorkcell, folderOfAWorkcell, sendFileOfAView, sendFileOfAWorkcell, viewOfAPage } from "./the_files_of_a_workcell.ts";
 import {
@@ -338,6 +339,11 @@ const routes: Route[] = [
   }],
   ["DELETE", /^\/api\/mcp-servers\/([\w-]+)$/, ({ params }) => { removeMcpServer(params[0]); return { removed: params[0] }; }],
   ["DELETE", /^\/api\/models\/([\w.-]+)$/, ({ params }) => { need(models.all().length > 1, "this is the only model"); models.drop(params[0]); return { removed: params[0] }; }],
+  // The user asks the Demiurge to start the speech servers on this computer. The answer comes at once; the state of the cockpit says how far it is.
+  ["POST", /^\/api\/speech\/start$/, () => {
+    try { return startTheSpeechServers(setting("stt_url", DEFAULT_STT), setting("tts_url", DEFAULT_TTS), () => { announceChange("settings", "speech"); void lookAtTheSpeechServers(); }); }
+    catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); }
+  }],
   // The runtimes that Docker has. To choose one for new machines, Shellfiend makes a machine with it first and sees that a workcell in it works.
   ["GET", /^\/api\/machine-runtimes$/, async () => ({ ...(await runtimesOfDocker()), chosen: checkedRuntime() })],
   ["POST", /^\/api\/settings$/, async ({ body }) => {
@@ -489,7 +495,7 @@ async function speak(request: IncomingMessage): Promise<{ audio: Buffer; type: s
 // The two speech servers are optional. The Demiurge looks from time to time whether each one answers, so that the
 // cockpit can show a control only when there is something behind it.
 const speechNow = { listens: false, speaks: false, voices: [] as string[] };
-const speechServers = () => ({ ...speechNow });
+const speechServers = () => ({ ...speechNow, can_start: theSpeechServersCanStartHere(setting("stt_url", DEFAULT_STT), setting("tts_url", DEFAULT_TTS)), start: startOfTheSpeechServers(), size_of_the_models: SIZE_OF_THE_MODELS });
 const answers = (url: string): Promise<boolean> => fetch(new URL("/health", url), { signal: AbortSignal.timeout(2000) }).then((response) => response.ok, () => false);
 async function lookAtTheSpeechServers(): Promise<void> {
   const before = JSON.stringify(speechNow);

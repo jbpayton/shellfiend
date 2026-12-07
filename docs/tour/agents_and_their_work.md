@@ -24,8 +24,7 @@ One agent is always in charge of a piece of work. If you allow it, that agent st
 They share the files, each as its own Unix user, so you can stop one helper and still see who did what. A helper can
 start with no memory of the work so far, which is what you want from a reviewer.
 
-Limits are counted in tokens and minutes, never in turns, and one limit can cover an agent and all of its helpers
-together.
+Limits are counted in tokens and minutes, and one limit can cover an agent and all of its helpers together.
 
 ## Persistent agents stay on
 

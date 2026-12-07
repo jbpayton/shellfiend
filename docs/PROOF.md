@@ -3,13 +3,15 @@
 [← Shellfiend](../README.md) · [The tour](tour/README.md) · [The security model](SECURITY_MODEL.md) · [Proof](PROOF.md) · [Status](STATUS.md) · [Design](DESIGN.md)
 
 
-Do not take our word for it. The tests start real containers, put real processes inside them, and try to break out.
+Do not take our word for it. Most of the tests start real containers behind the real proxy and put real processes
+inside them. Some of those try to get out. The others test one part with no container: the formats of the model
+services, the line of requests, the lookups in the memory stores.
 
 ```sh
 npm test
 ```
 
-160 tests in 26 files. Some of the claims they prove:
+161 tests in 26 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -18,10 +20,11 @@ npm test
 | A machine with the profile "none" reaches nothing | `tests/boundary.test.ts` |
 | A credential is a placeholder inside the workcell, and the real secret exists only past the proxy | `tests/boundary.test.ts` |
 | A large send waits for a decision, and small sends are counted against a budget | `tests/boundary.test.ts` |
-| Workcells on one machine cannot read the home directories of each other | `tests/boundary.test.ts` |
+| Workcells on one machine cannot read the home directories of each other, when the machine gives them no root | `tests/boundary.test.ts` |
 | Your checkout is not touched until you land the work | `tests/boundary.test.ts` |
-| No machine can be pointed at the Demiurge, whatever its lists say | `tests/the_cockpit_on_other_devices.test.ts` |
+| No machine can be pointed at the Demiurge, whatever its lists say (a test of the check, with no container) | `tests/the_cockpit_on_other_devices.test.ts` |
 | After a workcell read a web page, its next send to the web waits for you, and a read does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
+| A request that says no workcell gets no way around the mark or the count of bytes, and a GET that carries data is a send | `tests/a_workcell_that_read_untrusted_data.test.ts` |
 | The Demiurge and the agents read the memory stores a page at a time, and an agent sees only the stores that it was given | `tests/looking_into_memory_stores.test.ts` |
 | What an untrusted MCP server gives back reaches the agent marked as data; a tool that writes needs approval after that, a tool that only reads does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
 | The boundary applies to the browser in a workcell too | `tests/browser_in_a_workcell.test.ts` |
@@ -55,6 +58,9 @@ To run one file:
 node --disable-warning=ExperimentalWarning --test tests/boundary.test.ts
 ```
 
-Most tests use a scripted model, so the result does not depend on a model's mood. Some use a real model endpoint.
+Most tests use a scripted model, so the result does not depend on what a model answers. Seven use a real model
+endpoint, and they are skipped when none answers. Two rows of the table are of that kind: the sentence that makes a
+proposal, and the deciding agent that does not let source leave. A real model does not give the same answer each
+time, so one of these can fail in a run and pass in the next.
 
 What each of these claims means, and what is not claimed, is in [the security model](SECURITY_MODEL.md).

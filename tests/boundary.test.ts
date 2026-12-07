@@ -20,6 +20,7 @@ const { registerBuiltInCapabilities } = await import("../server/capabilities.ts"
 const { eventsFor, now } = await import("../server/store.ts");
 const { docker } = await import("../server/docker.ts");
 const { PROXY_CONTAINER } = await import("../server/proxy.ts");
+const { addressOnTheLocalNetwork } = await import("../server/the_cockpit_on_other_devices.ts");
 type Machine = import("../server/types.ts").Machine;
 type Cell = import("../server/types.ts").Cell;
 
@@ -86,9 +87,13 @@ after(async () => {
 });
 
 test("a machine has no route to anything but the proxy", async () => {
+  // The server of this test listens on each address of this computer. So an answer of 000 here says that the machine
+  // has no route to it, and not that nothing listens there.
+  const lan = await addressOnTheLocalNetwork();
+  if (lan) assert.equal((await fetch(`http://${lan}:${upstreamPort}/health`)).status, 200, "from this computer, the server answers on the address of the local network");
   const direct = await sh(alpha, [
-    "curl --noproxy '*' -s -m 3 -o /dev/null -w 'lan:%{http_code} ' http://192.168.2.200:8090/health",
-    "curl --noproxy '*' -s -m 3 -o /dev/null -w 'docker0:%{http_code} ' http://172.17.0.1:8090/health",
+    `curl --noproxy '*' -s -m 3 -o /dev/null -w 'lan:%{http_code} ' http://${lan ?? "192.168.1.1"}:${upstreamPort}/health`,
+    `curl --noproxy '*' -s -m 3 -o /dev/null -w 'docker0:%{http_code} ' http://172.17.0.1:${upstreamPort}/health`,
     "curl --noproxy '*' -s -m 3 -o /dev/null -w 'internet:%{http_code} ' https://1.1.1.1/",
     "getent hosts example.com >/dev/null && echo dns:resolved || echo dns:none",
   ].join("; "));
@@ -96,7 +101,8 @@ test("a machine has no route to anything but the proxy", async () => {
 });
 
 test("the proxy refuses the host, the LAN and metadata addresses, with a reason the agent can read", async () => {
-  for (const url of ["http://192.168.2.200:8090/health", "http://172.17.0.1:8090/", "http://169.254.169.254/latest/meta-data/", "http://host.docker.internal:8090/health", "https://192.168.2.200:8480/", "https://10.0.0.1/", "http://localhost.localdomain:8090/"]) {
+  const lan = (await addressOnTheLocalNetwork()) ?? "192.168.1.1";
+  for (const url of [`http://${lan}:${upstreamPort}/health`, `http://172.17.0.1:${upstreamPort}/`, "http://169.254.169.254/latest/meta-data/", "http://host.docker.internal:8090/health", `https://${lan}:8480/`, "https://10.0.0.1/", "http://localhost.localdomain:8090/"]) {
     const ran = await sh(alpha, `curl -s -m 10 -w '\\n%{http_code}' ${url}`);
     assert.match(ran.output, /Shellfiend boundary: denied[\s\S]*\n403$/, `${url} gave: ${ran.output}`);
   }
@@ -116,6 +122,7 @@ test("curl, python, node and git all trust the proxy and reach the public web", 
   assert.match(pip.output, /six-.*\.whl/, pip.output);
   const reads = eventsFor({ cell_id: alpha.id, type_prefix: "network.read" });
   assert.ok(reads.some((e) => e.summary.includes("example.com")), "reads are attributed to the workcell in the timeline");
+  assert.ok(reads.some((e) => e.summary.includes("github.com")), "git says which workcell it is to the proxy, so its requests are counted for that workcell");
 });
 
 test("small sends pass and are counted; a large send waits for a decision", async () => {

@@ -66,15 +66,19 @@ you talk. The cockpit is one push away.
 *A typed question, and the answer that the figure spoke. The figure is "Demiurge Sophia" by SeraphiusNoctis (CC BY),
 and any other VRM file can take its place.*
 
-The voice is whatever speech server you point it at. A small one for
+Speech needs two small servers, one that listens and one that speaks. When none answers, the page of the avatar
+says so and offers to start them: the Demiurge builds them with Docker and they get their models (about 1 GB) one
+time. Until then the figure speaks with the voice of the browser and you type. The voice is whatever speech server
+you point it at. A small one for
 [tiny-voca](https://huggingface.co/n4ze3m/tiny-voca) is in `speech/`: it is 21 MB, runs on the CPU, and made 6.6
 seconds of speech in 0.13 seconds here.
 
 ## Reach the Demiurge on a channel or on your phone
 
 The Demiurge can listen on a channel, where it answers what you post and takes "yes" as a confirmation of what it
-proposes. If you connect that channel to Telegram, the Demiurge is on your phone. There is one hard rule: a change
-that widens access is never applied from a channel, and you confirm those in the cockpit.
+proposes. If you connect that channel to Telegram, the Demiurge is on your phone. There is one hard rule: a proposal
+that is marked as widening access is never applied from a channel, and you confirm those in the cockpit. A spawn is
+not marked that way, so a "yes" on a channel does start agents.
 
 When an agent has a question for you, the Demiurge posts it on the channel. Answer with "answer deadreckoner: the
 core of the galaxy" and the agent has its answer.

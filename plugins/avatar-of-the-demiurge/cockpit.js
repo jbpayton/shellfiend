@@ -27,6 +27,10 @@ const STYLE = `
 .avatar-talk { position: absolute; left: 0; right: 0; bottom: 12px; z-index: 4; display: flex; gap: 8px; justify-content: center; align-items: center; padding: 0 12px; padding-bottom: env(safe-area-inset-bottom); }
 .avatar-talk input { flex: 1; max-width: 520px; min-width: 0; height: 44px; padding: 0 12px; background: rgba(10,0,3,.8); border: 1px solid rgba(255,60,75,.45); color: #ffe9eb; font-size: 15px; border-radius: 2px; }
 .avatar-talk button { height: 44px; min-width: 64px; font-size: 12px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.avatar-talk button:disabled { opacity: .35; }
+.avatar-speech { position: absolute; left: 0; right: 0; bottom: 68px; z-index: 4; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; padding: 10px 16px; text-align: center; color: #ffd9dc; font-size: 12.5px; line-height: 1.45; background: rgba(10,0,3,.84); border-top: 1px solid rgba(255,60,75,.35); border-bottom: 1px solid rgba(255,60,75,.35); }
+.avatar-speech span { max-width: 560px; }
+.avatar-speech button { border: 1px solid rgba(255,60,75,.55); background: rgba(10,0,3,.72); color: #ff6a76; font: 600 10.5px var(--mono, monospace); letter-spacing: .1em; text-transform: uppercase; padding: 6px 10px; border-radius: 2px; cursor: pointer; }
 .avatar-talk button.hears { background: #ff2b3d; color: #100; box-shadow: 0 0 24px rgba(255,40,60,.8); }
 .avatar-leave { display: none; position: absolute; left: 10px; top: 30px; z-index: 4; }
 .avatar-settings { padding: 12px var(--pad, 16px); }
@@ -270,7 +274,32 @@ function start(element, host, full) {
     hold.onpointerup = hold.onpointerleave = () => { if (recorder?.state === "recording" && Date.now() - startedAt > 600) stopRecording(); };
     hold.oncontextmenu = (event) => event.preventDefault();
     talk.append(line, hold);
-    stage.append(leave, talk);
+    // Speech needs two servers. When one does not answer, the page says so in plain words, and the Demiurge can start them.
+    const speech = make("div", "avatar-speech"), speechSays = make("span"), speechStart = make("button", "", "Start the speech servers");
+    speechStart.type = "button";
+    speechStart.onclick = () => { speechStart.disabled = true; host.speech.start().catch((error) => host.toast("bad", String(error?.message || error))).finally(() => { speechStart.disabled = false; }); };
+    speech.append(speechSays, speechStart);
+    const showSpeech = () => {
+      const now = host.speech.state ? host.speech.state() : null;
+      hold.disabled = !!now && now.listens === false;
+      hold.title = hold.disabled ? "No speech server answers, so the Demiurge cannot hear you. Type the text." : "Hold the button to talk, or push it one time to start and again to stop";
+      const step = now?.start?.step ?? "none";
+      if (!now || (now.listens && now.speaks)) { speech.hidden = true; return; }
+      speech.hidden = false;
+      const missing = !now.listens && !now.speaks ? "No speech server answers. The Demiurge cannot hear you, and it speaks with the voice of the browser."
+        : !now.listens ? "The server that turns speech into text does not answer, so the Demiurge cannot hear you."
+        : "The server that speaks does not answer, so the Demiurge speaks with the voice of the browser.";
+      const working = step === "builds" || step === "starts";
+      speechStart.hidden = working || !now.can_start;
+      speechStart.textContent = step === "failed" ? "Try again" : "Start the speech servers";
+      speechSays.textContent = working ? now.start.says
+        : step === "failed" ? now.start.says
+        : now.can_start ? `${missing} Shellfiend can start the servers for you: Docker builds them, and they get their models (${now.size_of_the_models || "about 1 GB"}) one time.`
+        : `${missing} Their addresses are in "Demiurge settings".`;
+    };
+    showSpeech();
+    stops.push(host.watch(showSpeech));
+    stage.append(leave, speech, talk);
     stops.push(() => { wanted = false; try { recorder?.stop(); } catch { /* it stopped already */ } });
     panelOnThePage = settingsPanel(host, make, (changed) => { settings = changed; });
     element.append(panelOnThePage);

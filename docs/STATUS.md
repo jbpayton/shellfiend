@@ -33,6 +33,10 @@ Early software. No loud voice on this page, because this part has to be exact:
   on the same computer, with the commands of an agent and no model. How much it asks you in long work on the open
   web is not known yet. It does not see untrusted text in a repository, in Telegram or in a post of a different
   agent, and it does not stop a read. See [the security model](SECURITY_MODEL.md#untrusted-content).
+- The Demiurge starts the two speech servers when the user pushes the button on the page of the avatar. This ran
+  one time on one computer: both containers came up, and a sentence that one spoke was understood by the other.
+  The image and the models were on the computer already, so the build and the download of the models (about 1 GB)
+  were not run through this button. With Docker Compose the button is not tried.
 - A machine can get a stronger runtime of Docker (gVisor or Kata Containers), and
   `machine/install_a_stronger_runtime.sh` installs one. This was run with the standard runtime only, and the cockpit
   has no control for it.

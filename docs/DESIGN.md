@@ -978,7 +978,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-06 there are 160 tests in 26 files. In the last full run all passed; in two runs earlier that day one failed. The one that failed, "a spoken sentence
+2026-12-07 there are 161 tests in 26 files. In the last full run all passed; in runs before it one test that uses a real model failed. The one that failed, "a spoken sentence
 becomes a proposed spawn", depends on the answer of the local model. On 2026-12-06 it failed in two runs of six by
 itself: one time the model left out the repository that is open, so the agents got no repository. On 2026-12-04 it
 failed in one run of four: the model read "three agents" as one agent with helpers. (An earlier full run with one failure is described under "Why a minimal harness".)
@@ -1056,11 +1056,11 @@ Run by hand on the local 27B, 2026-11-25:
   can grant it from the capability map", although the usual way is to attach a store. What the list shows that a store
   has is counted at each change; a count from before a restart can be old until the next change. A store with
   many attached workcells takes captures from each of them with no limit on its size. The engine's models are
-  the local ones; no other model server was tried. The store of the user's Hermes profile was not opened, attached
+  the local ones; no other model server was tried. No store with real memory of a person was opened, attached
   or changed at any time.
 
-- The cockpit has not been opened on a real phone, tablet or laptop, nor in Safari. Whether this computer's
-  firewall lets the local network reach the port was not checked from another device.
+- The cockpit was opened on one phone with Safari and from one other computer on the local network. Other phones,
+  tablets and browsers were not tried.
 - The local network's address is read when the door opens. If the address changes, the door has to be closed and
   opened again, and the link changes with it.
 - An alert link opened on this computer while the second door is closed lands on the screen that asks for a token,
@@ -1074,7 +1074,8 @@ Run by hand on the local 27B, 2026-11-25:
   their buttons were not pressed in a browser.
 - The draft pull request has only been run against a local bare repository and a fake API server
   (`SHELLFIEND_GITHUB_GIT_URL`, `SHELLFIEND_GITHUB_API_URL`), never against GitHub.
-- The Anthropic provider in `server/agent/providers.ts` is written and has never made a call.
+- The Anthropic provider in `server/agent/providers.ts` made real calls in the run of thirteen agents (see
+  [STATUS](STATUS.md)). Work of many hours on a hosted service was not tried.
 - `open_egress_guarded` (raw TCP through the proxy), WebSocket gating, very large streamed uploads, and the
   DNS-rebinding note are written and untested.
 - Pause is `SIGSTOP` to the workcell's processes. The cgroup freezer is the better mechanism (RESEARCH.md §3.7).
@@ -1118,7 +1119,7 @@ Run by hand on the local 27B, 2026-11-25:
   was not changed. These names are not the same in each place: "is not configured" and "There is no model endpoint
   with the id" for a model endpoint that is not there, "in all" and "in total", and "the control plane" and
   "Shellfiend" for the application.
-- Helpers, channels and the map (2026-11-27). Run for real on the dev instance with the 27B: one sentence to the
+- Helpers, channels and the map (2026-11-27). Run for real on the development instance with a local model of 27 billion parameters: one sentence to the
   Demiurge ("use three agents for it: one writes the tool, one writes the tests, one reviews…, at most 300 thousand
   tokens for all of them together") made one agent in charge, which wrote a specification, started two helpers on
   its own files, posted on the team channel and joined their work; the shared limit stopped it at 300k tokens before
@@ -1127,8 +1128,8 @@ Run by hand on the local 27B, 2026-11-25:
   id from the user), `with_my_memory=false` with a real model, a helper of a helper, two agents that write the same
   file at the same time, the map with more than two machines, the Channels page and the map at phone width and in
   the other six themes. The dots on the map were seen as lit lines in pictures, not watched as motion.
-- Model endpoints: no request went to the Anthropic API or to the OpenAI API. The two formats ran against a scripted
-  server (12 tests) and against the local router. One workcell ran to `finished` on the 9B through
+- Model endpoints: the two formats ran against a scripted server (14 tests), against the local router, and later
+  against the hosted services of OpenAI and Anthropic (see [STATUS](STATUS.md)). One workcell ran to `finished` on a local model of 9 billion parameters through
   `POST /v1/messages` of the router, with its reasoning blocks sent back in each request (2026-11-27). Signatures
   of real reasoning blocks, prompt caching and the refusal stop reason are covered by the scripted server only.
 

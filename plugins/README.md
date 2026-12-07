@@ -79,6 +79,8 @@ More that the host of the cockpit part has:
     host.speech.speak(text, voice)      // the sound of the text from the speech server, as a Blob; the plugin plays it
     host.speech.transcribe(blob)        // the words in a recording
     host.speech.canSpeak()  host.speech.canListen()
+    host.speech.state()                 // which speech servers answer, if the Demiurge can start them, and how far a start is
+    host.speech.start()                 // ask the Demiurge to start the speech servers on this computer
 
 A library that the cockpit part needs is a file in the folder of the plugin. A plugin adds no package to Shellfiend.
 

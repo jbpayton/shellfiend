@@ -22,9 +22,9 @@ them stops to ask you a question and the Demiurge tells you what everyone is doi
 ## The idea
 
 Most agent tools try to make the agent behave: they scan its commands, nag you at each step, or hand it a short list
-of approved toys. Shellfiend builds a wall and lets the agent loose behind it. The wall is made of the network, a
-proxy and Unix permissions, so nothing depends on a guess about which commands look dangerous, and nothing an agent
-writes is trusted because an agent wrote it.
+of approved toys. Shellfiend builds a wall and lets the agent loose behind it. The wall is made of a container, its network and a
+proxy that every request must pass, so no part of it is a guess about which commands look dangerous, and nothing an
+agent writes is trusted because an agent wrote it.
 
 The system has four parts:
 
@@ -56,8 +56,8 @@ when something crosses it.
 
 ![The map, with thirteen agents, three models, four repositories and five machines.](docs/pictures/the_map.png)
 
-**Decide what gets out.** An agent never sees a real secret, only a placeholder that the Demiurge swaps for the real
-thing on the way out. When a request needs your word, it stops at the boundary and waits while you look at where it
+**Decide what gets out.** An agent works with a placeholder where a secret would be, and the Demiurge swaps in the
+real thing on the way out. When a request needs your word, it stops at the boundary and waits while you look at where it
 is going and what it carries.
 
 ![A request with a credential, stopped at the boundary until the user says yes.](docs/pictures/a_request_that_waits_at_the_boundary.png)
@@ -76,7 +76,7 @@ is going and what it carries.
 
 ## Start it
 
-You need Linux with Docker, Node 24 or later, and a model endpoint.
+You need Linux with Docker 28 or later, Node 24 or later, and a model endpoint.
 
 ```sh
 npm install
@@ -90,14 +90,16 @@ Or with Docker Compose. Copy `compose.env.example` to `.env` first and set your 
 group there:
 
 ```sh
-docker compose up --build
+docker compose up --build -d
 docker compose logs demiurge
 ```
 
-`docker compose --profile speech up --build` starts the two speech servers too.
+`docker compose --profile speech up --build -d` starts the two speech servers too. With either way of starting,
+the page of the avatar plugin has a button that starts them for you when none answers.
 
 The Demiurge makes the agents' machines with the Docker of your computer, so its container gets the Docker socket.
-The data folder and the folder with your repositories have the same paths inside the container as outside.
+The data folder and the folder with your repositories have the same paths inside the container as outside. That
+folder is your home folder unless you set `SHELLFIEND_REPOSITORIES` in `.env`.
 
 Shellfiend prints an address with a token. Open it in a browser. Then give it a model: add an endpoint in
 "Demiurge settings" (the address, the format, the name of the model and the key), or set `SHELLFIEND_MODEL_URL` and
@@ -110,7 +112,7 @@ Shellfiend prints an address with a token. Open it in a browser. Then give it a 
 | --- | --- |
 | [**The tour**](docs/tour/README.md) | Every feature, with pictures: [command the operation](docs/tour/command_the_operation.md), [agents and their work](docs/tour/agents_and_their_work.md), [connect models, tools and people](docs/tour/connect_models_tools_and_people.md). |
 | [**The security model**](docs/SECURITY_MODEL.md) | What the wall is made of, what counts as untrusted content, what the Demiurge can and cannot do, and what is not protected. |
-| [**Proof**](docs/PROOF.md) | 160 tests that start real containers and try to break out, with a list of which test proves which claim. |
+| [**Proof**](docs/PROOF.md) | 161 tests, most of them on real containers behind the real proxy, with a list of which test proves which claim. |
 | [**Status**](docs/STATUS.md) | What was run and what was not, stated exactly and without the noise. |
 | [**Design**](docs/DESIGN.md) | The full design, for people who read those. The words of the product are in [WORDS](docs/WORDS.md), the API in [API](docs/API.md). |
 

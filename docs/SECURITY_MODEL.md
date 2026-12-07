@@ -80,9 +80,12 @@ On top of the profile, each request is looked at:
 - **Where it goes.** The proxy resolves the name itself. Addresses of your computer, your local network and cloud
   metadata services are refused, before the connection and again after it. You can list a private address and port
   for a machine. The address of the Demiurge is refused always, and no setting changes that.
-- **Whether it reads or sends.** A GET is a read. A request with a body is a send. A send larger than 64 KB is a
-  large send. Each workcell has a budget for small sends (2 MB by default), so that a thousand small sends do not
-  add up to one large one unseen.
+- **Whether it reads or sends.** A GET with no body is a read. A request with a body is a send, whatever its method
+  says. A send larger than 64 KB is a large send. Each workcell has a budget for small sends (2 MB by default), so
+  that a thousand small sends do not add up to one large one unseen.
+- **Who sent it.** Each workcell says its name to the proxy with a token. A request that says no name, or a wrong
+  one, gets no rules of its own: it is judged as a request of every workcell of its machine together. If one of them
+  has the mark of untrusted data, the request is judged with the mark, and its bytes count for all of them.
 - **Whether it carries a credential.** See the next part.
 
 Each kind of crossing has a **gate** with one of five levels:
@@ -98,8 +101,9 @@ Each kind of crossing has a **gate** with one of five levels:
 A new machine reads the web and makes small sends as "logged", and large sends as "cleared".
 
 A deciding agent is a filter in front of the wall. It is never the wall. Its prompt keeps your goal and the facts of
-the request in one block, and everything that the agent wrote in a second block that is marked as data and not as
-instructions. It has no tools, so the worst it can do is to say yes to a request that the profile permits anyway.
+the request in one block, and the data that the agent sends in a second block that is marked as data and not as
+instructions. Some of the facts are short texts that the agent chose (the address of the request, the title of a
+pull request), so the first block is not free of the agent's words. It has no tools, so the worst it can do is to say yes to a request that the profile permits anyway.
 
 What the proxy does not do: it does not scan content. It shows the first 4 KB of a send to whoever decides, and that
 is all. A long query string on a GET counts against the send budget but does not need approval as a send.
@@ -118,10 +122,11 @@ is all. A long query string on a GET counts against the send budget but does not
   a model key or has a route to the model.
 
 So an agent that is fully taken over can use a credential only where you permitted it and only past the gate that you
-set. It cannot read the credential, print it, or carry it away.
+set. It cannot read the credential, print it, or carry it away. A read with a credential is "logged", so the agent
+can read all that the token can read at the hosts of the credential.
 
-One exception that you choose yourself: a local MCP server gets the secrets that you name for it. See "Outside the
-wall" below.
+One exception that you choose yourself: a local MCP server gets the secrets that you name for it, and a tool of that
+server can give a secret back to the agent in its result. See "Outside the wall" below.
 
 ## Untrusted content
 
@@ -159,7 +164,8 @@ Only the boundary does.
   recorded fact: when it was made and from which sources. It is not taken away. After the mark, each request that
   sends data off this computer needs approval, also when its gate is lower: a send to the web, a write with
   a credential, a tool of an MCP server that does more than read, a post on a channel that goes to Telegram. The
-  question says why. Reads, changes inside the workcell and posts that stay in Shellfiend go on with nobody asked.
+  question says why. A gate that already asks someone is not changed: with the settings of a new machine, a large
+  send goes to the deciding agent, before the mark and after it, and not to you. Reads, changes inside the workcell and posts that stay in Shellfiend go on with nobody asked.
   You can turn this off: "allow for this task" on the question, the rule that nobody is asked about that kind of
   request, or one setting (Demiurge settings → Who decides) that turns this off for every workcell.
 - **Text that later agents will obey goes through you.** A skill that an agent offers, a tool that an agent wrote and
@@ -171,8 +177,17 @@ Only the boundary does.
 - **The mark does not see everything.** It is made for the web through the proxy, web search, MCP servers and
   credentials. It is not made for the contents of a repository, for what a person writes in Telegram, or for a post
   from a different agent that read the web. The mark does not go from one agent to the next.
-- **A read needs no approval, and a read can carry data.** The address of a request and its query string leave the
-  machine. After the mark, a read still goes as its gate says. A long query string counts against the upload budget.
+- **A read needs no approval, and a read can carry data.** The address of a request, its query string and its
+  headers leave the machine. After the mark, a read still goes as its gate says. A long query string counts against
+  the upload budget. Headers are not counted.
+- **The draft pull request is a way out that the mark does not close.** It goes only to the GitHub remote of a
+  repository of the workcell, and it is "logged" by default, also after the mark. If that repository is public,
+  what the agent puts in the branch and in the text of the pull request is public. Set the gate of
+  `github.pr.create_draft` to "approval" where that matters. The seal of the workcell names it as a way out.
+- **Hosts on a list that take uploads.** The list of package registries has hosts where anyone with an account can
+  put data (GitHub, npm, PyPI). A send to them is judged as a send, and it is not impossible.
+- **The model service reads the work.** The conversation of an agent goes to the model service that you chose for
+  it, also for a workcell with the profile `none`. With a hosted service, that is a company outside your computer.
 - **Which tool of an MCP server "only reads" is what the server says,** until you change it in the list of tools.
 - **No marking of ordinary content.** Command output, web pages that an agent gets with `curl`, and files go to the
   agent's model as they are. The workcell is marked, and the text is not.
@@ -190,10 +205,11 @@ The Demiurge is two things, and they have very different powers.
 the agent loops and writes the record. It is the trusted part. It needs the Docker socket, and **whoever has the
 Docker socket has the power of root on your computer**. That is true of every tool that starts containers.
 
-**The model** is what reads your sentences. One sentence is one call to the model, and the call returns two things: a
-reply in words, and a list of *signals* that it proposes. That is the whole of its power.
+**The model** is what reads your sentences. For one sentence it gives back two things: a reply in words, and a list
+of *signals* that it proposes. Before it answers it can look into the memory stores, and that only reads. That is
+the whole of its power.
 
-- It runs no command. It has no shell and no tools.
+- It runs no command. It has no shell, and no tool but the lookup in the memory stores.
 - It applies nothing. A proposal sits in the dock until you push "Apply it".
 - It can propose only signals of a fixed list. That list has no signal to turn on a plugin, add an MCP server, store
   a credential, permit a private address, set an alert command, or open the door for other devices. Those exist only
@@ -256,7 +272,9 @@ An agent talks to the Demiurge through one route, as *capabilities*. Each one ha
   only, no hooks and no configuration.
 - **Landing is your act.** It brings the branch into your repository as a new branch. Nothing is checked out and
   nothing is merged for you.
-- When an agent says the tests pass, the Demiurge runs them again and shows its own result.
+- When an agent says the tests pass, the Demiurge runs them again and shows its own result. It runs them in the
+  machine of the agent, as the user of the agent. This finds an agent that says "the tests pass" when they do not.
+  It does not find an agent that changed the tests or its own shell to make them pass. Read the diff.
 - One exception that you can see on the seal: an agent can ask the Demiurge to open a draft pull request, with a
   token that you stored. That is "logged" by default.
 
@@ -314,8 +332,11 @@ The list in one place. Each line is in the text above or in the design.
   runtime, and that path was not run.
 - **Root in a machine.** With `sudo`, one workcell can read what another workcell on the same machine has, with its
   token for the proxy. Use one machine for each workcell where that matters.
-- **Whoever has your user account** has the data folder: the secrets, the session token and the record. The container
-  of the proxy can read the folder with the tokens too.
+- **Whoever has your user account** has the data folder: the secrets, the session token and the record.
+- **The container of the proxy is a trusted part.** It opens the TLS of each request of a machine with a certificate
+  authority that Shellfiend made on your computer (the machines trust it, nothing else does), so it sees each
+  request as text, and each real secret that it puts in. A client that accepts only one fixed certificate does not
+  work through it.
 - **An agent that misbehaves inside its permitted reach.** If you let an agent read the web and send, it can send.
   That is counted and logged, and it needs approval when large. It is not made impossible.
 - **Prompt injection of an agent.** Not detected. After a workcell read untrusted data its sends need approval, with the

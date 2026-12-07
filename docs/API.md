@@ -80,6 +80,7 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | `POST /questions/:id/answer` | `{text}` | answers a workcell's question. A call that still waits returns the answer; otherwise it goes to the agent as a message, which starts an ended workcell again |
 | `POST /questions/:id/close` | | closes a question without an answer, and tells the workcell so |
 | `POST /attention/test` | `{urgency?}` | sends a test alert through every way that is switched on: `{ways_out_of_the_cockpit: [{way, ok, said}]}`, and an `attention.raised` event of kind `test` for the cockpit's ways |
+| `POST /speech/start` | | the Demiurge starts each speech server that does not answer, with Docker: it builds the image from `speech/` and starts one container for each. Only for addresses on this computer. `{step, says}` comes back at once; `settings.speech.start` in `GET /state` says how far it is (`builds`, `starts`, `ready`, `failed`) |
 | `POST /voice/transcribe` | the audio itself (wav, webm or ogg; up to 30 MB) | `{text}` from the speech-to-text server in the settings. The audio is not kept. The text is then compiled like anything typed |
 
 A spawn request: `repo_path?`, `goal?` with `count?`, or `goals?` (one per workcell), `names?`, `model?`,

@@ -113,7 +113,7 @@ name for the same thing.
 | extension | The name for everything that adds to what an agent knows or can do. The kinds are skill, tool and plugin. |
 | skill | Instructions and files for one kind of work: a folder with a SKILL.md in the library. An agent reads a skill when it needs it. A skill runs in the workcell, inside its boundary. |
 | tool | Code that does one thing that an agent cannot do itself, for example a call with a credential. It runs outside the workcell, and it gets a review and a gate. An agent can write one. |
-| plugin | Code that adds to the Demiurge or to the cockpit, for example a gateway or avatars. Only the user installs one. (Not built.) |
+| plugin | Code that adds to the Demiurge or to the cockpit, for example a gateway or avatars. Only the user turns one on. |
 | offer (a skill) | An agent offers a skill that it wrote. The skill is in no agent until the user puts it in the library. Use "offer" for a skill and "submit" for a tool. |
 | task agent | An agent that does one piece of work and stops. |
 | persistent agent | An agent that stays: it rests when its work is done, and the next signal starts it again. Say "rests", not "finished", for a persistent agent that has no work in hand. |

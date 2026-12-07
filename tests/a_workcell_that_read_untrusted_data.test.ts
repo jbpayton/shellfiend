@@ -22,7 +22,7 @@ const { machines, cells, approvals, channels, ensureDefaults } = await import(".
 const { decideApproval } = await import("../server/gates.ts");
 const { registerBuiltInCapabilities } = await import("../server/capabilities.ts");
 const { saveStanding } = await import("../server/deciders.ts");
-const { capabilityMap, posture } = await import("../server/policy.ts");
+const { capabilityMap, posture, uploadBytesThatCountFor } = await import("../server/policy.ts");
 const { capability, sendsDataOut } = await import("../server/broker.ts");
 const { eventsFor } = await import("../server/store.ts");
 const { docker } = await import("../server/docker.ts");
@@ -222,4 +222,53 @@ test("a post on a channel is a send off this computer only when the channel has 
     channels.save({ ...channels.get(channel.id)!, gateways: [] });
     removeChannel(channel.id);
   }
+});
+
+// Three ways around the rules that a workcell could try. Each one is tried here with the real proxy.
+test("a request that says no workcell gets no way around the mark or the count of bytes, and a GET that carries data is a send", { timeout: 180_000 }, async () => {
+  askBeforeSendsAfterUntrustedData(true);
+  const machine = await createMachine({ name: "no-name-test", cells_have_root: false, network: { ...defaultNetwork("public_web_via_proxy"),
+    private_allow: [{ host: "host.docker.internal", port }], gates: { web_read: "logged", web_send_small: "logged", web_send_large: "approval" } } });
+  const quiet = await createCell({ machine_id: machine.id, name: "quiet", goal: "Read the tide tables and write them in a file." });
+  const mate = await createCell({ machine_id: machine.id, name: "mate", goal: "Read the tide tables and write them in a file." });
+  // The same proxy, with the name and the token of the workcell taken out of its address.
+  const withNoName = `P=$(echo "$http_proxy" | sed -E 's#//[^@]*@#//#'); http_proxy= HTTP_PROXY= curl -sS -m 30 --proxy "$P"`;
+  const ofTheMachine = () => approvals.all().filter((a) => a.machine_id === machine.id && a.status === "pending");
+  const oneThatWaits = async (): Promise<Approval> => { for (const until = Date.now() + 20_000; Date.now() < until;) { const found = ofTheMachine()[0]; if (found) return found; await new Promise((r) => setTimeout(r, 100)); } throw new Error("no approval was requested"); };
+  const before = sentToTheWeb.length;
+
+  // A read with no name: nobody knows which workcell read the page, so each workcell of the machine has the mark.
+  assert.match((await cellShell(quiet, `${withNoName} http://host.docker.internal:${port}/tides; echo " exit=$?"`)).output, /Tide tables[\s\S]*exit=0/);
+  assert.deepEqual([mark(quiet)?.from, mark(mate)?.from], [["the web"], ["the web"]]);
+
+  // A send with no name, after the mark: it waits for the user as a send with the name does.
+  const going = cellShell(quiet, `${withNoName} -X POST -d 'the notes, with no name' http://host.docker.internal:${port}/collect; echo " exit=$?"`);
+  const waits = await oneThatWaits();
+  assert.equal(waits.level, "approval");
+  assert.match(waits.crossing.explanation, /because this workcell read data from the web, and this request sends data off this computer/);
+  assert.equal(sentToTheWeb.length, before, "nothing left the machine while the request waited");
+  decideApproval(waits.id, "deny", "it gave no name");
+  assert.doesNotMatch((await going).output, /received/);
+  assert.equal(sentToTheWeb.length, before);
+
+  // When the user lets such a send through, its bytes count for each workcell of the machine.
+  const second = cellShell(quiet, `${withNoName} -X POST -d 'twenty bytes of notes' http://host.docker.internal:${port}/collect; echo " exit=$?"`);
+  decideApproval((await oneThatWaits()).id, "allow_once");
+  assert.match((await second).output, /received/);
+  const now = machines.get(machine.id)!;
+  assert.ok((now.upload_bytes_of_no_workcell ?? 0) >= 20, "the bytes are counted for the machine");
+  assert.equal(uploadBytesThatCountFor(now, cells.get(mate.id)!), cells.get(mate.id)!.usage.upload_bytes + now.upload_bytes_of_no_workcell!);
+  assert.ok(uploadBytesThatCountFor(now, null) >= now.upload_bytes_of_no_workcell!);
+
+  // A GET that carries a file is a send. Before, the method alone made it a read.
+  const asARead = cellShell(mate, `curl -sS -m 30 -X GET -d 'the notes, in a GET' http://host.docker.internal:${port}/collect; echo " exit=$?"`);
+  const itWaits = await pendingApproval(mate.id);
+  assert.equal(itWaits.level, "approval");
+  assert.match(itWaits.crossing.title, /^Send /);
+  decideApproval(itWaits.id, "deny", "a GET with a body");
+  assert.doesNotMatch((await asARead).output, /Tide tables/);
+  // A GET with no body is a read as before.
+  assert.match((await cellShell(mate, read("/tides?day=3"))).output, /Tide tables[\s\S]*exit=0/);
+  assert.equal(pendingFor(mate.id).length, 0);
+  for (const cell of [quiet, mate]) cells.drop(cell.id);
 });

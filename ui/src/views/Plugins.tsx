@@ -78,6 +78,10 @@ function hostFor(id: string, rest: string[], onChange: (tell: () => void) => () 
     watch: (tell: () => void) => watchState(tell),
     speech: {
       canSpeak: () => !!stateNow().snapshot?.settings.speech?.speaks, canListen: () => stateNow().snapshot?.settings.speech?.listens !== false,
+      /** Which speech servers answer, and how far a start of them by the Demiurge is. Null before the cockpit knows. */
+      state: () => stateNow().snapshot?.settings.speech ?? null,
+      /** Ask the Demiurge to start the speech servers on this computer. `state()` says how far it is. */
+      start: async (): Promise<void> => { await call("POST", "/api/speech/start"); },
       /** The sound of a text from the server that speaks, to play and to look at. The plugin plays it. */
       speak: async (text: string, voice?: string): Promise<Blob> => (await bytes("/api/voice/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...(voice ? { voice } : {}) }) })).blob(),
       /** The words in a recording. */
