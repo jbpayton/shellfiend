@@ -14,8 +14,8 @@ Early software. No loud voice on this page, because this part has to be exact:
   that only one person in a group counts as you.
 - The network boundary has tests that are written as attacks: names that carry data, a name that changes its
   address, sends with no declared size, hidden WebSockets, raw tunnels. They run with a real machine and the real
-  proxy against stand-in servers and a stand-in resolver on the same computer. Six of them got through when they
-  were written, and those ways are closed ([proof](PROOF.md)). No person from outside has attacked it.
+  proxy against stand-in servers and a stand-in resolver on the same computer. The proxy stops each
+  of them ([proof](PROOF.md)). No person from outside has attacked it.
 - With Docker Compose, one agent did one piece of work from start to diff. The two speech servers ran from their
   image. The associative memory store is not in the Compose file.
 - The associative memory store installs its engine from a different repository.

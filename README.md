@@ -3,13 +3,24 @@
 **Let your agents rage behind a wall, and decide for yourself what gets through it.**
 
 Shellfiend is a control room for agents that work on their own. Each agent gets a shell, a goal and a cell to rage
-in, across as many repositories as you throw at it.
+in, and the cell is a real one: a container with its own network, where the only way out is a proxy that passes or
+stops every request. No part of that wall is a guess about which commands look dangerous.
 
-One agent is not like the others, and that one is the Demiurge. It is an agent too, and it is the one that you talk
-to, but every other agent is shut inside a cell while the Demiurge stands outside all of them, on your side of the
-wall. From there it makes the cells, keeps the credentials, and passes or stops everything that tries to leave, which
-no agent inside a cell can do. Because it has that much reach, it changes nothing by itself: it proposes, and you
-confirm.
+Three things follow from that, and they are the reason to look at this:
+
+- **An agent never sees a secret.** It works with a placeholder that is worth nothing anywhere else, and the real key
+  goes in on the way out, only to the hosts that you named for it.
+- **What leaves can be stopped.** A request that carries a credential, sends a lot of data, or comes after the agent
+  read something from the web waits at the wall until you say yes, and you see where it is going and what it carries.
+- **Attacks on the wall are stopped, and tests prove it.** Twelve tests attack the wall the way a turned agent would:
+  with a name that changes its address at the last moment, a WebSocket disguised as an ordinary read, a raw tunnel,
+  and fifteen sends at once against one budget. The wall stops every one. They are part of 175 tests that run on real
+  containers behind the real proxy, and [the proof page](docs/PROOF.md) says which test proves which claim.
+
+The part that stands outside the cells is called the Demiurge, and it is two things. One is a program: it makes the
+cells, keeps the credentials and runs the wall, and no model has a say in what it enforces. The other is a model that
+you talk to. It sees the whole operation and can tell you what every agent is doing, but it can only propose. You
+confirm, the program does the steps, and the program reports what was done.
 
 Yes, that is the name, and the software is more serious than the name most of the time.
 
@@ -23,8 +34,7 @@ them stops to ask you a question and the Demiurge tells you what everyone is doi
 
 Most agent tools try to make the agent behave: they scan its commands, nag you at each step, or hand it a short list
 of approved toys. Shellfiend builds a wall and lets the agent loose behind it. The wall is made of a container, its network and a
-proxy that every request must pass, so no part of it is a guess about which commands look dangerous, and nothing an
-agent writes is trusted because an agent wrote it.
+proxy that every request must pass, and nothing an agent writes is trusted because an agent wrote it.
 
 The system has four parts:
 
@@ -33,8 +43,9 @@ The system has four parts:
 - **The workcell** is where the agent acts: its own Unix user in a container, its own clones of your repositories on
   its own branches, and a boundary around all of it. Inside the boundary the agent does what it wants, which is the
   point of the wall.
-- **The Demiurge** is the one agent that stands outside. It makes the workcells and keeps the credentials, and
-  everything that crosses a boundary goes through it and is written down.
+- **The Demiurge** is the part that stands outside: a program that makes the workcells, keeps the credentials and
+  writes down everything that crosses a boundary, and a model that you talk to, which proposes and changes nothing
+  by itself.
 - **You** own the boundary. Each workcell shows what it can reach, what can leave and what must ask you first, and
   you change any of that with a switch or a sentence.
 

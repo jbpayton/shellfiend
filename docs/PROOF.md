@@ -73,16 +73,16 @@ proposal, and the deciding agent that does not let source leave. A real model do
 time, so one of these can fail in a run and pass in the next.
 
 The file `tests/attacks_on_the_network_boundary.test.ts` is written as attacks: each test is something that an agent
-can try when it wants to send data out with nobody asked. When it was written, on 2026-12-07, six of its attacks got
-through the proxy as it was then. They are closed, and the tests are there so that they stay closed:
+can try when it wants to send data out with nobody asked. The proxy stops each one:
 
-- A name that changed its address at the moment of the connection got to a private address.
-- Bytes that were not HTTP went through a tunnel with each profile, and not only with `open_egress_guarded`.
-- A request that did not say `Upgrade: websocket` in the usual words opened a WebSocket and was judged as a read.
-- A Host header with a different name than the destination went through.
-- The proxy looked up a name before it asked if the profile refuses the name, so the name went to a resolver.
-- A send in chunks of 80 MB stopped in the proxy with nobody asked, and the refusal of a send that large broke the
-  connection with no reason given. It did not go out.
+- A name that changes its address at the moment of the connection does not get to a private address.
+- Bytes that are not HTTP go through a tunnel only with the profile `open_egress_guarded`.
+- A WebSocket that is opened in words that are not the usual ones waits for a decision, as each WebSocket does.
+- A Host header with a different name than the destination is refused.
+- A name that the profile refuses is not looked up, so it does not go to a resolver.
+- A send that does not say its size, and a send of 80 MB, wait for a decision before a byte goes out. A refusal
+  comes back with its reason.
+- 15 sends at the same moment do not pass the budget together.
 
 Each of these tests goes to stand-in servers on the same computer, and the proxy of the test asks a stand-in
 resolver. None of them goes to the internet.
