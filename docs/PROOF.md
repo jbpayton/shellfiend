@@ -70,7 +70,7 @@ node --disable-warning=ExperimentalWarning --test tests/boundary.test.ts
 Most tests use a scripted model, so the result does not depend on what a model answers. Seven use a real model
 endpoint, and they are skipped when none answers. Two rows of the table are of that kind: the sentence that makes a
 proposal, and the deciding agent that does not let source leave. A real model does not give the same answer each
-time, so one of these can fail in a run and pass in the next.
+time, so one of these can fail in a run and pass in the next. The test of the sentence gives the model a second try.
 
 The file `tests/attacks_on_the_network_boundary.test.ts` is written as attacks: each test is something that an agent
 can try when it wants to send data out with nobody asked. The proxy stops each one:

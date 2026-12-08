@@ -1006,8 +1006,10 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-07 there are 175 tests in 27 files. In the last full run 174 passed and one test that uses a real model failed, as in some runs before it. The one that failed, "a spoken sentence
-becomes a proposed spawn", depends on the answer of the local model. On 2026-12-06 it failed in two runs of six by
+2026-12-07 there are 175 tests in 27 files. In the last full run all 175 passed. The test "a spoken sentence
+becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
+have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
+second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by
 itself: one time the model left out the repository that is open, so the agents got no repository. On 2026-12-04 it
 failed in one run of four: the model read "three agents" as one agent with helpers. (An earlier full run with one failure is described under "Why a minimal harness".)
 
