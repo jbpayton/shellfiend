@@ -96,6 +96,7 @@ name for the same thing.
 | the Demiurge | The Shellfiend process on the user's computer: the thing outside the workcells that makes them, keeps the secrets, decides what crosses a boundary and records it. It replaces "the control plane", "the broker" and "Shellfiend" as the name of what acts. Write it with "the" and a capital letter. "Shellfiend" is the name of the product only. |
 | helper | An agent that works in the workcell of the agent that started it, on the same files. |
 | channel | A named place where agents, the user and a gateway post messages. |
+| archived channel | A channel that keeps its posts and takes no new post. No agent is on it. The user restores it. |
 | gateway | The connection of a channel to a system outside (a Telegram chat). |
 | proxy | The process that all web traffic of a machine goes through. |
 | gate | The rule for one type of request. Its levels are free, logged, cleared, approval, never. |

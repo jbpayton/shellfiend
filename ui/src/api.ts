@@ -175,7 +175,9 @@ export interface ChannelPost { channel: string; n: number; at: string; from: { k
 /** A named place where agents, the user and a gateway post messages. `team_of` is set on the channel of an agent and its helpers. */
 /** Set while a channel waits for a Telegram chat to send its code. */
 export interface TelegramSignUp { credential: string; bot: string; code: string; link: string; expires_at: string; wrong: number }
-export interface Channel { id: string; name: string; cells: string[]; gateways: Gateway[]; telegram_sign_up?: TelegramSignUp; team_of?: string | null; made_by: string; created_at: string; posts: number; last_post: ChannelPost | null; /** The Demiurge answers what a person posts on it. */ demiurge?: boolean }
+export interface Channel { id: string; name: string; cells: string[]; gateways: Gateway[]; telegram_sign_up?: TelegramSignUp; team_of?: string | null; made_by: string; created_at: string; posts: number; last_post: ChannelPost | null; /** The Demiurge answers what a person posts on it. */ demiurge?: boolean;
+  /** What an agent that is not on the channel can do. With nothing set, it asks to join, and the channel of a team is not seen. */
+  agents_not_on_it?: "ask_to_join" | "join_freely" | "do_not_see_it"; made_by_cell?: string; /** Set while the channel is archived. */ archived_at?: string }
 
 export interface ToolOfAnMcpServer { name: string; description: string; input_schema: Record<string, unknown>; gate: GateLevel; changed_to?: { description: string; input_schema: Record<string, unknown> }; gone?: boolean; /** The tool only reads. A tool that does more needs approval after the workcell read untrusted data. */ only_reads?: boolean }
 export interface McpServer { id: string; way: "command" | "http"; command?: string; environment?: Record<string, string>; url?: string; key_credential?: string; on: boolean; tools: ToolOfAnMcpServer[]; says_it_is?: string; fault?: string; connected?: boolean; /** You said that the data from the tools of this server is trusted. */ trusted?: boolean;

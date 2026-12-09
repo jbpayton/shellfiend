@@ -220,6 +220,15 @@ export interface Channel {
   telegram_sign_up?: TelegramSignUp;
   /** Set on the channel that Shellfiend makes for an agent and its helpers: the id of that agent. */
   team_of?: string | null;
+  /**
+   * What an agent that is not on the channel can do: ask the user to join it, join it with nobody asked, or not see
+   * it at all. With nothing set, an agent asks, and the channel of a team is not seen.
+   */
+  agents_not_on_it?: "ask_to_join" | "join_freely" | "do_not_see_it";
+  /** Set when an agent made the channel: the id of its workcell. That agent can archive the channel. */
+  made_by_cell?: string;
+  /** Set while the channel is archived: its posts stay, nobody is on it and nobody posts on it. */
+  archived_at?: string;
   made_by: string;
   created_at: string;
 }
@@ -252,6 +261,8 @@ export type RiskClass =
 export interface Crossing {
   /** Stable key for "allow for this task", e.g. web.send:example.com or capability:github.pr.create_draft. */
   key: string;
+  /** When "allow for this task" must allow less than the key says (one channel, not each channel): the key that it allows. */
+  key_for_the_task?: string;
   kind: "network" | "capability" | "credential" | "extension" | "memory";
   title: string;
   /** Concrete account of what is being attempted and why it stopped here. */

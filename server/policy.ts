@@ -339,6 +339,12 @@ export function posture(machine: Machine, cell: Cell): Posture {
     const withTheWeb = channel.cells.filter((id) => id !== cell.id).map((id) => cells.get(id)).filter((other): other is Cell => !!other && !["none", "localhost_only"].includes(machines.get(other.machine_id)?.network.profile ?? "none"));
     if (channel.gateways.length) { out.push(`posts on the channel #${channel.name}, which go to a Telegram chat`); untrusted.push(`what people on Telegram write on the channel #${channel.name}`); }
     if (withTheWeb.length) { out.push(`posts on the channel #${channel.name} to ${withTheWeb.map((other) => other.name).join(", ")}, which can reach the web`); untrusted.push(`posts on the channel #${channel.name} from agents that read the web`); }
+    // A channel that agents join with nobody asked: an agent that can reach the web can be on it a moment later.
+    if (channel.agents_not_on_it === "join_freely" && !withTheWeb.length && !channel.gateways.length) out.push(`posts on the channel #${channel.name}, which each agent can join with nobody asked`);
+  }
+  // The same from the other side: this agent can put itself on such a channel.
+  if ((cell.capabilities["channel.join"] ?? "approval") !== "never" && !cell.extension_id) {
+    for (const channel of channels.all().filter((one) => one.agents_not_on_it === "join_freely" && !one.archived_at && !one.cells.includes(cell.id))) out.push(`the channel #${channel.name}, which it can join with nobody asked`);
   }
   const three = privateData.length > 0 && untrusted.length > 0 && out.length > 0;
   const level: Posture["level"] = out.length === 0 ? "contained" : (net.profile === "open_egress_guarded" || (webOpen && ["free", "logged"].includes(effective(cell, "web.send:", net.gates.web_send_large)))) ? "exposed" : "bounded";

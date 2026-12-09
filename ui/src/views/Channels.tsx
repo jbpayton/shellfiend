@@ -37,7 +37,8 @@ function MakeChannel() {
 
 function ListOfChannels({ snapshot, open }: { snapshot: Snapshot; open?: string }) {
   useTick(20000);
-  const channels = snapshot.channels ?? [];
+  const all = snapshot.channels ?? [];
+  const channels = all.filter((channel) => !channel.archived_at), archived = all.filter((channel) => channel.archived_at);
   return (
     <div className="chan-list">
       <MakeChannel />
@@ -58,6 +59,7 @@ function ListOfChannels({ snapshot, open }: { snapshot: Snapshot; open?: string 
                 {channel.gateways.length > 0 && <span className="chip">Telegram</span>}
                 {channel.team_of && <span className="chip">team</span>}
                 {channel.demiurge && <span className="chip" title="The Demiurge listens on this channel">Demiurge</span>}
+                {channel.agents_not_on_it === "join_freely" && <span className="chip" title="An agent joins this channel, and nobody is asked">open</span>}
                 <span className="grow" />
                 <span className="dim nowrap">{count(channel.posts)} {channel.posts === 1 ? "post" : "posts"}</span>
               </span>
@@ -69,6 +71,23 @@ function ListOfChannels({ snapshot, open }: { snapshot: Snapshot; open?: string 
           );
         })}
       </Panel>
+      {archived.length > 0 && (
+        <details className="chan-archived" open={archived.some((channel) => channel.id === open)}>
+          <summary className="dim small-text">Archived channels ({archived.length})</summary>
+          <Panel>
+            {archived.map((channel) => (
+              <button key={channel.id} type="button" className={`chan-row ${open === channel.id ? "on" : ""}`} onClick={() => go("channels", channel.id)}>
+                <span className="chan-row-top">
+                  <b className="dim">#{channel.name}</b>
+                  <span className="grow" />
+                  <span className="dim nowrap">{count(channel.posts)} {channel.posts === 1 ? "post" : "posts"}</span>
+                </span>
+                <span className="faint">archived {ago(channel.archived_at!)}</span>
+              </button>
+            ))}
+          </Panel>
+        </details>
+      )}
     </div>
   );
 }
@@ -131,14 +150,15 @@ function Posts({ channel, snapshot }: { channel: Channel; snapshot: Snapshot }) 
           </div>
         ))}
       </div>
-      <form className="chan-box" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+      {channel.archived_at && <div className="pad dim small-text">This channel is archived. Restore it to post on it.</div>}
+      {!channel.archived_at && <form className="chan-box" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <div className="chan-box-row">
           <textarea className="input" rows={2} value={text} aria-label={`Post on #${channel.name}`} placeholder={`Post on #${channel.name}`} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
           <button type="submit" className="button button-primary" disabled={!text.trim() || busy}>Post</button>
         </div>
         <div className="dim small-text">A post also starts an agent again that stopped.</div>
-      </form>
+      </form>}
     </Panel>
   );
 }
@@ -163,6 +183,21 @@ function Members({ channel, snapshot }: { channel: Channel; snapshot: Snapshot }
           <option value="">Put an agent on this channel</option>
           {others.map((cell) => <option key={cell.id} value={cell.id}>{cell.name} ({cell.state})</option>)}
         </select>
+      </div>
+      <div className="pad stack">
+        <Field label="Agents that are not on this channel">
+          <select className="input" value={channel.agents_not_on_it ?? (channel.team_of ? "do_not_see_it" : "ask_to_join")}
+            onChange={(e) => void signal({ type: "set_channel_for_agents", channel: channel.name, agents: e.target.value })}>
+            <option value="ask_to_join">ask you to join it</option>
+            <option value="join_freely">join it, and nobody is asked</option>
+            <option value="do_not_see_it">do not see it</option>
+          </select>
+        </Field>
+        <div className="dim small-text">
+          {(channel.agents_not_on_it ?? (channel.team_of ? "do_not_see_it" : "ask_to_join")) === "ask_to_join" && "An agent sees this channel in its list. Its request to join waits for you."}
+          {channel.agents_not_on_it === "join_freely" && "Each agent can put itself on this channel. The page of each workcell shows the channel as a way out."}
+          {(channel.agents_not_on_it ?? (channel.team_of ? "do_not_see_it" : "")) === "do_not_see_it" && "Only you put an agent on this channel."}
+        </div>
       </div>
     </Panel>
   );
@@ -288,16 +323,20 @@ function OneChannel({ channel, snapshot, narrow }: { channel: Channel; snapshot:
       <div className="chan-head">
         {narrow && <button type="button" className="button button-ghost icon-only" aria-label="All channels" title="All channels" onClick={() => go("channels")}><Icon name="left" size={15} /></button>}
         <h1 className="chan-name">#{channel.name}</h1>
+        {channel.archived_at && <span className="chip">archived</span>}
         <span className="grow" />
+        {channel.archived_at
+          ? <Button small onClick={() => void signal({ type: "restore_channel", channel: channel.name })} title="Bring the channel back with its posts. No agent is on it.">Restore</Button>
+          : <Sure small kind="plain" sure="Archive the channel" title="Keep the posts and take each agent off the channel." onConfirm={() => void signal({ type: "archive_channel", channel: channel.name })}>Archive</Sure>}
         <Sure small icon="trash" sure="Remove the channel" onConfirm={async () => { if (await signal({ type: "remove_channel", channel: channel.name })) go("channels"); }}>Remove</Sure>
       </div>
       <div className="chan-body">
         <Posts channel={channel} snapshot={snapshot} />
-        <div className="chan-side">
+        {!channel.archived_at && <div className="chan-side">
           <Members channel={channel} snapshot={snapshot} />
           <DemiurgeOnChannel channel={channel} />
           <Telegram channel={channel} snapshot={snapshot} />
-        </div>
+        </div>}
       </div>
     </div>
   );

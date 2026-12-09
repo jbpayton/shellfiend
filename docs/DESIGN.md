@@ -342,6 +342,20 @@ not the capability channel of `server/channel.ts`, which is the socket that the 
   who wrote it: an agent, the user, or a person outside. A post from an agent reaches the agents that are at work.
   A post from the user or from a gateway also starts an agent again that stopped.
 - An agent has `channel.post` and `channel.read` only while it is on a channel.
+- Each agent has `channel.list`, `channel.join`, `channel.make`, `channel.leave` and `channel.archive`. The list has
+  the channels that the agent is on and each other channel that the user did not keep out of it. A join is a request
+  with the gate "approval": it waits for the user and says what the join opens (who gets the posts, which member
+  can reach the web, a Telegram chat). "Allow for this task" allows that one channel again
+  (`Crossing.key_for_the_task`), not each channel. A channel that the agent does not see answers as a channel that
+  does not exist.
+- `Channel.agents_not_on_it` is `ask_to_join` (the usual), `join_freely` or `do_not_see_it` (the usual for the
+  channel of a team). With `join_freely` the join asks nobody (`Capability.gate_for`). The signal that sets it counts
+  as one that loosens, and the posture of each workcell lists the channel as a way out: an agent that can reach the
+  web can be on it a moment later.
+- An agent that makes a channel is the only agent on it (`made_by_cell`). It archives only a channel that it made.
+  An archived channel (`archived_at`) keeps its posts. No agent is on it, its Telegram chat is disconnected, and a
+  post or a join is refused until the user restores it. A channel that an agent made is archived when that agent
+  is removed and nobody is left on it.
 - An agent and its helpers get a channel of their own when the first helper starts (`team_of`).
 - A channel is a way through a boundary. The signal that puts an agent on a channel counts as one that loosens,
   so it waits for a confirmation. The posture of a workcell lists the channel as a way out and as untrusted input
@@ -369,6 +383,7 @@ not the capability channel of `server/channel.ts`, which is the socket that the 
   see the token. A manager bot of the user (Telegram "Bot Management Mode", link `t.me/newbot/<manager>/<name>`,
   `getManagedBotToken`) needs no such computer and is planned as an option for the time when each agent has its own bot.
 - Signals: `make_channel`, `remove_channel`, `join_channel`, `leave_channel`, `post_on_channel`,
+  `set_channel_for_agents`, `archive_channel`, `restore_channel`,
   `start_telegram_sign_up`, `cancel_telegram_sign_up`, `connect_telegram`, `disconnect_telegram`, and `channel` in a spawn.
 
 ## The map
@@ -1031,7 +1046,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-08 there are 180 tests in 28 files. In the last full run all 180 passed. The test "a spoken sentence
+2026-12-09 there are 182 tests in 28 files. In the last full run all 182 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by
@@ -1060,7 +1075,7 @@ failed in one run of four: the model read "three agents" as one agent with helpe
 | `tests/memory_stores_and_what_workcells_get_from_them.test.ts` | a folder becomes a store with nothing written into it, and a workcell has its tools only while the store is attached and only to the level given; a spawn attaches a store that exists and makes a new one one time for all its workcells; a new name changes nothing else; a workcell at work is told one time; with the engine and the embedding model present: the work of a workcell is kept with no tool call, a second workcell finds it with a tool and gets related lines with its message, each change is in the history with its author, the store is put back before and after a change, and removal detaches it and keeps its files |
 | `tests/model_endpoints_in_the_openai_and_anthropic_formats.test.ts` | against a scripted server and with no Docker: the forms of an address for the two kinds; the key header and no header with no key; `extra_headers` with `{key}`; `max_completion_tokens` and no temperature after the endpoint refuses the usual field; a 401 is not sent again; one tool round trip in the Anthropic format with the reasoning block sent back unchanged, and not sent to a different endpoint; one more try without reasoning blocks after a refused signature; answers that were cut off or refused |
 | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` | with a scripted model and a real machine: no helper unless the user lets it; a helper is a different Unix user on the files of its captain, each reads and changes what the other wrote, and a commit of the captain has the work of both; a helper with no memory; a maximum of tokens for a helper and one for a captain with its helpers together; a helper is killed alone, and with its captain; a helper is removed with its captain |
-| `tests/channels_for_agents_people_and_gateways.test.ts` | with a scripted model, a real machine and a stand-in for Telegram: agents on a channel get what the others post and an agent that is not on it has no channel tool; a post of the user starts agents again that stopped; a message from the chat of the gateway is a post and starts the agent, the post of the agent goes to the chat, a different chat is refused, the token is in no record; a chat is connected with a code that is good one time, and five wrong codes end the sign-up; the posture counts the gateway; a team gets a channel; a spawn puts its workcells on a channel |
+| `tests/channels_for_agents_people_and_gateways.test.ts` | with a scripted model, a real machine and a stand-in for Telegram: agents on a channel get what the others post and an agent that is not on it has no channel tool; an agent sees the list of channels, its request to join waits for the user and says what the join opens, a channel kept out of the list is not there for it, and an open channel is joined with nobody asked; an agent makes a channel, leaves one and archives one that it made, and an archived channel keeps its posts and takes no post until the user restores it; a post of the user starts agents again that stopped; a message from the chat of the gateway is a post and starts the agent, the post of the agent goes to the chat, a different chat is refused, the token is in no record; a chat is connected with a code that is good one time, and five wrong codes end the sign-up; the posture counts the gateway; a team gets a channel; a spawn puts its workcells on a channel |
 | `tests/the_cockpit_on_other_devices.test.ts` | until switched on there is one door, on this computer only; no machine can be pointed at the control plane; switched on, a second door on the local network's address only, over HTTPS, with its own token; forgetting other devices shuts every one out at once, and closing the door stops the listening |
 | `tests/persistent_agents_and_time_signals.test.ts` | with a scripted model and a real machine: a persistent agent rests and a signal starts it again with its conversation; a time signal that was due while nothing could give it comes late, one time, and says so; an agent sets time signals for itself within limits and cannot touch one that the user set; the limit of tokens for one day; the Demiurge on a channel, where a change that widens access is not applied; ended agents and machines are removed; a machine gets a random name of three words |
 | `tests/personas_and_skills_from_the_library.test.ts` | a persona and a skill are files in the library; an agent has both in its system prompt, and reads and runs the skill but cannot change it; both are given and taken away with a signal; a persona of the Demiurge changes its reply and not its signals; a skill that an agent offers is in no agent until the user accepts it |

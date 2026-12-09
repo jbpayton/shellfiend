@@ -73,7 +73,7 @@ function Rail({ here, open }: { here: string; open: boolean }) {
         <div className="nav-group">Work</div>
         <NavLink here={here} to="workcells" icon="grid" tally={needing ? <span className="count wait" title="Agents that wait for you or that have a problem">{needing} need{needing === 1 ? "s" : ""} you</span> : <span className={`count ${running ? "run" : ""}`}>{running ? `${running} running` : cells.length || ""}</span>}>Agents</NavLink>
         <NavLink here={here} to="map" icon="map">Map</NavLink>
-        <NavLink here={here} to="channels" icon="chat" tally={<span className="count">{snapshot?.channels?.length || ""}</span>}>Channels</NavLink>
+        <NavLink here={here} to="channels" icon="chat" tally={<span className="count">{snapshot?.channels?.filter((channel) => !channel.archived_at).length || ""}</span>}>Channels</NavLink>
         <NavLink here={here} to="spawn" icon="plus">Spawn</NavLink>
         <NavLink here={here} to="repository" icon="branch">Repository</NavLink>
         <NavLink here={here} to="browsers" icon="globe" tally={<span className="count">{cells.filter((cell) => cell.browser).length || ""}</span>}>Browser wall</NavLink>

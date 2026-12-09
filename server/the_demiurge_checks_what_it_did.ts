@@ -29,6 +29,13 @@ function whatIsNotThere(signal: Signal, result: unknown): string | null {
       if (!channel) return `the channel ${signal.channel} is not in the list of channels`;
       return !!channel.demiurge === yes(signal.on) ? null : `the Demiurge ${yes(signal.on) ? "does not listen" : "still listens"} on #${channel.name}`;
     }
+    case "set_channel_for_agents": {
+      const channel = channelNamed(signal.channel);
+      if (!channel) return `the channel ${signal.channel} is not in the list of channels`;
+      return (channel.agents_not_on_it ?? "ask_to_join") === String(signal.agents) ? null : `the channel #${channel.name} is not set to ${signal.agents}`;
+    }
+    case "archive_channel": return channelNamed(signal.channel)?.archived_at ? null : `the channel ${signal.channel} is not archived`;
+    case "restore_channel": { const channel = channelNamed(signal.channel); return channel && !channel.archived_at ? null : `the channel ${signal.channel} is not restored`; }
     case "set_memory_of_the_demiurge": {
       const asked = named(signal.store), detach = signal.attached === false || signal.attached === "false";
       const attached = ["", "new"].includes(asked) ? memoryOfTheDemiurge().length > 0 : memoryOfTheDemiurge().some((one) => one.store === signal.store || one.name.toLowerCase() === asked || one.store === `notes:${asked}`);

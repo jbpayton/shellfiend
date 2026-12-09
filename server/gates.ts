@@ -13,10 +13,11 @@ export interface GateOutcome { allowed: boolean; by: "policy" | "agent" | "user"
 const waiting = new Map<string, (decision: { decision: Approval["decision"]; note: string }) => void>();
 
 export async function passGate(configured: GateLevel, crossing: Crossing, cell: Cell | null, machine: Machine | null): Promise<GateOutcome> {
-  const level = effective(cell, crossing.key, configured);
+  const allowedForTheTask = !!crossing.key_for_the_task && !!cell?.task_grants.includes(crossing.key_for_the_task) && (configured === "cleared" || configured === "approval");
+  const level = allowedForTheTask ? "logged" : effective(cell, crossing.key, configured);
   const where = { machine_id: machine?.id ?? cell?.machine_id ?? null, cell_id: cell?.id ?? null };
   if (level === "free" || level === "logged") {
-    const why = level === configured ? "" : cell?.task_grants.includes(crossing.key) ? "The user allowed this for this task." : "The user set this type of request to go through, and nobody is asked.";
+    const why = level === configured ? "" : allowedForTheTask || cell?.task_grants.includes(crossing.key) ? "The user allowed this for this task." : "The user set this type of request to go through, and nobody is asked.";
     return { allowed: true, by: "policy", level, reason: why };
   }
   if (level === "never") {
@@ -73,8 +74,9 @@ export function decideApproval(id: string, decision: NonNullable<Approval["decis
   approval.decided_at = now();
   approvals.save(approval);
   const cell = approval.cell_id ? cells.get(approval.cell_id) : undefined;
-  if (decision === "allow_for_task" && cell && !cell.task_grants.includes(approval.crossing.key)) {
-    cell.task_grants.push(approval.crossing.key);
+  const keyForTheTask = approval.crossing.key_for_the_task ?? approval.crossing.key;
+  if (decision === "allow_for_task" && cell && !cell.task_grants.includes(keyForTheTask)) {
+    cell.task_grants.push(keyForTheTask);
     cells.save(cell);
   }
   const words = { allow_once: "Allowed once", allow_for_task: "Allowed for this task", deny: "Denied" }[decision];

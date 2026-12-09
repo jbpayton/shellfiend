@@ -253,7 +253,9 @@ endpoint takes `requests_at_a_time`. On the workcell's channel, `skill.submit` t
 
 Added later on 2026-11-28. Signals: `set_stays {cell, stays}`, `set_time_signal {cell, text, name?, one of
 every_minutes | daily_at | in_minutes | at, signal?, on?}`, `remove_time_signal {cell, signal}`,
-`set_demiurge_on_channel {channel, on}`; `spawn` takes `stays`; `set_limits` takes `max_tokens_per_day`. The snapshot
-has `time_signals`; a cell has `stays`, `minutes_worked`, `tokens_of_the_day`; a channel has `demiurge`; a post can be
+`set_demiurge_on_channel {channel, on}`, `set_channel_for_agents {channel, agents: ask_to_join | join_freely |
+do_not_see_it}`, `archive_channel {channel}`, `restore_channel {channel}`; `spawn` takes `stays`; `set_limits` takes `max_tokens_per_day`. The snapshot
+has `time_signals`; a cell has `stays`, `minutes_worked`, `tokens_of_the_day`; a channel has `demiurge`, `agents_not_on_it`, `made_by_cell` and `archived_at`; a post can be
 from `{kind: "demiurge"}`. On the workcell's channel: `time_signal.set`, `time_signal.list`, `time_signal.remove`,
-`user.tell {text}`, all off unless given (a persistent agent gets them).
+`user.tell {text}`, all off unless given (a persistent agent gets them). Each agent has `channel.list`,
+`channel.join {channel, why?}`, `channel.make {name}`, `channel.leave {channel?}` and `channel.archive {channel}`.

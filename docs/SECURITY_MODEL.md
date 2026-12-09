@@ -169,6 +169,12 @@ Only the boundary does.
   on its channels that can read the web), and which ways out exist. The level follows from that: *contained* (no way
   out), *bounded* (ways out, behind gates), or *exposed* (open egress, or large sends that nobody decides). It is
   computed from the live settings, also for a workcell that does not exist yet, so you see it before you spawn.
+- **An agent joins a channel only with your word.** A channel is a way through the wall, because what one member
+  posts, the others get. An agent sees the list of channels and asks to join one, and the request waits for you and
+  says what the join opens: who gets its posts, which of them can reach the web, whether a Telegram chat is
+  connected. You can keep a channel out of the list, and then it does not exist for an agent that is not on it. You
+  can also open a channel so that agents join it with nobody asked, and from that moment the posture of every
+  workcell counts that channel as a way out.
 - **It lets you remove a leg.** No network. Only approved hosts. No credential. A repository with nothing private in
   it. Large sends wait for your approval.
 - **It keeps secrets out of the first leg.** The agent never has the credential, so untrusted content cannot talk it

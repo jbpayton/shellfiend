@@ -11,7 +11,7 @@ services, the line of requests, the lookups in the memory stores.
 npm test
 ```
 
-180 tests in 28 files. Some of the claims they prove:
+182 tests in 28 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -41,6 +41,8 @@ npm test
 | An agent that an agent started has no more than that agent has | `tests/workcells_standing_up_workcells.test.ts` |
 | When you stop a captain, its helpers stop | `tests/helpers_that_work_in_the_workcell_of_their_captain.test.ts` |
 | An agent that is not on a channel has no channel tool | `tests/channels_for_agents_people_and_gateways.test.ts` |
+| An agent joins a channel only after you say yes, the request says what the join opens, and a channel that you keep out of the list is not there for it | `tests/channels_for_agents_people_and_gateways.test.ts` |
+| An agent archives only a channel that it made, and an archived channel keeps its posts and takes no post | `tests/channels_for_agents_people_and_gateways.test.ts` |
 | In a Telegram group only the person who connected it counts as you: a different member gets no answer from the Demiurge and starts no agent | `tests/channels_for_agents_people_and_gateways.test.ts` |
 | A tool that reaches for a host it did not declare cannot pass, whatever the reviewer says | `tests/extension_from_submission_to_call.test.ts` |
 | A deciding agent does not let source leave for a place that the goal did not name | `tests/requests_that_need_approval_and_who_decides_them.test.ts` |

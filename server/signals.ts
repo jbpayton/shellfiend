@@ -23,7 +23,7 @@ import { attachAStoreToTheDemiurge, earlierSentencesForTheKeeper, keepWhatTheUse
 import { findPersona, findSkill, offeredSkills, personaOfTheDemiurge, personas, putItsSkillsInItsMachine, setPersonaOfTheDemiurge, skills } from "./the_library_of_personas_and_skills.ts";
 import { PROFILE_TEXT } from "./policy.ts";
 import { planSpawn, repositoryGrant, spawn, type SpawnRequest } from "./spawn.ts";
-import { channelName, cancelTelegramSignUp, connectTelegram, startTelegramSignUp, disconnectGateways, findChannel, setDemiurgeOnChannel, joinChannel, leaveChannel, makeChannel, post as postOnChannel, removeChannel } from "./channels_for_agents_people_and_gateways.ts";
+import { archiveChannel, forAgentsInWords, forAgentsNotOnIt, FOR_AGENTS_NOT_ON_IT, restoreChannel, setForAgentsNotOnIt, type ForAgentsNotOnIt, channelName, cancelTelegramSignUp, connectTelegram, startTelegramSignUp, disconnectGateways, findChannel, setDemiurgeOnChannel, joinChannel, leaveChannel, makeChannel, post as postOnChannel, removeChannel } from "./channels_for_agents_people_and_gateways.ts";
 import { channels } from "./registry.ts";
 import { GATE_LEVELS, type Cell, type GateLevel, type Machine, type NetworkProfile } from "./types.ts";
 import { namesOfWays, setOneWay, setWaysToBeTold, waysToBeTold, TELL_IN_WORDS, type Tell } from "./workcells_that_need_attention.ts";
@@ -111,6 +111,9 @@ export const SIGNALS: SignalDescription[] = [
   { type: "set_demiurge_on_channel", target: "everything", arguments: { channel: "the name of the channel", on: "true | false" }, what: "let the user talk to you, the Demiurge, on a channel (and thus from Telegram when the channel is connected to it): you answer what a person posts there. Changes that widen access are still confirmed only in the cockpit" },
   { type: "make_channel", target: "everything", arguments: { name: "a short name for the channel", cells: "optional: list of the names of agents to put on it" }, what: "make a channel: a named place where the agents on it, the user and a gateway post messages, and each gets what the others post" },
   { type: "remove_channel", target: "everything", arguments: { channel: "the name of the channel" }, what: "remove a channel and its posts. The agents stay" },
+  { type: "set_channel_for_agents", target: "everything", arguments: { channel: "the name of the channel", agents: "ask_to_join | join_freely | do_not_see_it" }, what: "say what an agent that is not on a channel can do: ask the user to join it (the usual), join it with nobody asked, or not see it in its list of channels" },
+  { type: "archive_channel", target: "everything", arguments: { channel: "the name of the channel" }, what: "archive a channel: its posts stay, each agent is taken off it, its Telegram chat is disconnected, and nobody posts on it" },
+  { type: "restore_channel", target: "everything", arguments: { channel: "the name of an archived channel" }, what: "bring an archived channel back, with its posts and with no agent on it" },
   { type: "join_channel", target: "cell", arguments: { channel: "the name of a channel that exists" }, what: "put the agent of an agent on a channel. It then gets each post on the channel and can post there" },
   { type: "leave_channel", target: "cell", arguments: { channel: "the name of the channel" }, what: "take the agent of an agent off a channel" },
   { type: "post_on_channel", target: "everything", arguments: { channel: "the name of the channel", text: "the message" }, what: "post a message from the user on a channel. All the agents on it get it, also the ones that stopped, which start again" },
@@ -373,6 +376,22 @@ function describeStanding(signal: Signal): string {
       if (!models.get(model)) throw new Error(`the model "${model}" is not configured`);
       return `${existing ? `Change the deciding agent ${existing.name}` : `Make the deciding agent ${String(signal.name).trim()}`} (model ${model}) with the instructions: "${instructions.slice(0, 300)}${instructions.length > 300 ? "…" : ""}"${existing ? "" : ". It decides nothing until you give it something to decide"}`;
     }
+    case "set_channel_for_agents": {
+      const channel = findChannel(signal.channel), how = String(signal.agents) as ForAgentsNotOnIt;
+      if (!FOR_AGENTS_NOT_ON_IT.includes(how)) throw new Error(`give agents as one of: ${FOR_AGENTS_NOT_ON_IT.join(", ")}`);
+      if (channel.archived_at) throw new Error(`the channel #${channel.name} is archived. Restore it first`);
+      return `Agents that are not on the channel #${channel.name} ${forAgentsInWords(how)}${how === "join_freely" ? ". Each agent can then put itself on it, also an agent that can reach the web. The page of each workcell shows the channel as a way out" : how === "ask_to_join" ? ". The request waits for you, and it says what the join opens" : ""}`;
+    }
+    case "archive_channel": {
+      const channel = findChannel(signal.channel), on = channel.cells.map((id) => cells.get(id)?.name).filter(Boolean);
+      if (channel.archived_at) throw new Error(`the channel #${channel.name} is archived already`);
+      return `Archive the channel #${channel.name}. Its posts stay${on.length ? `, and ${on.join(", ")} ${on.length === 1 ? "is" : "are"} taken off it` : ""}${channel.gateways.length ? ". Its Telegram chat is disconnected" : ""}. Nobody posts on it until you restore it`;
+    }
+    case "restore_channel": {
+      const channel = findChannel(signal.channel);
+      if (!channel.archived_at) throw new Error(`the channel #${channel.name} is not archived`);
+      return `Restore the channel #${channel.name}. It has its posts and no agent on it`;
+    }
     case "set_demiurge_on_channel": {
       const channel = findChannel(signal.channel);
       if (!yes(signal.on ?? true)) return `The Demiurge stops listening on the channel #${channel.name}`;
@@ -500,6 +519,8 @@ export function loosens(signal: Signal): boolean {
       case "make_channel": return Array.isArray(signal.cells) && signal.cells.length > 1;
       case "connect_telegram": case "start_telegram_sign_up": return true;
       case "set_demiurge_on_channel": return yes(signal.on ?? true) && !findChannel(signal.channel).demiurge;
+      // Each agent can then put itself on the channel, and nobody is asked.
+      case "set_channel_for_agents": return String(signal.agents) === "join_freely" && forAgentsNotOnIt(findChannel(signal.channel)) !== "join_freely";
       case "set_stays": return yes(signal.stays ?? true) && !findCell(signal.cell).stays;
       default: return false;
     }
@@ -883,6 +904,9 @@ function applyToStanding(signal: Signal): unknown {
     case "set_demiurge_on_channel": return setDemiurgeOnChannel(findChannel(signal.channel).id, yes(signal.on ?? true)).demiurge ? "listens" : "does not listen";
     case "make_channel": return makeChannel(signal.name, (Array.isArray(signal.cells) ? signal.cells : []).map((reference) => findCell(String(reference)).id));
     case "remove_channel": removeChannel(findChannel(signal.channel).id); return "removed";
+    case "set_channel_for_agents": return setForAgentsNotOnIt(findChannel(signal.channel).id, signal.agents).agents_not_on_it;
+    case "archive_channel": archiveChannel(findChannel(signal.channel).id); return "archived";
+    case "restore_channel": restoreChannel(findChannel(signal.channel).id); return "restored";
     case "post_on_channel": return postOnChannel(findChannel(signal.channel).id, { kind: "user", id: "user", name: "the user" }, String(signal.text ?? ""));
     case "connect_telegram": return connectTelegram(findChannel(signal.channel).id, signal.credential, signal.chat);
     case "set_test_command": return setTestCommandOf(signal.repo_path, signal.command);
@@ -1029,7 +1053,7 @@ export async function compileSignal(text: string, openRepo?: string, waits?: str
     `Repository open in the UI: ${openRepo || "none"}`, `Other repositories used before: ${recent.filter((path) => path !== openRepo).join(", ") || "none"}`,
     `Models: ${models.all().map((m) => `${m.id} (${theEndpointIsTheUsersOwn(m) ? "the user's own endpoint: tokens cost no money, and an agent gets no limit of tokens unless the user gives one" : `a service that costs money: an agent and its helpers together get ${DEFAULT_TOKENS_FOR_A_MODEL_THAT_COSTS_MONEY} tokens unless the user gives a limit`})`).join("; ")}`,
     "Agents:", ...live.map((c) => `- ${c.name} (id ${c.id}, ${c.state}, machine ${machines.get(c.machine_id)?.name} with the network profile ${machines.get(c.machine_id)?.network.profile}${c.credentials.length ? `, credentials ${c.credentials.join(", ")}` : ""}${c.group ? `, group ${c.group}` : ""}${c.stood_up_by ? `, stood up by ${cells.get(c.stood_up_by)?.name ?? "a workcell that is gone"}` : ""}${c.in_workcell_of ? `, a helper in the workcell of ${cells.get(c.in_workcell_of)?.name ?? "an agent that is gone"}` : ""}, ${c.usage.prompt_tokens + c.usage.completion_tokens} tokens used; limits: ${c.limits.max_minutes} minutes, ${c.limits.max_tokens} tokens${c.limits.max_tokens_with_helpers ? `, ${c.limits.max_tokens_with_helpers} tokens with its helpers` : ""}): ${c.goal.slice(0, 160)}${c.result ? ` | its result: ${String(c.result).slice(0, 240)}` : c.status_line ? ` | it says: ${c.status_line.slice(0, 160)}` : ""}`),
-    `Channels: ${channels.all().map((channel) => `${channel.name} (agents: ${channel.cells.map((id) => cells.get(id)?.name).filter(Boolean).join(", ") || "none"}${channel.gateways.length ? "; connected to Telegram" : ""})`).join("; ") || "none"}`,
+    `Channels: ${channels.all().map((channel) => channel.archived_at ? `${channel.name} (archived)` : `${channel.name} (agents: ${channel.cells.map((id) => cells.get(id)?.name).filter(Boolean).join(", ") || "none"}${channel.gateways.length ? "; connected to Telegram" : ""}${forAgentsNotOnIt(channel) === "join_freely" ? "; agents join it with nobody asked" : forAgentsNotOnIt(channel) === "do_not_see_it" ? "; agents that are not on it do not see it" : ""})`).join("; ") || "none"}`,
     `Groups: ${groups().map((g) => `${g.name} (${g.workcells.length})`).join(", ") || "none"}`,
     "Machines:", ...machines.all().filter((m) => m.state === "running" && !m.extension_id).map((m) => `- ${m.name} (id ${m.id}): network profile ${m.network.profile}; approved domains: ${m.network.approved_domains.join(", ") || "none"}`),
     "Pending approvals:", ...approvals.all().filter((a) => a.status === "pending").map((a) => `- ${a.id}: ${cells.get(a.cell_id ?? "")?.name ?? "machine"} wants: ${a.crossing.title}`),
@@ -1093,7 +1117,7 @@ For your own memory: what you remember from earlier conversations is under "Your
 
 For personas and skills: a persona is who an agent is (its voice and manner); "make <agent> talk like <persona>", "give it the <name> persona", "it is <persona> now" mean set_persona, and "drop the persona" is set_persona with "none". A skill is how to do one kind of work; "teach <agent> <skill>", "give it the <skill> skill", "it should know how to <what a skill in the library describes>" mean attach_skill. When the user wants an agent to write a skill or to offer what it found as a skill, the goal says so and names the way: "write it as a directory with a SKILL.md and offer it with the command sf skill submit <directory>". "Talk to me like <persona>", "you are <persona> now", said about you and not about an agent, mean set_persona_of_the_demiurge; "talk normally again" is that with "none". Use only the ids listed in the state. In a spawn, persona is one id and skills is a list of ids; give them only when the user asked for them or when a skill in the library plainly covers the work.
 
-For channels: a channel (a room, a chat, a group chat) is where several agents and the user talk; a group is only a name for giving the same signal to several agents. "Make a channel <name> with <agents>", "put these in a room together" is make_channel with cells. "Add <agent> to <channel>" is join_channel; "take it off" is leave_channel. "Tell the <channel> channel …", "say … to the room" is post_on_channel (tell is for one agent). "Connect <channel> to Telegram", "hook the room up to my Telegram" is start_telegram_sign_up when the user gave no number of a chat (the usual case: the user then scans a code with a phone), and connect_telegram when the user gave the number of the chat. Each needs the name of a stored credential for the bot: when one stored credential is for api.telegram.org, use it; if there is none, return no signal and say in unclear that the token of the bot must be stored as a credential first. When the user wants a Telegram chat to reach one agent, that is a channel with that one agent on it: make_channel, then start_telegram_sign_up. In a spawn, "put them in a channel", "so they can talk to each other" is the argument channel.
+For channels: a channel (a room, a chat, a group chat) is where several agents and the user talk; a group is only a name for giving the same signal to several agents. "Make a channel <name> with <agents>", "put these in a room together" is make_channel with cells. "Add <agent> to <channel>" is join_channel; "take it off" is leave_channel. "Tell the <channel> channel …", "say … to the room" is post_on_channel (tell is for one agent). "Connect <channel> to Telegram", "hook the room up to my Telegram" is start_telegram_sign_up when the user gave no number of a chat (the usual case: the user then scans a code with a phone), and connect_telegram when the user gave the number of the chat. Each needs the name of a stored credential for the bot: when one stored credential is for api.telegram.org, use it; if there is none, return no signal and say in unclear that the token of the bot must be stored as a credential first. When the user wants a Telegram chat to reach one agent, that is a channel with that one agent on it: make_channel, then start_telegram_sign_up. In a spawn, "put them in a channel", "so they can talk to each other" is the argument channel. An agent sees the list of channels, asks the user to join one, makes a channel of its own, leaves one, and archives one that it made. "Let the agents join <channel> by themselves", "open <channel> to the agents" is set_channel_for_agents with agents join_freely; "hide <channel> from the agents" is do_not_see_it; "agents must ask again" is ask_to_join. "Archive <channel>", "close <channel> but keep the posts" is archive_channel (remove_channel deletes the posts); "bring <channel> back" is restore_channel.
 
 For an agent asking the user: "let <agent> ask me questions", "it can ask me when it is stuck" mean set_capability_gate with the capability ${ASK_THE_USER} and the gate "free"; "it may not ask me" is the same with "denied". For all new agents it is set_default_capability_gate. In a spawn it is capabilities {"${ASK_THE_USER}": "free"}.
 

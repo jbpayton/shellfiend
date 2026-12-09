@@ -26,7 +26,8 @@ const { goalAsADecidingAgentReadsIt } = await import("../server/clearance.ts");
 const { eventsFor, transcriptFor } = await import("../server/store.ts");
 const { docker } = await import("../server/docker.ts");
 const { registerCapabilitiesForChannels, postsOn, findChannel, stopGateways, channelsOf, startTelegramSignUpWithAToken } = await import("../server/channels_for_agents_people_and_gateways.ts");
-const { channels, credentials } = await import("../server/registry.ts");
+const { channels, credentials, approvals } = await import("../server/registry.ts");
+const { decideApproval } = await import("../server/gates.ts");
 const { posture } = await import("../server/policy.ts");
 const { PROXY_CONTAINER } = await import("../server/proxy.ts");
 type Machine = import("../server/types.ts").Machine;
@@ -449,4 +450,103 @@ test("in a Telegram group only the person who sent the code counts as the user: 
   await until(() => userMessages(cells.get(crew.id)!).some((text) => text.includes("Go on, please.")), 30, "the post of Joey to start the agent");
   await untilEnded(crew);
   await applySignal({ type: "disconnect_telegram", channel: "the-crew" });
+});
+
+const requestThatWaits = async (cell: Cell) => {
+  await until(() => approvals.all().some((one) => one.cell_id === cell.id && one.status === "pending"), 30, `a request of ${cell.name} that waits for the user`);
+  return approvals.all().find((one) => one.cell_id === cell.id && one.status === "pending")!;
+};
+
+test("an agent sees the list of channels and asks to join one: the request waits for the user and says what the join opens, a channel that is kept out of the list is not there for it, and an open channel is joined with nobody asked", { timeout: 240_000 }, async () => {
+  for (const channel of channels.all()) channels.drop(channel.id);
+  const withTheWeb = await createMachine({ name: "channels-test-web", network: { profile: "approved_domains" } });
+  const host = await agent("lounge-host", "HOST", []);
+  const reader = await createCell({ machine_id: withTheWeb.id, name: "web-reader", goal: "READER: read the web.", model: "scripted", limits: { max_minutes: 5 } });
+  await applySignal({ type: "make_channel", name: "research", cells: ["lounge-host", "web-reader"] });
+  await applySignal({ type: "make_channel", name: "lounge", cells: ["lounge-host"] });
+  await applySignal({ type: "make_channel", name: "secret-plan", cells: ["lounge-host"] });
+  assert.equal(loosens({ type: "set_channel_for_agents", channel: "lounge", agents: "join_freely" }), true, "each agent can then put itself on the channel");
+  assert.equal(loosens({ type: "set_channel_for_agents", channel: "secret-plan", agents: "do_not_see_it" }), false);
+  assert.match(describeSignal({ type: "set_channel_for_agents", channel: "lounge", agents: "join_freely" }), /^Agents that are not on the channel #lounge join it, and nobody is asked\. Each agent can then put itself on it/);
+  await applySignal({ type: "set_channel_for_agents", channel: "lounge", agents: "join_freely" });
+  await applySignal({ type: "set_channel_for_agents", channel: "secret-plan", agents: "do_not_see_it" });
+  const seeker = await agent("seeker", "SEEKER", [
+    { bash: "sf call channel.list" },
+    { bash: "sf call channel.join channel=secret-plan" },
+    { bash: "sf call channel.join channel=lounge" },
+    { bash: 'sf call channel.join channel=research why="I need the findings of web-reader"', timeout_seconds: 120 },
+    { finish: "On the channels." },
+  ]);
+  const refused = await agent("refused", "REFUSED", [{ bash: "sf call channel.join channel=research", timeout_seconds: 120 }, { finish: "Not on it." }]);
+  // An open channel is a way out for an agent that is not on it yet, and the page of its workcell says so.
+  assert.ok(posture(machine, seeker).ways_out.what.includes("the channel #lounge, which it can join with nobody asked"), posture(machine, seeker).ways_out.what.join(" | "));
+  assert.ok(posture(machine, host).ways_out.what.includes("posts on the channel #lounge, which each agent can join with nobody asked"));
+  startAgent(seeker.id);
+  const asked = await requestThatWaits(seeker);
+  assert.equal(asked.crossing.title, "seeker wants to join the channel #research");
+  assert.match(asked.crossing.explanation, /seeker then gets what lounge-host and web-reader post, and they get what seeker posts\. web-reader can reach the web, so what seeker posts can leave through that agent\. seeker says why: "I need the findings of web-reader"/);
+  assert.ok(!findChannel("research").cells.includes(seeker.id), "it is not on the channel while the user decides");
+  assert.deepEqual(channelsOf(seeker).map((channel) => channel.name), ["lounge"], "the open channel asked nobody");
+  decideApproval(asked.id, "allow_for_task");
+  await untilEnded(seeker);
+  assert.ok(findChannel("research").cells.includes(seeker.id));
+  // "For this task" allows this channel again, and no other channel.
+  assert.deepEqual(cells.get(seeker.id)!.task_grants, [`capability:channel.join:${findChannel("research").id}`]);
+  const [list, hidden, open] = toolResults(seeker);
+  assert.match(list, /lounge[\s\S]*nobody is asked[\s\S]*research[\s\S]*the user decides/);
+  assert.ok(!list.includes("secret-plan"), "a channel that the user keeps out of the list is not in it");
+  assert.match(hidden, /There is no channel \\"secret-plan\\" that you can join/);
+  assert.match(open, /joined[\s\S]*#lounge/);
+  assert.ok(!findChannel("secret-plan").cells.includes(seeker.id));
+  // The user says no: the agent is told, and it is not on the channel.
+  startAgent(refused.id);
+  decideApproval((await requestThatWaits(refused)).id, "deny", "not for this work");
+  await untilEnded(refused);
+  assert.match(toolResults(refused)[0], /denied[\s\S]*not for this work/);
+  assert.ok(!findChannel("research").cells.includes(refused.id));
+  for (const cell of [seeker, refused, host, reader]) await removeCell(cells.get(cell.id)!);
+  for (const channel of channels.all()) channels.drop(channel.id);
+  await destroyMachine(withTheWeb);
+});
+
+test("an agent makes a channel, leaves a channel, and archives a channel that it made: an archived channel keeps its posts, nobody posts on it, and the user restores it", { timeout: 180_000 }, async () => {
+  for (const channel of channels.all()) channels.drop(channel.id);
+  const other = await agent("desk-mate", "MATE", []);
+  const maker = await agent("maker", "MAKER", [
+    { bash: 'sf call channel.make name="Tide clock"' },
+    { bash: 'sf call channel.post channel=tide-clock text="The first note."' },
+    { bash: "sf call channel.archive channel=desk" },
+    { bash: "sf call channel.leave channel=desk" },
+    { bash: "sf call channel.archive channel=tide-clock" },
+    { finish: "Made it and archived it." },
+  ]);
+  await applySignal({ type: "make_channel", name: "desk", cells: ["desk-mate", "maker"] });
+  startAgent(maker.id);
+  await untilEnded(maker);
+  const [made, , notItsOwn, left, archived] = toolResults(maker);
+  assert.match(made, /made[\s\S]*#tide-clock/);
+  assert.match(notItsOwn, /You did not make #desk, so you cannot archive it\. To leave it: sf call channel\.leave channel=desk/);
+  assert.match(left, /left[\s\S]*#desk/);
+  assert.match(archived, /archived[\s\S]*#tide-clock/);
+  assert.deepEqual(findChannel("desk").cells, [other.id], "the channel of a different maker is as it was, less the agent that left");
+  const tide = findChannel("tide-clock");
+  assert.equal(tide.made_by_cell, maker.id);
+  assert.ok(tide.archived_at);
+  assert.deepEqual(tide.cells, []);
+  assert.deepEqual(postsOn(tide.id).map((one) => one.text), ["The first note."], "the posts stay");
+  assert.ok(!("channel.post" in cells.get(maker.id)!.capabilities), "it is on no channel now");
+  await assert.rejects(async () => applySignal({ type: "post_on_channel", channel: "tide-clock", text: "Is anyone here?" }), /archived/);
+  await assert.rejects(async () => applySignal({ type: "join_channel", cell: "desk-mate", channel: "tide-clock" }), /archived/);
+  assert.match(describeSignal({ type: "restore_channel", channel: "tide-clock" }), /^Restore the channel #tide-clock\. It has its posts and no agent on it/);
+  await applySignal({ type: "restore_channel", channel: "tide-clock" });
+  assert.ok(!findChannel("tide-clock").archived_at);
+  // The agent that made it is on it again, and is then removed: the channel does not stay in the list with nobody on it.
+  await applySignal({ type: "join_channel", cell: "maker", channel: "tide-clock" });
+  await removeCell(cells.get(maker.id)!);
+  assert.ok(findChannel("tide-clock").archived_at, "a channel that an agent made is archived when that agent is removed and nobody is on it");
+  assert.match(describeSignal({ type: "archive_channel", channel: "desk" }), /^Archive the channel #desk\. Its posts stay, and desk-mate is taken off it/);
+  await applySignal({ type: "archive_channel", channel: "desk" });
+  assert.deepEqual(findChannel("desk").cells, []);
+  await removeCell(cells.get(other.id)!);
+  for (const channel of channels.all()) channels.drop(channel.id);
 });

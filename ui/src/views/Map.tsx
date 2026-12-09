@@ -131,7 +131,7 @@ export function layout(snapshot: Snapshot, options: { showStopped: boolean; /** 
   };
 
   // ---- which agents are on the map
-  const channels = snapshot.channels ?? [];
+  const channels = (snapshot.channels ?? []).filter((channel) => !channel.archived_at);
   const machines = snapshot.machines.filter((machine) => machine.state === "running" && !machine.extension_id);
   const runs = new Set(machines.map((machine) => machine.id));
   const cells = snapshot.cells.filter((cell) => !cell.extension_id && runs.has(cell.machine_id));
@@ -518,7 +518,7 @@ const several = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" :
 const TOOLS_SAY: Record<string, string> = { none: "no tools", read: "read only", read_and_write: "read and write" };
 /** A few facts about one thing, for the selection bar. */
 function factsOf(thing: Thing, snapshot: Snapshot): ReactNode[] {
-  const channels = snapshot.channels ?? [];
+  const channels = (snapshot.channels ?? []).filter((channel) => !channel.archived_at);
   const cellName = (id: string): string => snapshot.cells.find((cell) => cell.id === id)?.name ?? "";
   switch (thing.kind) {
     case "agent": {

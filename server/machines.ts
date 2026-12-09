@@ -756,7 +756,12 @@ export async function removeCell(cell: Cell): Promise<void> {
   // A workcell that is gone is on no channel. A team channel goes with the agent that it was made for.
   for (const channel of channels.all()) {
     if (channel.team_of === cell.id) channels.drop(channel.id);
-    else if (channel.cells.includes(cell.id)) channels.save({ ...channel, cells: channel.cells.filter((id) => id !== cell.id) });
+    else if (channel.cells.includes(cell.id)) {
+      const left = channel.cells.filter((id) => id !== cell.id);
+      // A channel that this agent made, with nobody left on it, does not stay in the list: it is archived with its posts.
+      const empty = channel.made_by_cell === cell.id && left.length === 0 && channel.gateways.length === 0;
+      channels.save({ ...channel, cells: left, ...(empty ? { archived_at: now(), demiurge: false } : {}) });
+    }
   }
   cells.drop(cell.id);
   emit("cell.removed", cell.in_workcell_of ? `${cell.name} was removed` : `${cell.name} and its workcell were removed`, { machine_id: cell.machine_id, cell_id: cell.id });

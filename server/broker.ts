@@ -34,6 +34,10 @@ export interface Capability {
    * something outside does. A capability whose data stays in Shellfiend says no here.
    */
   sends_data_out?(cell: Cell, args: Record<string, unknown>): boolean;
+  /** The gate for this call, when the arguments change it: to join a channel that is open to agents asks nobody. */
+  gate_for?(cell: Cell, args: Record<string, unknown>, configured: GateLevel): GateLevel;
+  /** "Allow for this task" allows only calls that give the same text here (the same channel), and not each call. */
+  key_for_the_task?(cell: Cell, args: Record<string, unknown>): string;
   /** The source of what the call gives back, when that source is not trusted. See a_workcell_that_read_untrusted_data.ts. */
   untrusted_data_from?(cell: Cell, args: Record<string, unknown>): string | null;
 }
@@ -70,8 +74,8 @@ export async function callCapability(cell: Cell, name: string, args: Record<stri
   const where = { machine_id: cell.machine_id, cell_id: cell.id };
   const definition = registry.get(name);
   if (!definition) return { status: "denied", capability: name, reason: `There is no capability named "${name}". Run: sf caps` };
-  const configured = cell.capabilities[name] ?? (definition.for_each_agent ? definition.default_gate : undefined);
-  if (!configured) {
+  const set = cell.capabilities[name] ?? (definition.for_each_agent ? definition.default_gate : undefined);
+  if (!set) {
     emit("capability.denied", `${cell.name} asked for ${name}, but this agent does not have it`, where, { capability: name });
     return { status: "denied", capability: name, reason: `This workcell does not have "${name}". The user can grant it from the capability map.` };
   }
@@ -81,14 +85,17 @@ export async function callCapability(cell: Cell, name: string, args: Record<stri
     const takes = Object.entries(definition.arguments);
     return { status: "error", capability: name, reason: `${name} has no "${notKnown[0]}", so nothing was done. ${takes.length ? `It takes: ${takes.map(([key, what]) => `${key} (${what})`).join("; ")}.` : "It takes nothing."}` };
   }
-  let described;
+  let described, configured = set, keyForTheTask: string | undefined;
   try {
     described = definition.describe(cell, args);
+    configured = definition.gate_for?.(cell, args, set) ?? set;
+    const narrower = definition.key_for_the_task?.(cell, args);
+    if (narrower) keyForTheTask = `capability:${name}:${narrower}`;
   } catch (error) {
     return { status: "error", capability: name, reason: String((error as Error).message || error) };
   }
   const asDescribed: Crossing = {
-    key: `capability:${name}`, kind: name.startsWith("memory.") ? "memory" : name.startsWith("extension.") ? "extension" : "capability",
+    key: `capability:${name}`, ...(keyForTheTask ? { key_for_the_task: keyForTheTask } : {}), kind: name.startsWith("memory.") ? "memory" : name.startsWith("extension.") ? "extension" : "capability",
     title: described.title, explanation: described.explanation, risk: definition.risk, destination: described.destination,
     payload_sample: described.payload_sample, details: { capability: name, arguments: redactLong(args) },
   };

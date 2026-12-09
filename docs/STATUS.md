@@ -39,6 +39,10 @@ Early software. No loud voice on this page, because this part has to be exact:
   was forgotten. A folder of markdown files ran in the test only. How well the model selects what to keep over
   many days is not known. The part that writes the notes is not sent the replies of the Demiurge, so "yes, always
   do that" with no more words is not kept.
+- Agents see the list of channels, ask to join one, make one, leave one and archive one that they made. This is
+  tested with a scripted model and real machines. One agent on a local model did all of it one time: it joined an
+  open channel, waited for a yes to join a second one, and made and archived a channel of its own. How a model
+  uses these tools in long work is not known: how often it asks to join, and whether it archives what it made.
 - The approval of sends after untrusted data is tested with a real machine and the real proxy against stand-in servers
   on the same computer, with the commands of an agent and no model. How much it asks you in long work on the open
   web is not known yet. It does not see untrusted text in a repository, in Telegram or in a post of a different

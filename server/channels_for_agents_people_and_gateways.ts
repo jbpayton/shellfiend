@@ -10,6 +10,10 @@
 //   - A channel is a way through a boundary: what one member posts, the others get. The posture of a workcell says so
 //     when a different member can reach the web or a gateway is connected.
 //   - The token of a bot stays in the control plane, which sends the requests. A machine does not.
+//   - An agent sees the list of the channels and asks to join one. The request waits for the user, with what the join
+//     opens. The user can let agents join one channel with nobody asked, or keep a channel out of the list.
+//   - An agent makes a channel, and it is the only agent on it. It leaves a channel, and it archives one that it made.
+//   - An archived channel keeps its posts. Nobody is on it and nobody posts on it until the user restores it.
 import { registerCapability, requireString } from "./broker.ts";
 import { cells, channels, credentials, machines, announceChange } from "./registry.ts";
 import { emit, get, list, newId, now, put, remove } from "./store.ts";
@@ -19,7 +23,26 @@ import type { Cell, Channel, ChannelPost, Gateway, GateLevel } from "./types.ts"
 
 export const POST_ON_A_CHANNEL = "channel.post";
 export const READ_A_CHANNEL = "channel.read";
+export const LIST_THE_CHANNELS = "channel.list";
+export const JOIN_A_CHANNEL = "channel.join";
+export const MAKE_A_CHANNEL = "channel.make";
+export const LEAVE_A_CHANNEL = "channel.leave";
+export const ARCHIVE_A_CHANNEL = "channel.archive";
 const TOOLS: Record<string, GateLevel> = { [POST_ON_A_CHANNEL]: "logged", [READ_A_CHANNEL]: "free" };
+
+export const FOR_AGENTS_NOT_ON_IT = ["ask_to_join", "join_freely", "do_not_see_it"] as const;
+export type ForAgentsNotOnIt = typeof FOR_AGENTS_NOT_ON_IT[number];
+/** What an agent that is not on the channel can do. The channel of a team is not seen unless the user says so. */
+export const forAgentsNotOnIt = (channel: Channel): ForAgentsNotOnIt => channel.agents_not_on_it ?? (channel.team_of ? "do_not_see_it" : "ask_to_join");
+const FOR_AGENTS_IN_WORDS: Record<ForAgentsNotOnIt, string> = {
+  ask_to_join: "ask the user to join it", join_freely: "join it, and nobody is asked", do_not_see_it: "do not see it",
+};
+export const forAgentsInWords = (how: ForAgentsNotOnIt): string => FOR_AGENTS_IN_WORDS[how];
+
+function notArchived(channel: Channel): Channel {
+  if (channel.archived_at) throw new Error(`the channel #${channel.name} is archived. Restore it first`);
+  return channel;
+}
 
 const TELEGRAM_API = () => (process.env.SHELLFIEND_TELEGRAM_API_URL || "https://api.telegram.org").replace(/\/+$/, "");
 
@@ -55,7 +78,8 @@ function withToolsOfItsChannels(cellId: string): void {
 
 export function makeChannel(name: unknown, members: string[] = [], by = "the user", teamOf: string | null = null): Channel {
   const wanted = channelName(name);
-  if (channels.all().some((channel) => channel.name === wanted)) throw new Error(`there is a channel "${wanted}" already`);
+  const taken = channels.all().find((channel) => channel.name === wanted);
+  if (taken) throw new Error(`there is a channel "${wanted}" already${taken.archived_at ? ". It is archived" : ""}`);
   const channel = channels.save({ id: newId("ch"), name: wanted, cells: [], gateways: [], team_of: teamOf, made_by: by, created_at: now() });
   emit("channel.made", `${by === "the user" ? "The user" : by} made the channel #${wanted}`, {}, { channel: channel.id });
   for (const cellId of members) joinChannel(channel.id, cellId, by);
@@ -63,7 +87,7 @@ export function makeChannel(name: unknown, members: string[] = [], by = "the use
 }
 
 export function joinChannel(channelId: string, cellId: string, by = "the user"): Channel {
-  const channel = findChannel(channelId), cell = cells.get(cellId);
+  const channel = notArchived(findChannel(channelId)), cell = cells.get(cellId);
   if (!cell) throw new Error("there is no such agent");
   if (cell.extension_id) throw new Error("the Unix user of an extension has no agent, and cannot be on a channel");
   if (channel.cells.includes(cellId)) return channel;
@@ -93,6 +117,42 @@ export function removeChannel(channelId: string): void {
   counts.delete(channel.id);
   for (const cellId of members) withToolsOfItsChannels(cellId);
   emit("channel.removed", `The user removed the channel #${channel.name}`, {}, { channel: channel.id });
+}
+
+/** What an agent that is not on the channel can do: ask to join it, join it with nobody asked, or not see it. */
+export function setForAgentsNotOnIt(channelId: string, how: unknown): Channel {
+  const channel = notArchived(findChannel(channelId));
+  if (!FOR_AGENTS_NOT_ON_IT.includes(how as ForAgentsNotOnIt)) throw new Error(`give one of: ${FOR_AGENTS_NOT_ON_IT.join(", ")}`);
+  channel.agents_not_on_it = how as ForAgentsNotOnIt;
+  channels.save(channel);
+  emit("channel.for_agents", `Agents that are not on the channel #${channel.name} ${FOR_AGENTS_IN_WORDS[channel.agents_not_on_it]}`, {}, { channel: channel.id, agents_not_on_it: channel.agents_not_on_it });
+  announceChange("channel", channel.id);
+  return channel;
+}
+
+/** Archive a channel: its posts stay, its agents are taken off, and its connection to Telegram ends. */
+export function archiveChannel(channelId: string, by = "the user"): Channel {
+  const channel = findChannel(channelId);
+  if (channel.archived_at) return channel;
+  stopSignUp(channel.id);
+  for (const gateway of channel.gateways) stopGateway(gateway.id);
+  const members = [...channel.cells];
+  const archived = channels.save({ ...channels.get(channel.id)!, cells: [], gateways: [], demiurge: false, telegram_sign_up: undefined, archived_at: now() });
+  for (const cellId of members) withToolsOfItsChannels(cellId);
+  emit("channel.archived", `${by === "the user" ? "The user" : by} archived the channel #${channel.name}`, {}, { channel: channel.id, by, agents: members });
+  announceChange("channel", channel.id);
+  return archived;
+}
+
+/** Bring an archived channel back. It has its posts and no agent: the user puts agents on it again. */
+export function restoreChannel(channelId: string): Channel {
+  const channel = findChannel(channelId);
+  if (!channel.archived_at) return channel;
+  delete channel.archived_at;
+  channels.save(channel);
+  emit("channel.restored", `The user restored the channel #${channel.name}`, {}, { channel: channel.id });
+  announceChange("channel", channel.id);
+  return channel;
 }
 
 /** The channel of an agent and its helpers. Shellfiend makes it when the first helper starts. */
@@ -131,7 +191,7 @@ const WHO: Record<ChannelPost["from"]["kind"], (name: string, from: ChannelPost[
 let forTheDemiurge: ((channel: Channel, post: ChannelPost) => void) | null = null;
 export const onAPostForTheDemiurge = (listener: typeof forTheDemiurge): void => { forTheDemiurge = listener; };
 export function setDemiurgeOnChannel(channelId: string, on: boolean): Channel {
-  const channel = findChannel(channelId);
+  const channel = on ? notArchived(findChannel(channelId)) : findChannel(channelId);
   channel.demiurge = on;
   channels.save(channel);
   emit("channel.demiurge", on ? `The Demiurge listens on the channel #${channel.name}` : `The Demiurge does not listen on the channel #${channel.name} now`, {}, { channel: channel.id, on });
@@ -144,7 +204,7 @@ export function setDemiurgeOnChannel(channelId: string, on: boolean): Channel {
  * With `forPeopleOnly` the agents on the channel do not get it.
  */
 export function post(channelId: string, from: ChannelPost["from"], text: string, throughGateway?: string, forPeopleOnly = false): ChannelPost {
-  const channel = findChannel(channelId);
+  const channel = notArchived(findChannel(channelId));
   const said = text.trim().slice(0, 8000);
   if (!said) throw new Error("the post has no text");
   const n = countOn(channel.id) + 1;
@@ -305,6 +365,7 @@ function stopGateway(gatewayId: string): void {
 
 /** Connect a channel to one Telegram chat through a bot. The token of the bot is a stored credential. */
 export function connectTelegram(channelId: string, credentialName: unknown, chat: unknown, afterUpdate?: number, owner?: Gateway["owner"]): Channel {
+  notArchived(findChannel(channelId));
   const channel = findChannel(channelId);
   const name = String(credentialName ?? "").trim(), chatId = String(chat ?? "").trim();
   if (!credentials.get(name)) throw new Error(`there is no stored credential "${name}". Store the token of the Telegram bot as a credential first (Demiurge settings, Credentials), with the host api.telegram.org`);
@@ -356,6 +417,7 @@ async function askTelegram(token: string, method: string, body?: object, signal?
 
 /** Start to connect a channel to a Telegram chat: make the code and wait for the chat that sends it. */
 export async function startTelegramSignUp(channelId: string, credentialName: unknown): Promise<Channel> {
+  notArchived(findChannel(channelId));
   const channel = findChannel(channelId);
   const name = String(credentialName ?? "").trim();
   const credential = credentials.get(name);
@@ -386,6 +448,7 @@ export async function startTelegramSignUp(channelId: string, credentialName: unk
  * is stored as a credential with the name of the bot, and the sign-up with a code starts.
  */
 export async function startTelegramSignUpWithAToken(channelId: string, tokenGiven: unknown): Promise<Channel> {
+  notArchived(findChannel(channelId));
   const channel = findChannel(channelId);
   const token = String(tokenGiven ?? "").trim();
   if (!/^\d+:[A-Za-z0-9_-]{30,}$/.test(token)) throw new Error("this is not the token of a Telegram bot. BotFather gives a token that has digits, a colon, and then letters and digits");
@@ -494,11 +557,43 @@ function channelOfCaller(cell: Cell, reference: unknown): Channel {
   }
   const wanted = String(reference).trim().toLowerCase().replace(/^#/, "");
   const found = on.find((channel) => channel.name === wanted || channel.id === wanted);
-  if (!found) throw new Error(`You are not on a channel "${wanted}". You are on: ${on.map((channel) => channel.name).join(", ") || "no channel"}`);
+  if (!found) throw new Error(`You are not on a channel "${wanted}". You are on: ${on.map((channel) => channel.name).join(", ") || "no channel"}. \`sf call ${LIST_THE_CHANNELS}\` shows the channels that you can join`);
   return found;
 }
 
+const reachesTheWeb = (cell: Cell): boolean => !["none", "localhost_only"].includes(machines.get(cell.machine_id)?.network.profile ?? "none");
+const namesOf = (ids: string[]): string[] => ids.map((id) => cells.get(id)?.name).filter((name): name is string => !!name);
+const inAList = (names: string[]): string => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/** The channels that an agent sees: the ones that it is on, and each other one that the user did not keep out of the list. */
+function channelsThatItSees(cell: Cell): Channel[] {
+  return channels.all().filter((channel) => !channel.archived_at && (channel.cells.includes(cell.id) || forAgentsNotOnIt(channel) !== "do_not_see_it"))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A channel that an agent names to join it. A channel that it does not see is the same to it as no channel. */
+function channelThatItSees(cell: Cell, reference: unknown): Channel {
+  const wanted = String(reference ?? "").trim().toLowerCase().replace(/^#/, "");
+  if (!wanted) throw new Error(`Give the channel with channel=<name>. \`sf call ${LIST_THE_CHANNELS}\` shows the channels`);
+  const found = channelsThatItSees(cell).find((channel) => channel.name === wanted || channel.id === wanted);
+  if (!found) throw new Error(`There is no channel "${wanted}" that you can join. \`sf call ${LIST_THE_CHANNELS}\` shows the channels`);
+  return found;
+}
+
+/** What a join opens, for the user who decides it: who gets its posts, and what can leave through whom. */
+function whatAJoinOpens(cell: Cell, channel: Channel): string {
+  const others = channel.cells.filter((id) => id !== cell.id).map((id) => cells.get(id)).filter((other): other is Cell => !!other);
+  const said = [others.length ? `${cell.name} then gets what ${inAList(others.map((other) => other.name))} post${others.length === 1 ? "s" : ""}, and ${others.length === 1 ? "that agent gets" : "they get"} what ${cell.name} posts.` : `No other agent is on #${channel.name} now.`];
+  const withTheWeb = others.filter(reachesTheWeb);
+  if (withTheWeb.length) said.push(`${inAList(withTheWeb.map((other) => other.name))} can reach the web, so what ${cell.name} posts can leave through ${withTheWeb.length === 1 ? "that agent" : "them"}.`);
+  if (channel.gateways.length) said.push(`The channel is connected to a Telegram chat: each post goes to that chat, and ${cell.name} gets what people write there.`);
+  const closed = others.filter((other) => !reachesTheWeb(other));
+  if (reachesTheWeb(cell) && closed.length) said.push(`${cell.name} can reach the web, so what ${inAList(closed.map((other) => other.name))} post${closed.length === 1 ? "s" : ""} can leave through ${cell.name}.`);
+  return said.join(" ");
+}
+
 export function registerCapabilitiesForChannels(): void {
+  registerCapabilitiesForFindingAndMakingChannels();
   registerCapability({
     name: POST_ON_A_CHANNEL,
     description: "Post a message on a channel that you are on. All the agents on the channel get it, the user can read it, and it goes out through a gateway if the channel has one.",
@@ -540,6 +635,108 @@ export function registerCapabilitiesForChannels(): void {
       return { channel: channel.name, posts: postsOn(channel.id, last).map((one) => ({ n: one.n, at: one.at, from: one.from.kind === "user" ? "the user" : one.from.name, text: one.text })) };
     },
   });
+}
+
+/** The tools that each agent has, on a channel or not: the list, to join, to make, to leave and to archive. */
+function registerCapabilitiesForFindingAndMakingChannels(): void {
+  registerCapability({
+    name: LIST_THE_CHANNELS,
+    description: "List the channels: the ones that you are on and the ones that you can join, with the agents on each.",
+    arguments: {},
+    risk: "read_only", default_gate: "free", for_each_agent: true,
+    describe: () => ({ title: "List the channels", explanation: "It lists the channels that it sees." }),
+    handle: async (cell) => {
+      const gate = cell.capabilities[JOIN_A_CHANNEL] ?? "approval";
+      const list = channelsThatItSees(cell).map((channel) => {
+        const on = channel.cells.includes(cell.id);
+        return { name: channel.name, agents: namesOf(channel.cells), telegram: channel.gateways.length > 0, posts: countOn(channel.id), you_are_on_it: on,
+          ...(on ? {} : { to_join: gate === "never" ? "you cannot join it" : forAgentsNotOnIt(channel) === "join_freely" || gate === "free" || gate === "logged" ? "nobody is asked" : "the user decides, and you wait for the decision" }) };
+      });
+      return { channels: list, ...(list.some((one) => !one.you_are_on_it) ? { how: `sf call ${JOIN_A_CHANNEL} channel=<name>` } : {}) };
+    },
+  });
+
+  registerCapability({
+    name: JOIN_A_CHANNEL,
+    description: "Join a channel from the list. For most channels the user decides, and you wait for the decision. Join a channel only when your work needs the agents on it.",
+    arguments: { channel: "the name of the channel", why: "optional: one sentence for the user that says why you need this channel" },
+    risk: "write_local", default_gate: "approval", for_each_agent: true,
+    // The join sends nothing. What it opens is said to the user who decides it.
+    sends_data_out: () => false,
+    gate_for: (cell, args, configured) => (configured === "approval" || configured === "cleared") && forAgentsNotOnIt(channelThatItSees(cell, args.channel)) === "join_freely" ? "logged" : configured,
+    key_for_the_task: (cell, args) => channelThatItSees(cell, args.channel).id,
+    describe: (cell, args) => {
+      const channel = channelThatItSees(cell, args.channel);
+      if (cell.extension_id) throw new Error("the Unix user of an extension has no agent, and cannot be on a channel");
+      const why = typeof args.why === "string" && args.why.trim() ? ` ${cell.name} says why: "${args.why.trim().slice(0, 300)}"` : "";
+      return { title: `${cell.name} wants to join the channel #${channel.name}`, explanation: `${whatAJoinOpens(cell, channel)}${why}`, destination: `#${channel.name}` };
+    },
+    handle: async (cell, args) => {
+      const channel = channelThatItSees(cell, args.channel);
+      if (channel.cells.includes(cell.id)) return { on: `#${channel.name}`, note: "You were on this channel already." };
+      joinChannel(channel.id, cell.id, cell.name);
+      return { joined: `#${channel.name}`, with: [...namesOf(channel.cells.filter((id) => id !== cell.id)), "the user"], note: `You now have ${POST_ON_A_CHANNEL} and ${READ_A_CHANNEL}.` };
+    },
+  });
+
+  registerCapability({
+    name: MAKE_A_CHANNEL,
+    description: "Make a channel. You are the only agent on it, and the user reads it. Other agents see it in the list and ask the user to join it. Archive it when its work is done.",
+    arguments: { name: "a short name of letters and digits that says what the channel is for" },
+    risk: "write_local", default_gate: "logged", for_each_agent: true,
+    sends_data_out: () => false,
+    describe: (cell, args) => ({ title: `${cell.name} makes the channel #${channelName(requireString(args, "name", 80))}`, explanation: `${cell.name} is the only agent on it. A different agent asks the user to join it.` }),
+    handle: async (cell, args) => {
+      if (cell.extension_id) throw new Error("the Unix user of an extension has no agent, and cannot be on a channel");
+      const made = makeChannel(requireString(args, "name", 80), [], cell.name);
+      channels.save({ ...made, made_by_cell: cell.id });
+      joinChannel(made.id, cell.id, cell.name);
+      return { made: `#${made.name}`, note: `You are on it. A different agent sees it with ${LIST_THE_CHANNELS} and asks the user to join it. When its work is done: sf call ${ARCHIVE_A_CHANNEL} channel=${made.name}` };
+    },
+  });
+
+  registerCapability({
+    name: LEAVE_A_CHANNEL,
+    description: "Leave a channel that you are on. You get no more posts from it.",
+    arguments: { channel: "the name of the channel. Optional when you are on only one channel" },
+    risk: "write_local", default_gate: "logged", for_each_agent: true,
+    sends_data_out: () => false,
+    describe: (cell, args) => ({ title: `${cell.name} leaves the channel #${channelOfCaller(cell, args.channel).name}`, explanation: "It gets no more posts from the channel and cannot post there." }),
+    handle: async (cell, args) => {
+      const channel = channelOfCaller(cell, args.channel);
+      leaveChannel(channel.id, cell.id);
+      return { left: `#${channel.name}` };
+    },
+  });
+
+  registerCapability({
+    name: ARCHIVE_A_CHANNEL,
+    description: "Archive a channel that you made, when its work is done. Its posts stay for the user, each agent is taken off it, and nobody posts on it.",
+    arguments: { channel: "the name of the channel" },
+    risk: "write_local", default_gate: "logged", for_each_agent: true,
+    sends_data_out: () => false,
+    describe: (cell, args) => {
+      const channel = channelItMade(cell, args.channel);
+      const others = namesOf(channel.cells.filter((id) => id !== cell.id));
+      return { title: `${cell.name} archives the channel #${channel.name}`, explanation: `The posts stay.${others.length ? ` ${inAList(others)} ${others.length === 1 ? "is" : "are"} taken off the channel.` : ""} The user can restore it.` };
+    },
+    handle: async (cell, args) => {
+      const channel = channelItMade(cell, args.channel);
+      archiveChannel(channel.id, cell.name);
+      return { archived: `#${channel.name}`, note: "The posts stay for the user." };
+    },
+  });
+}
+
+/** A channel that an agent names to archive it. An agent archives only a channel that it made. */
+function channelItMade(cell: Cell, reference: unknown): Channel {
+  const wanted = String(reference ?? "").trim().toLowerCase().replace(/^#/, "");
+  const made = channels.all().filter((channel) => !channel.archived_at && channel.made_by_cell === cell.id);
+  const found = made.find((channel) => channel.name === wanted || channel.id === wanted);
+  if (found) return found;
+  const said = made.length ? `You made: ${made.map((channel) => channel.name).join(", ")}` : "You made no channel";
+  if (channelsOf(cell).some((channel) => channel.name === wanted)) throw new Error(`You did not make #${wanted}, so you cannot archive it. To leave it: sf call ${LEAVE_A_CHANNEL} channel=${wanted}. ${said}`);
+  throw new Error(`Give a channel that you made with channel=<name>. ${said}`);
 }
 
 /** For the kv that remembers what an agent was told about its channels. */
