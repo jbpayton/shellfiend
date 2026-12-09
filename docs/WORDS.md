@@ -122,6 +122,7 @@ name for the same thing.
 | persona | Who an agent is: a text from the library that goes into its system prompt. An agent has one or none. A persona is not an extension. |
 | library | The folder on the user's computer that has the personas and the skills as files. |
 | memory store | A named store that agents can be attached to. Its kinds are Notes, Associative memory, Folder of markdown files. |
+| memory of the Demiurge | The memory stores that the user attached to the Demiurge. The Demiurge "keeps" what the user says there. With no store, it has only the conversation. |
 | model endpoint | An address that answers model requests, with its model name and its key. |
 | workspace | The directory that a workcell works in. A checkpoint is a commit of the workspace. |
 | clone | The copy of the repository that a workcell gets. When a workcell has a repository, its workspace is the clone. |

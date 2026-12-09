@@ -135,9 +135,12 @@ export function readNotes(scopes: string[]): MemoryNote[] {
 
 // ---- writing ----------------------------------------------------------------------------------------------------------
 
+/** The name that a note gets in its store: lower-case letters, digits and dashes. */
+export const nameOfANote = (text: string): string => slug(text);
 const slug = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
-const where = (by: Writer) => (by === "user" ? {} : { machine_id: by.machine_id, cell_id: by.id });
-const who = (by: Writer) => (by === "user" ? "The user" : by.name);
+// A change with no writer is a change by the Demiurge itself.
+const where = (by: Writer | undefined) => (!by || by === "user" ? {} : { machine_id: by.machine_id, cell_id: by.id });
+const who = (by: Writer | undefined) => (!by ? "The Demiurge" : by === "user" ? "The user" : by.name);
 
 let head = "";
 /** The newest change, so that whoever shows memory knows when to read it again. */
@@ -145,8 +148,8 @@ export function memoryHead(): string {
   return head ||= git(["rev-parse", "HEAD"]).trim();
 }
 
-function commit(message: string, by: Writer, trailers: string[] = []): string {
-  const full = [message, "", ...(by === "user" ? [] : [`Workcell: ${by.id}`]), ...trailers].join("\n").trimEnd();
+function commit(message: string, by: Writer | undefined, trailers: string[] = []): string {
+  const full = [message, "", ...(!by || by === "user" ? [] : [`Workcell: ${by.id}`]), ...trailers].join("\n").trimEnd();
   git(["commit", "-q", "-m", full], by);
   head = git(["rev-parse", "HEAD"]).trim();
   announceChange("memory", "notes");
@@ -154,7 +157,7 @@ function commit(message: string, by: Writer, trailers: string[] = []): string {
 }
 
 /** Write one note. With the name of an existing note this replaces it; that is how a note is corrected. */
-export function writeNote(note: { scope: string; name?: string; text: string }, by: Writer, why = ""): { scope: string; name: string; commit: string; replaced: boolean } {
+export function writeNote(note: { scope: string; name?: string; text: string }, by: Writer | undefined, why = ""): { scope: string; name: string; commit: string; replaced: boolean } {
   const scope = checkScope(note.scope);
   const text = String(note.text ?? "").trim();
   if (!text) throw new Error("a note needs a text");
@@ -208,7 +211,7 @@ export function removeScope(scopeName: string, by: Writer = "user"): { scope: st
   return { scope, commit: made };
 }
 
-export function removeNote(scopeName: string, noteName: string, by: Writer): { scope: string; name: string; commit: string } {
+export function removeNote(scopeName: string, noteName: string, by: Writer | undefined): { scope: string; name: string; commit: string } {
   const scope = checkScope(scopeName), name = slug(String(noteName ?? ""));
   const file = `${directoryOf(scope)}/${name}.md`;
   if (!name || !existsSync(join(MEMORY_DIR, file))) throw new Error(`there is no note "${String(noteName)}" in ${scopeInWords(scope)}`);

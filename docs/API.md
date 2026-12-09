@@ -65,6 +65,9 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | `GET /demiurge/conversation`, `DELETE /demiurge/conversation` | | the turns with the Demiurge; forget them |
 | `POST /library/personas`, `DELETE /library/personas/<id>` | `{id?, name, description, text}` | make, change or remove a persona |
 | `POST /library/persona-of-the-demiurge` | `{persona}` (an id or `"none"`) | the persona of the Demiurge |
+| `GET /demiurge/memory` | | `{stores}`: the memory stores attached to the Demiurge, each with `store`, `name`, `kind`, `writes`, `can_write`, `agents_that_write` and `in_words` |
+| `POST /demiurge/memory` | `{store, writes?}` | attaches a store to the Demiurge, or changes if the Demiurge writes to it. `store` is an id, a name, or `"new"` for a new store of notes with the name `demiurge` |
+| `POST /demiurge/memory/detach` | `{store}` | takes the store away from the Demiurge. The store stays |
 | `GET /library/skills/<id>`, `POST /library/skills`, `DELETE /library/skills/<id>` | `{id?, name, description, text}` | read, make, change or remove a skill (its SKILL.md) |
 | `POST /library/skills-for-new-agents` | `{skills}` | the skills that each new agent starts with |
 | `GET /library/offered-skills/<id>` | | a skill that an agent offers, with the text of its files in `source` |
@@ -238,6 +241,9 @@ stood up; this is not from the user]`, unless that one is waiting in `workcell.r
 
 The proxy's own questions to the control plane (`/proxy/connect`, `/proxy/request`, `/proxy/flow`, `/proxy/note`,
 `/proxy/tcp`, on the same Unix socket) are answered in `server/channel.ts`; no workcell can ask them.
+
+Added on 2026-12-08: the signal `set_memory_of_the_demiurge` (no target; `store`, `attached?`, `writes?`), and
+`memory_of_the_demiurge` in the snapshot.
 
 Signals added on 2026-11-28: `set_persona`, `attach_skill`, `detach_skill` (one agent), `set_persona_of_the_demiurge`
 (no target); `spawn` takes `persona` and `skills`. The snapshot has `requests_in_line` (who the model serves and who

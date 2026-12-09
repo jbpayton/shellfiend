@@ -11,7 +11,7 @@ services, the line of requests, the lookups in the memory stores.
 npm test
 ```
 
-175 tests in 27 files. Some of the claims they prove:
+180 tests in 28 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -49,6 +49,7 @@ npm test
 | An agent can read and run its skills and cannot change them | `tests/personas_and_skills_from_the_library.test.ts` |
 | A skill that an agent offers is in no agent until you accept it | `tests/personas_and_skills_from_the_library.test.ts` |
 | A persona of the Demiurge changes its words and not its signals | `tests/personas_and_skills_from_the_library.test.ts` |
+| Only your words go into the memory of the Demiurge: the request that writes its notes has no text that an agent wrote | `tests/the_memory_of_the_demiurge.test.ts` |
 | A request that you wait for goes before the requests of agents | `tests/the_line_of_requests_to_a_model.test.ts` |
 | The Demiurge proposes, and nothing changes until you confirm | `tests/the_conversation_with_the_demiurge.test.ts` |
 | The steps of a proposal are done in their order, and the report of what was done comes from the program, not from the model | `tests/the_conversation_with_the_demiurge.test.ts` |

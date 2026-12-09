@@ -673,6 +673,31 @@ The Demiurge can have a **persona** from the library (`setting/persona_of_the_de
 `set_persona_of_the_demiurge`, or the Personas page). The text of the persona is the last thing in its instructions
 and it is told to change only the words of `reply`.
 
+### The memory of the Demiurge
+
+The Demiurge has no memory until the user attaches a memory store to it (`server/the_memory_of_the_demiurge.ts`,
+the record `setting/memory_of_the_demiurge`). The user selects the store and its kind, as for an agent: on the page
+"Demiurge settings" under "Models and speech", or with a sentence (the signal `set_memory_of_the_demiurge`; the store
+`new` makes a store of notes with the name `demiurge`). One store can be attached to the Demiurge and to agents.
+
+- **Reading.** With each sentence of the user, the Demiurge is sent its memory under "Your memory" in the state. For
+  notes: all the notes of the store. For an associative store: the lines that relate to the sentence. For a folder of
+  markdown files: the file `What the Demiurge remembers.md`, and the other files through its lookups. With no store,
+  the state says so, and the Demiurge does not say that it remembers.
+- **Writing.** Only what the user said is kept. For an associative store the sentence of the user is kept word for
+  word. For notes and for a folder, a second request to the model (the keeper of the notes) decides what is worth a
+  note. The keeper is sent the sentences of the user and the notes that the user or the Demiurge wrote, and nothing
+  else: not the state of the agents, not the replies of the Demiurge, not what a lookup found, not a note that an
+  agent wrote. Text that an agent or a web page wrote can thus not become a note of the Demiurge, because the request
+  that writes the notes never has that text. This is by construction, and no model is asked to tell the two apart.
+- The keeper works after the reply, one sentence at a time, so the user does not wait for it. A report that the
+  cockpit sends to the Demiurge ("a part was not done") is not a sentence of the user and is not kept.
+- A note that an agent wrote in a store that the Demiurge also has comes to the Demiurge marked as data. The keeper
+  does not replace it and does not remove it.
+- The Demiurge writes a note with no confirmation. Each note is an entry on the timeline and a commit in the history
+  of the store, and the user changes or undoes it on the Memory page. The user's own notes are written by the user
+  only: the Demiurge can read them and cannot write to them.
+
 ## Several repositories in one workcell
 
 - `Cell.workspace` is the first repository, in the folder `work`. `Cell.more_workspaces` has each other one, in a
@@ -1006,7 +1031,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-07 there are 175 tests in 27 files. In the last full run all 175 passed. The test "a spoken sentence
+2026-12-08 there are 180 tests in 28 files. In the last full run all 180 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by
@@ -1040,6 +1065,7 @@ failed in one run of four: the model read "three agents" as one agent with helpe
 | `tests/persistent_agents_and_time_signals.test.ts` | with a scripted model and a real machine: a persistent agent rests and a signal starts it again with its conversation; a time signal that was due while nothing could give it comes late, one time, and says so; an agent sets time signals for itself within limits and cannot touch one that the user set; the limit of tokens for one day; the Demiurge on a channel, where a change that widens access is not applied; ended agents and machines are removed; a machine gets a random name of three words |
 | `tests/personas_and_skills_from_the_library.test.ts` | a persona and a skill are files in the library; an agent has both in its system prompt, and reads and runs the skill but cannot change it; both are given and taken away with a signal; a persona of the Demiurge changes its reply and not its signals; a skill that an agent offers is in no agent until the user accepts it |
 | `tests/the_conversation_with_the_demiurge.test.ts` | the Demiurge answers in words and proposes, nothing changes until the user confirms, and the next sentence carries what was said and confirmed; a signal that cannot be done comes back with the reason; the conversation can be forgotten |
+| `tests/the_memory_of_the_demiurge.test.ts` | with a stand-in for the model and no machine: with no store the Demiurge is told that it has no memory and nothing is kept; the user attaches a store with a sentence; what the user says becomes a note that the Demiurge reads with the next sentence; the request that writes the notes has the words of the user and no text from the state, from a reply or from a note of an agent; a note of an agent is not replaced and not removed; a report of the cockpit is not kept; a store that is only read gets no note; a folder of markdown files gets a line in one file; a removed store is no longer attached |
 | `tests/the_demiurge_reads_an_answer_of_the_model_that_has_a_fault_in_its_json.test.ts` | an answer with a fault in its JSON, or in plain words with no JSON object, is asked for one more time with the fault shown to the model; a valid answer is not asked for again |
 | `tests/the_line_of_requests_to_a_model.test.ts` | an endpoint on this computer gets one request at a time unless the user sets a different limit; the request that the user waits for goes before the requests of agents; a request that is stopped while it waits never reaches the endpoint |
 

@@ -240,6 +240,12 @@ the whole of its power.
   a credential granted, a host or repository opened, a wider profile, a lower gate, a higher limit, a decision moved
   away from you, a channel joined or connected. The model cannot remove that mark, and a persona of the Demiurge
   changes its words and not its signals.
+- **Its memory takes only your words.** The Demiurge has no memory until you attach a memory store to it. What it
+  keeps there is written by a separate request to the model, and that request is sent your sentences and nothing
+  else: not the state of the agents, not the Demiurge's own replies, not a note that an agent wrote. A sentence
+  that an agent or a web page wrote thus has no path into what the Demiurge keeps. If you attach a store that agents
+  also write to, the Demiurge reads their lines marked as data, and agents that have that store can read what you
+  told the Demiurge to remember. Use a store of its own when you do not want that.
 
 **The layer of separation,** then: content reaches agents. Agents reach the Demiurge model only as short texts in a
 list (see the gaps below). The Demiurge model reaches the program only as proposals. Proposals reach the world only

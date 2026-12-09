@@ -638,7 +638,7 @@ export function searchFilesOfStore(storeId: string, text: unknown, limit = 40): 
   return hits;
 }
 
-export async function writeFileOfStore(storeId: string, file: unknown, text: unknown, by: Writer, append = false): Promise<{ file: string; commit: string | null }> {
+export async function writeFileOfStore(storeId: string, file: unknown, text: unknown, by: Writer | undefined, append = false): Promise<{ file: string; commit: string | null }> {
   const store = findStore(storeId), found = fileIn(store, file, false);
   const body = String(text ?? "");
   if (!body.trim()) throw new Error('give "text": what to write');

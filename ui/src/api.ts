@@ -113,6 +113,8 @@ export interface MemoryStore {
   scope?: string; folder?: string; holds: string; can_capture: boolean; can_inject: boolean; can_be_removed: boolean;
   attached: { cell_id: string; cell_name: string; state: CellState; tools: ToolsOfAStore; captures: boolean; injects: boolean }[];
 }
+/** One memory store that is attached to the Demiurge. `agents_that_write` are the agents that also write to it. */
+export interface StoreOfTheDemiurge { store: string; name: string; kind: KindOfStore; kind_name: string; writes: boolean; can_write: boolean; agents_that_write: string[]; in_words: string }
 export interface StoreChange { commit: string; time: string; by: string; cell_id: string | null; summary: string }
 export interface StoreChangeDetail {
   commit: string; time: string; by: string; summary: string; settings_changed: boolean;
@@ -188,7 +190,7 @@ export interface Snapshot {
   requests_in_line?: RequestInLine[];
   library?: Library;
   machines: Machine[]; cells: Cell[]; approvals: { pending: Approval[]; recent: Approval[] };
-  credentials: Credential[]; models: ModelConfig[]; memory: { scopes: MemoryScope[]; head: string }; memory_stores: { kinds: KindOfStoreInfo[]; stores: MemoryStore[] }; deciding_agents: DecidingAgent[]; standing: Standing;
+  credentials: Credential[]; models: ModelConfig[]; memory: { scopes: MemoryScope[]; head: string }; memory_stores: { kinds: KindOfStoreInfo[]; stores: MemoryStore[] }; memory_of_the_demiurge?: StoreOfTheDemiurge[]; deciding_agents: DecidingAgent[]; standing: Standing;
   groups: Group[]; questions: Question[];
   /** The gates a workcell created now would start with, and each "who decides" key in use said in words. */
   new_workcell_capabilities: Record<string, GateLevel>; who_decides_in_words: Record<string, string>; extensions: Extension[]; capabilities: CapabilityInfo[];

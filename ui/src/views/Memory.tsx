@@ -89,7 +89,8 @@ function ListOfStores({ snapshot }: { snapshot: Snapshot }) {
                     <td><b>{store.name}</b>{store.folder && <div className="mono faint small-text">{shortPath(store.folder)}</div>}{store.scope?.startsWith("repo:") && <div className="mono faint small-text">{shortPath(store.scope.slice(5))}</div>}</td>
                     <td className="nowrap">{store.kind_name}</td>
                     <td className="nowrap">{store.holds || <span className="faint">not counted</span>}</td>
-                    <td>{store.attached.length === 0 ? <span className="faint">no agent</span>
+                    <td>{(snapshot.memory_of_the_demiurge ?? []).some((one) => one.store === store.id) && <div>the Demiurge</div>}
+                      {store.attached.length === 0 ? <span className="faint">no agent</span>
                       : <span>{plural(store.attached.length, "agent", "agents")}{live.length > 0 && <span className="dim"> · {live.length} at work</span>}
                         {store.attached.length <= 4 && <div className="mono dim small-text">{store.attached.map((a) => a.cell_name).join(", ")}</div>}</span>}</td>
                     <td className="dim">{store.can_capture && <div>keeps the work of {store.attached.filter((a) => a.captures).length}</div>}{store.can_inject && <div>gives related lines to {store.attached.filter((a) => a.injects).length}</div>}</td>
@@ -126,6 +127,7 @@ function WorkcellsOfStore({ store, snapshot }: { store: MemoryStore; snapshot: S
   return (
     <div className="stack">
       <Panel title="Agents that have this store" aside={<span className="dim">{store.attached.length}</span>}>
+        {(snapshot.memory_of_the_demiurge ?? []).some((one) => one.store === store.id) && <div className="pad dim">The Demiurge has this store as its memory. You change that under <button type="button" className="linkish" onClick={() => go("broker", "models")}>Demiurge settings</button>.</div>}
         {store.attached.length === 0 && <Empty title="No agent has this store">Attach it below. You can also attach it when you spawn agents.</Empty>}
         {store.attached.length > 0 && (
           <table className="table compact">

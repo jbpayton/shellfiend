@@ -9,6 +9,7 @@
 import { cells, channels, machines } from "./registry.ts";
 import { timeSignalsOf } from "./persistent_agents_and_time_signals.ts";
 import { applySignal, stepInPlainWords, type Signal } from "./signals.ts";
+import { memoryOfTheDemiurge } from "./the_memory_of_the_demiurge.ts";
 
 export interface StepResult { ok: boolean; signal: Signal; did?: string; result?: unknown; error?: string }
 export interface Report { done: string[]; not_done: { what: string; why: string }[]; says: string }
@@ -27,6 +28,11 @@ function whatIsNotThere(signal: Signal, result: unknown): string | null {
       const channel = channelNamed(signal.channel);
       if (!channel) return `the channel ${signal.channel} is not in the list of channels`;
       return !!channel.demiurge === yes(signal.on) ? null : `the Demiurge ${yes(signal.on) ? "does not listen" : "still listens"} on #${channel.name}`;
+    }
+    case "set_memory_of_the_demiurge": {
+      const asked = named(signal.store), detach = signal.attached === false || signal.attached === "false";
+      const attached = ["", "new"].includes(asked) ? memoryOfTheDemiurge().length > 0 : memoryOfTheDemiurge().some((one) => one.store === signal.store || one.name.toLowerCase() === asked || one.store === `notes:${asked}`);
+      return attached === !detach ? null : `the memory store ${signal.store} is ${detach ? "still" : "not"} attached to the Demiurge`;
     }
     case "spawn": {
       const made = ((result as { cells?: { id: string; name: string }[] } | undefined)?.cells ?? []);

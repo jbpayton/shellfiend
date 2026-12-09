@@ -44,6 +44,20 @@ never sits behind twelve agents.
 
 <img src="../pictures/the_line_of_requests_to_the_model.png" width="371" alt="The line of requests to the models: five agents are served on three models, and three wait for the local model.">
 
+## Give the Demiurge a memory
+
+Out of the box the Demiurge remembers the conversation you are having and nothing before it. If you want it to know
+you, attach a memory store to it under **Demiurge settings**, or just say "I want you to remember things". You pick
+the kind of store the same way you would for an agent: plain notes, an associative memory, or a folder of markdown
+files such as your Obsidian vault.
+
+From then on it reads that memory with every sentence, and it keeps what you tell it to remember: your name, that
+"Moonwater" means the tide-clock project, that you want two attempts and not three. It writes without asking, and
+every note is on the timeline and on the Memory page, where you can change it or undo it.
+
+Only your own words go in. The part that writes the notes is sent what you said and nothing else, so no agent and no
+web page can plant a thought in the Demiurge's memory.
+
 ## Give the Demiurge a face
 
 Turn on the **avatar** plugin and the Demiurge stands at the top of the dock in a red laser grid. While it works, it

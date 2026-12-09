@@ -283,6 +283,44 @@ function McpServers({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
+/** The memory stores that the Demiurge has. The user attaches them, as for an agent. With none, the Demiurge has only the conversation. */
+function MemoryOfTheDemiurge({ snapshot }: { snapshot: Snapshot }) {
+  const attached = snapshot.memory_of_the_demiurge ?? [];
+  const others = snapshot.memory_stores.stores.filter((store) => !attached.some((one) => one.store === store.id));
+  const [fresh, setFresh] = useState("");
+  const attach = (store: string, writes?: boolean, done?: string) => void change(() => post("/api/demiurge/memory", { store, ...(writes === undefined ? {} : { writes }) }), done);
+  const hasNotesOfItsOwn = snapshot.memory_stores.stores.some((store) => store.id === "notes:demiurge");
+  return (
+    <Panel title="Memory of the Demiurge" aside={<span className="dim">{attached.length === 0 ? "The Demiurge has no memory store" : "Only your words go into its memory"}</span>}>
+      <div className="pad stack">
+        {attached.length === 0 && <div className="dim">The Demiurge remembers this conversation and nothing from earlier ones. Attach a memory store. The Demiurge then reads the store with each sentence that you say to it. It keeps there what you tell it to remember.</div>}
+        {attached.map((one) => (
+          <div key={one.store}>
+            <div className="row tight">
+              <button type="button" className="linkish" onClick={() => go("memory", one.store)}>{one.name}</button>
+              <span className="faint small-text grow">{one.kind_name}</span>
+              {one.can_write && <label className="check"><input type="checkbox" checked={one.writes} onChange={(e) => attach(one.store, e.target.checked)} />The Demiurge writes to it</label>}
+              <button type="button" className="button small" onClick={() => void change(() => post("/api/demiurge/memory/detach", { store: one.store }), `The Demiurge no longer has the memory store ${one.name}`)}>Detach</button>
+            </div>
+            <div className="dim small-text" style={{ marginTop: 4 }}>{one.in_words}</div>
+          </div>
+        ))}
+        <div className="row tight" style={{ flexWrap: "wrap" }}>
+          {others.length > 0 && <>
+            <select className="input small grow" value={fresh} aria-label="a memory store to attach to the Demiurge" onChange={(e) => setFresh(e.target.value)}>
+              <option value="">Select a memory store</option>
+              {others.map((store) => <option key={store.id} value={store.id}>{store.name} ({store.kind_name})</option>)}
+            </select>
+            <button type="button" className="button small" disabled={!fresh} onClick={() => { const store = fresh; setFresh(""); attach(store, undefined, "The Demiurge has the memory store"); }}>Attach it</button>
+          </>}
+          {!hasNotesOfItsOwn && <button type="button" className="button small" onClick={() => attach("new", undefined, "The Demiurge has a new store of notes")}>Make a store of notes for the Demiurge</button>}
+        </div>
+        <div className="dim small-text">The memory stores are on the <button type="button" className="linkish" onClick={() => go("memory")}>Memory page</button>. There you read, change and undo what the Demiurge kept. The Demiurge keeps only what you say to it. It does not keep text that an agent or a web page wrote.</div>
+      </div>
+    </Panel>
+  );
+}
+
 function ModelsTab({ snapshot }: { snapshot: Snapshot }) {
   const settings = snapshot.settings;
   const [stt, setStt] = useState(settings.stt_url);
@@ -337,6 +375,7 @@ function ModelsTab({ snapshot }: { snapshot: Snapshot }) {
           </Field>
         </div>
       </Panel>
+      <MemoryOfTheDemiurge snapshot={snapshot} />
       <Panel title="Web search" aside={<span className="dim">{search?.on ? "The agents have the tool web.search" : "The agents have no web search"}</span>}>
         <div className="pad stack">
           <div className="dim">With a search provider, each agent on a machine that can read the web gets the tool <span className="mono">web.search</span>. The Demiurge sends the query to the provider, so a machine needs no way to it. The provider can be on this computer. The kind for now is SearXNG, with "json" in the list "formats" of its settings.</div>

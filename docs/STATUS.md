@@ -34,6 +34,11 @@ Early software. No loud voice on this page, because this part has to be exact:
   memory stores can be looked up this way: agents, machines and the timeline are still listed in full for the
   model of the Demiurge with each sentence. A search in all stores asks each associative store in turn, which is
   slow when there are many. An associative store is read by views and ranges of dates, not by numbered pages.
+- The memory of the Demiurge is tested with a stand-in for the model. On the local model it ran with a store of
+  notes and with an associative store: a few sentences each, and the Demiurge had the facts after its conversation
+  was forgotten. A folder of markdown files ran in the test only. How well the model selects what to keep over
+  many days is not known. The part that writes the notes is not sent the replies of the Demiurge, so "yes, always
+  do that" with no more words is not kept.
 - The approval of sends after untrusted data is tested with a real machine and the real proxy against stand-in servers
   on the same computer, with the commands of an agent and no model. How much it asks you in long work on the open
   web is not known yet. It does not see untrusted text in a repository, in Telegram or in a post of a different

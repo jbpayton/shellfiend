@@ -44,6 +44,7 @@ import { attachTerminal } from "./terminal.ts";
 import { KINDS_OF_SEARCH_PROVIDER, searchProvider, setSearchProvider } from "./web_search_through_a_search_provider.ts";
 import { checkedRuntime, runtimesOfDocker, setRuntimeOfNewMachines } from "./the_runtime_of_a_machine.ts";
 import { applyInOrderAndCheck } from "./the_demiurge_checks_what_it_did.ts";
+import { attachAStoreToTheDemiurge, memoryOfTheDemiurge, takeAStoreFromTheDemiurge } from "./the_memory_of_the_demiurge.ts";
 import { SIZE_OF_THE_MODELS, startOfTheSpeechServers, startTheSpeechServers, theSpeechServersCanStartHere } from "./the_speech_servers.ts";
 import { mcpServersForTheCockpit, readTheToolsAgain, removeMcpServer, setIfAnMcpServerIsTrusted, setMcpServer, setToolOfAnMcpServer, startTheLoginOfAnMcpServer, theLoginOfAnMcpServerCameBack } from "./tools_of_mcp_servers.ts";
 import { fileOfAWorkcell, folderOfAWorkcell, sendFileOfAView, sendFileOfAWorkcell, viewOfAPage } from "./the_files_of_a_workcell.ts";
@@ -117,6 +118,7 @@ function snapshot() {
     requests_in_line: requestsInLine(),
     memory: { scopes: listScopes(), head: memoryHead() },
     memory_stores: { kinds: kindsOfStore(), stores: listMemoryStores() },
+    memory_of_the_demiurge: memoryOfTheDemiurge(),
     library: libraryInBrief(),
     time_signals: timeSignalsForTheCockpit(),
     test_commands_of_repositories: testCommandsOfRepositories(),
@@ -283,6 +285,9 @@ const routes: Route[] = [
   ["POST", /^\/api\/library\/offered-skills\/([\w-]+)\/reject$/, ({ params }) => { const rejected = rejectOfferedSkill(params[0]); announceChange("library", params[0]); return rejected; }],
   ["POST", /^\/api\/library\/skills-for-new-agents$/, ({ body }) => { need(Array.isArray(body.skills), "skills must be a list"); const now = setSkillsForNewAgents(body.skills); announceChange("library", "skills_for_new_agents"); return { skills_for_new_agents: now }; }],
   ["GET", /^\/api\/demiurge\/conversation$/, () => conversationWithTheDemiurge()],
+  ["GET", /^\/api\/demiurge\/memory$/, () => ({ stores: memoryOfTheDemiurge() })],
+  ["POST", /^\/api\/demiurge\/memory$/, ({ body }) => attachAStoreToTheDemiurge(body.store, { writes: body.writes })],
+  ["POST", /^\/api\/demiurge\/memory\/detach$/, ({ body }) => takeAStoreFromTheDemiurge(body.store)],
   ["DELETE", /^\/api\/demiurge\/conversation$/, () => forgetTheConversationWithTheDemiurge()],
   ["POST", /^\/api\/approvals\/([\w-]+)$/, ({ params, body }) => applySignal({ type: "decide", approval: params[0], decision: body.decision, note: body.note }, body.source || "button")],
 

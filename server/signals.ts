@@ -19,6 +19,7 @@ import { associativeMemoryIsAvailable } from "./the_service_for_associative_memo
 import { findTimeSignal, removeTimeSignal, scheduleFrom, scheduleInWords, setStays, setTimeSignal, timeSignals } from "./persistent_agents_and_time_signals.ts";
 import { giveTheForkWhatTheFirstKnew, isRunning, kill, noteForTheAgent, pause, resume, runTests, startAgent, tell } from "./agent/loop.ts";
 import { chatJson, type ChatMessage } from "./agent/providers.ts";
+import { attachAStoreToTheDemiurge, earlierSentencesForTheKeeper, keepWhatTheUserSaid, memoryOfTheDemiurge, takeAStoreFromTheDemiurge, whatAttachingWouldDo, whatTheDemiurgeRemembers } from "./the_memory_of_the_demiurge.ts";
 import { findPersona, findSkill, offeredSkills, personaOfTheDemiurge, personas, putItsSkillsInItsMachine, setPersonaOfTheDemiurge, skills } from "./the_library_of_personas_and_skills.ts";
 import { PROFILE_TEXT } from "./policy.ts";
 import { planSpawn, repositoryGrant, spawn, type SpawnRequest } from "./spawn.ts";
@@ -96,6 +97,8 @@ export const SIGNALS: SignalDescription[] = [
   { type: "detach_memory_store", target: "cell", arguments: { store: "the name of the memory store" }, what: "take a memory store away from the agent. The store itself stays" },
   { type: "set_who_decides", target: "cell or everything", arguments: { about: "everything | web | a capability name | a stored credential name", who: "me | nobody | a deciding agent | default" },
     what: "say who approves requests that need approval: the user, a deciding agent, or nobody (they go through and are logged). With no agent named it holds for every agent, now and later; with a group, for the workcells of that group; with an agent and with_those_it_stood_up, for that agent and every agent it stands up. The nearest of these that speaks of a request wins. Nothing set to never is changed by this" },
+  { type: "set_memory_of_the_demiurge", target: "everything", arguments: { store: 'the name of a memory store of any kind, or "new" for a new store of notes', attached: "optional, true | false: false takes the store away from you", writes: "optional, true | false: false when the user wants you only to read the store" },
+    what: "attach a memory store to yourself, the Demiurge, as your memory, or take one away. The store itself stays. An agent gets a store with attach_memory_store" },
   { type: "set_persona_of_the_demiurge", target: "everything", arguments: { persona: 'the id of a persona in the library, or "none"' }, what: "give yourself, the Demiurge, a persona from the library: the voice in which you reply to the user. It changes nothing in what you do" },
   { type: "set_quiet_hours", target: "everything", arguments: { on: "true | false", from: "optional, when they begin, as HH:MM on a 24 hour clock", until: "optional, when they end, as HH:MM", lets_through_what_waits_on_me: "optional, true | false" },
     what: "hours of the day in which nothing alerts the user: no sound, no phone, no chat room. When they end one alert says what still holds. With lets_through_what_waits_on_me an agent that stands still for the user still gets through" },
@@ -328,6 +331,16 @@ function describeStanding(signal: Signal): string {
       const asked = standingUpAsked(signal), now = standingUpNow(standing().capability_gates);
       if (!asked.inside && !asked.beside && !asked.apart) return `Agents made from now on cannot start agents of their own (so far: ${now}). Agents that exist keep what they have`;
       return `Agents made from now on can start agents of their own ${asked.in_words.replaceAll("its machine", "their machine").replaceAll("its workcell", "their workcell")} (so far: ${now}). ${howStandingUpIsGated(asked.gate ?? "logged")}. Each agent made from now on can start at most ${DEFAULT_MAX_WORKCELLS_STOOD_UP} in all, unless you set a different number for it. Agents that exist keep what they have`;
+    }
+    case "set_memory_of_the_demiurge": {
+      if (signal.attached === false || signal.attached === "false") {
+        const held = memoryOfTheDemiurge().find((one) => one.store === signal.store || one.name.toLowerCase() === String(signal.store ?? "").trim().toLowerCase());
+        if (!held) throw new Error(`the memory store "${String(signal.store ?? "").slice(0, 80)}" is not attached to the Demiurge`);
+        return `Take the memory store "${held.name}" away from the Demiurge. The store itself stays`;
+      }
+      const plan = whatAttachingWouldDo(signal.store, { writes: signal.writes });
+      const gets = plan.writes ? "The Demiurge reads it with each sentence that you say to it, and it keeps there what you tell it to remember. Only your words go into it" : "The Demiurge reads it with each sentence that you say to it, and writes nothing to it";
+      return plan.is_new ? `Make a new store of notes with the name "${plan.name}" and attach it to the Demiurge as its memory. ${gets}` : `${plan.before ? "Change how" : "Attach"} the memory store "${plan.name}" ${plan.before ? "is attached to" : "to"} the Demiurge${plan.before ? "" : " as its memory"}. ${gets}`;
     }
     case "set_persona_of_the_demiurge": {
       const none = String(signal.persona ?? "").trim().toLowerCase() === "none" || !String(signal.persona ?? "").trim();
@@ -852,6 +865,7 @@ function applyToStanding(signal: Signal): unknown {
     }
     case "set_how_i_am_told": { const asked = howIAmToldAsked(signal); return setOneWay(asked.way, asked.tell); }
     case "set_persona_of_the_demiurge": return setPersonaOfTheDemiurge(signal.persona)?.id ?? "no persona";
+    case "set_memory_of_the_demiurge": return signal.attached === false || signal.attached === "false" ? takeAStoreFromTheDemiurge(signal.store) : attachAStoreToTheDemiurge(signal.store, { writes: signal.writes });
     case "set_quiet_hours": return setWaysToBeTold({ quiet_hours: quietHoursAsked(signal) }).quiet_hours;
     case "set_default_capability_gate": {
       const current = standing(), name = String(signal.capability);
@@ -1075,6 +1089,8 @@ For removal: "remove the machine <name>", "take down the machines", "clean up th
 ${aModelCostsMoney ? `For the limits of a spawn: give a limit only when the user gives one; what a model gets with no limit given is in the list of models below. One case needs a question first: the model of the spawn is a service that costs money, the work is clearly large (a full product, work of many hours, work for an agent with helpers), and the user gave no limit of tokens now or before in this conversation. Then return no spawn. Ask one question in the reply: say how many tokens the agent and its helpers get together when no limit is given, and ask if that is correct or how many they get. When the user answers, propose the spawn with that answer ("no limit" is max_tokens 0). For the user's own endpoint, and for small work, do not ask.` : `For the limits of a spawn: give a limit only when the user gives one; what a model gets with no limit given is in the list of models below.`}
 For persistent agents and time signals: a task agent does one piece of work and stops; a persistent agent stays on. "An agent that stays on", "keeps running", "watches <something>", "waits for requests", "an assistant", "a standing agent", "it should keep an eye on <something>" mean a spawn with stays true, with a name of one or two words that says who it is (names ["<name>"]) and a goal that says what it is there for, not one task; It gets a memory store of its own automatically, which it curates; add own_memory false only when the user says that it must have no memory. "Keep <agent> on", "make <agent> permanent" is set_stays. "Each morning at nine tell <agent> to …", "every 30 minutes have <agent> check …", "remind <agent> tomorrow at 3 to …" mean set_time_signal for an agent that exists, with the text written as an instruction to that agent; never a spawn, unless the user asks for a new agent each time. "Stop that reminder" is remove_time_signal, or set_time_signal with signal and on false to keep it. A time signal for the user themself does not exist: say so. "Let me talk to you on <channel>", "I want to reach you from Telegram" is set_demiurge_on_channel (make_channel first when the channel does not exist; connect_telegram needs a credential and a chat number as said below).
 
+For your own memory: what you remember from earlier conversations is under "Your memory" in the current state, and nowhere else. "Do you remember…?", "what do you know about me?" you answer from there; when it is not there, say that you do not have it. "Use <store> as your memory", "remember things in <store>", "take the <store> memory" said about you, mean set_memory_of_the_demiurge with that store; "give yourself a memory", "I want you to remember things" with no store named mean set_memory_of_the_demiurge with store "new"; "only read it" is writes false; "stop using <store>" is attached false. When a store that you write to is attached, the program keeps what the user tells you to remember: you return no signal for it, and you never say that you cannot remember.
+
 For personas and skills: a persona is who an agent is (its voice and manner); "make <agent> talk like <persona>", "give it the <name> persona", "it is <persona> now" mean set_persona, and "drop the persona" is set_persona with "none". A skill is how to do one kind of work; "teach <agent> <skill>", "give it the <skill> skill", "it should know how to <what a skill in the library describes>" mean attach_skill. When the user wants an agent to write a skill or to offer what it found as a skill, the goal says so and names the way: "write it as a directory with a SKILL.md and offer it with the command sf skill submit <directory>". "Talk to me like <persona>", "you are <persona> now", said about you and not about an agent, mean set_persona_of_the_demiurge; "talk normally again" is that with "none". Use only the ids listed in the state. In a spawn, persona is one id and skills is a list of ids; give them only when the user asked for them or when a skill in the library plainly covers the work.
 
 For channels: a channel (a room, a chat, a group chat) is where several agents and the user talk; a group is only a name for giving the same signal to several agents. "Make a channel <name> with <agents>", "put these in a room together" is make_channel with cells. "Add <agent> to <channel>" is join_channel; "take it off" is leave_channel. "Tell the <channel> channel …", "say … to the room" is post_on_channel (tell is for one agent). "Connect <channel> to Telegram", "hook the room up to my Telegram" is start_telegram_sign_up when the user gave no number of a chat (the usual case: the user then scans a code with a phone), and connect_telegram when the user gave the number of the chat. Each needs the name of a stored credential for the bot: when one stored credential is for api.telegram.org, use it; if there is none, return no signal and say in unclear that the token of the bot must be stored as a credential first. When the user wants a Telegram chat to reach one agent, that is a channel with that one agent on it: make_channel, then start_telegram_sign_up. In a spawn, "put them in a channel", "so they can talk to each other" is the argument channel.
@@ -1106,7 +1122,7 @@ If the user wants it changed, wants something else, or asks a question, leave "a
         ...(turn.applied.length ? [{ role: "user" as const, content: `[The cockpit, not the user] The user confirmed these, and they were applied: ${turn.applied.join("; ")}` }] : []),
         ...(turn.not_applied?.length ? [{ role: "user" as const, content: `[The cockpit, not the user] The user confirmed these also, and they were NOT done: ${turn.not_applied.join("; ")}` }] : []),
       ]),
-      { role: "user", content: `Current state:\n${context}${aboutWhatWaits}\n\nThe user says:\n${text}` },
+      { role: "user", content: `Current state:\n${context}\n\n${await whatTheDemiurgeRemembers(text)}${aboutWhatWaits}\n\nThe user says:\n${text}` },
     ];
     answer = await chatJson(model, messages, { max_tokens: 1500, who: "the Demiurge", first: true });
     // The Demiurge looks things up before it answers. Each round only reads. After the last round it must answer.
@@ -1160,7 +1176,9 @@ If the user wants it changed, wants something else, or asks a question, leave "a
   if (signalsOfTheAnswer.length > MOST_SIGNALS_IN_ONE_ANSWER) proposals.push({ signal: { type: "more" }, says: "", loosens: false, error: `The Demiurge wanted ${signalsOfTheAnswer.length} changes in one answer, and only the first ${MOST_SIGNALS_IN_ONE_ANSWER} are here. Ask for the rest in a second sentence, or ask for all of them at one time ("all agents except …")` });
   const reply = String(answer.reply ?? answer.unclear ?? "").trim().slice(0, 2000);
   const seconds = Math.round((Date.now() - started) / 100) / 10;
-  const turn: TurnWithTheDemiurge = { id: `t_${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, at: new Date().toISOString(), heard: shownAs ?? text, reply, signals: proposals.filter((p) => !p.error).map((p) => p.signal), says: proposals.map((p) => p.says || String(p.signal.type)), applied: [], seconds };
+  const turn: TurnWithTheDemiurge = { id: `t_${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, at: new Date().toISOString(), heard: shownAs ?? text, reply, signals: proposals.filter((p) => !p.error).map((p) => p.signal), says: proposals.map((p) => p.says || String(p.signal.type)), applied: [], seconds, ...(shownAs === undefined ? {} : { not_from_the_user: true as const }) };
+  // Only a sentence of the user is kept in the memory of the Demiurge. A report of the cockpit is not one.
+  if (shownAs === undefined) keepWhatTheUserSaid(text, earlierSentencesForTheKeeper(conversationWithTheDemiurge().filter((one) => !one.not_from_the_user).map((one) => one.heard)));
   put("demiurge", "conversation", { turns: [...conversationWithTheDemiurge(), turn].slice(-TURNS_THE_DEMIURGE_KEEPS) });
   emit("demiurge.heard", `The user said to the Demiurge: "${text.slice(0, 160)}". It ${lookedAt.length ? `looked ${lookedAt.length === 1 ? "one time" : `${lookedAt.length} times`} into the memory stores and ` : ""}answered in ${seconds} s with ${proposals.length} proposed signal${proposals.length === 1 ? "" : "s"}${reply ? `: ${reply.slice(0, 200)}` : ""}`, {}, { heard: text, reply, seconds, proposed: turn.says, ...(lookedAt.length ? { looked_at: lookedAt } : {}) });
   // "unclear" is the reply when there is no signal: the name that older callers read.
@@ -1176,7 +1194,7 @@ export function aboutThePersonaOfTheDemiurge(): string {
 // ---- the conversation with the Demiurge ------------------------------------------------------------------------------------
 // The Demiurge reads the last turns with each new sentence, so "do that for the other one too" has a meaning.
 
-export interface TurnWithTheDemiurge { id: string; at: string; heard: string; reply: string; signals: Signal[]; says: string[]; applied: string[]; /** What the user confirmed and what was not done, each with the reason. */ not_applied?: string[]; seconds: number }
+export interface TurnWithTheDemiurge { id: string; at: string; heard: string; reply: string; signals: Signal[]; says: string[]; applied: string[]; /** What the user confirmed and what was not done, each with the reason. */ not_applied?: string[]; seconds: number; /** The cockpit sent this turn (a report of what was not done), not the user. */ not_from_the_user?: true }
 const TURNS_THE_DEMIURGE_READS = 8, TURNS_THE_DEMIURGE_KEEPS = 60;
 export const conversationWithTheDemiurge = (): TurnWithTheDemiurge[] => get<{ turns: TurnWithTheDemiurge[] }>("demiurge", "conversation")?.turns ?? [];
 export function forgetTheConversationWithTheDemiurge(): { forgotten: number } {
