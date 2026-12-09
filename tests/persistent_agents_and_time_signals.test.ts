@@ -207,7 +207,8 @@ test("the limits of a persistent agent are for one piece of work, and it has a l
   assert.match(String(now.result), /stopped at the limit of 5000 tokens for one day/);
   // A time signal does not start an agent that is at its limit for the day.
   setTimeSignal({ name: "count", text: "Count.", every_minutes: 10 }, counter);
-  const [skipped] = giveTheTimeSignalsThatAreDue(new Date(Date.now() + 11 * 60_000));
+  // A signal of an earlier test can be due at the same moment (one is set for 09:00 each day), so this one is found by its name.
+  const skipped = giveTheTimeSignalsThatAreDue(new Date(Date.now() + 11 * 60_000)).find((signal) => signal.name === "count")!;
   assert.equal(skipped.last_result, "not given: the agent is at its limit of tokens for the day");
   assert.equal(isRunning(counter.id), false);
 });
