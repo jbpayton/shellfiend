@@ -74,6 +74,12 @@ is going and what it carries.
 
 ![A request with a credential, stopped at the boundary until the user says yes.](docs/pictures/a_request_that_waits_at_the_boundary.png)
 
+Every workcell has a page that shows its wall. At the top it says what private data is inside, what untrusted input
+reaches the agent and which ways out exist. Below that are three columns with everything the workcell can do: what it
+does freely, what stops and waits for a decision, and what it can never do.
+
+![The boundary page of one workcell: its posture, and three columns for what is allowed, gated and denied.](docs/pictures/the_boundary_and_the_seal_of_one_workcell.png)
+
 **And the rest:**
 
 - Any model service works, whether it is hosted, a gateway, or a server under your desk, and you can use many at
