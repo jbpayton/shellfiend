@@ -82,7 +82,7 @@ export interface Persona { id: string; name: string; description: string; text: 
 export interface Skill { id: string; name: string; description: string; files: string[]; bytes: number; agents: string[]; text?: string }
 /** The personas and the skills: files in a folder on the user's computer. */
 /** A skill that an agent wrote and offers to the user. It is not in the library, and no agent has it, until the user accepts it. `source` is the text of each file, given only for one offer. */
-export interface OfferedSkill { id: string; skill_id: string; name: string; description: string; files: { path: string; bytes: number }[]; by_cell: string | null; by_name: string; at: string; checks: string[]; source?: Record<string, string> }
+export interface OfferedSkill { id: string; skill_id: string; name: string; description: string; files: { path: string; bytes: number }[]; by_cell: string | null; by_name: string; at: string; checks: string[]; from_folder?: string; source?: Record<string, string> }
 /** The personas and the skills: files in a folder on the user's computer. `persona_of_the_demiurge` is the id of a persona, or null. */
 export interface Library { folder: string; personas: Persona[]; skills: Skill[]; skills_for_new_agents: string[]; persona_of_the_demiurge?: string | null; offered_skills?: OfferedSkill[] }
 export interface EventRecord { seq: number; time: string; machine_id: string | null; cell_id: string | null; type: string; summary: string; details: Record<string, any> }

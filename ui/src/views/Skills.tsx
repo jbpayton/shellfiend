@@ -31,7 +31,6 @@ function OneSkill({ skill, snapshot, onCancel, onMade }: { skill: Skill | null; 
     return () => { current = false; };
   }, [skill?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const agents = (skill?.agents ?? []).map((id) => ({ id, name: snapshot.cells.find((cell) => cell.id === id)?.name ?? id }));
-  const others = (skill?.files ?? []).filter((file) => file !== "SKILL.md");
   const changed = !skill || name.trim() !== skill.name || description.trim() !== skill.description || (read !== null && text.trim() !== read);
   const ready = read !== null && !!name.trim() && !!description.trim() && !!text.trim() && changed;
   const save = async () => {
@@ -43,6 +42,7 @@ function OneSkill({ skill, snapshot, onCancel, onMade }: { skill: Skill | null; 
   };
   const takeAway = async () => { if (skill && await change(() => remove(`/api/library/skills/${encodeURIComponent(skill.id)}`), "The skill is removed")) go("extensions", "skills"); };
   return (
+    <div className="stack">
     <Panel title={skill ? <span className="mono">{skill.id}</span> : "New skill"} aside={skill ? <span className="mono faint">{plural(skill.files.length, "file", "files")} · {bytes(skill.bytes)}</span> : onCancel ? <button type="button" className="linkish" onClick={onCancel}>cancel</button> : undefined}>
       <form className="pad stack" onSubmit={(e) => { e.preventDefault(); if (ready && !busy) void save(); }}>
         <div className="form-grid">
@@ -58,7 +58,6 @@ function OneSkill({ skill, snapshot, onCancel, onMade }: { skill: Skill | null; 
               : <textarea className="mono" rows={18} value={text} placeholder={"# Run the release checks\n\n1. Run make check.\n2. If a check fails, stop and tell the user."} onChange={(e) => setText(e.target.value)} />}
           </Field>
         </div>
-        {others.length > 0 && <div className="dim small-text">Other files in the folder: <span className="mono">{others.join(", ")}</span></div>}
         <div className="row">
           <span className="dim grow">
             {!skill ? "A new skill is given to no agent. Give it on the page of an agent, or when you spawn agents."
@@ -69,6 +68,84 @@ function OneSkill({ skill, snapshot, onCancel, onMade }: { skill: Skill | null; 
             title={agents.length ? `These agents lose the skill: ${agents.map((agent) => agent.name).join(", ")}.` : "No agent has this skill."}>Remove</Sure>}
           <button type="submit" className="button button-primary" disabled={!ready || busy}>{skill ? "Save the changes" : "Make the skill"}</button>
         </div>
+      </form>
+    </Panel>
+    {skill && <OtherFiles key={skill.id} skill={skill} />}
+    </div>
+  );
+}
+
+/** The files of a skill that are not its SKILL.md: scripts, examples, references. The user reads, changes, adds and removes them. */
+function OtherFiles({ skill }: { skill: Skill }) {
+  const others = skill.files.filter((file) => file !== "SKILL.md");
+  /** The path of the file that shows, or "" for the form of a new file. */
+  const [at, setAt] = useState(others[0] ?? "");
+  const [path, setPath] = useState("");
+  /** The text as it is in the file, or null while the file is not read. `undefined` is a file that is not text. */
+  const [read, setRead] = useState<string | null | undefined>(at ? null : "");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const address = `/api/library/skills/${encodeURIComponent(skill.id)}/file`;
+  useEffect(() => {
+    if (!at) { setRead(""); setText(""); return; }
+    let current = true;
+    setRead(null);
+    void attempt(() => get<{ text: string | null }>(`${address}?path=${encodeURIComponent(at)}`)).then((file) => { if (current && file) { setRead(file.text ?? undefined); setText(file.text ?? ""); } });
+    return () => { current = false; };
+  }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async () => {
+    setBusy(true);
+    const target = at || path.trim();
+    const saved = await change(() => post<Skill>(address, { path: target, text }), at ? "The file is changed" : "The file is made");
+    setBusy(false);
+    if (saved) { setPath(""); setRead(text); setAt(target); }
+  };
+  const takeAway = async () => { if (await change(() => remove(`${address}?path=${encodeURIComponent(at)}`), "The file is removed")) setAt(others.find((file) => file !== at) ?? ""); };
+  const ready = at ? typeof read === "string" && text !== read : !!path.trim() && !!text.trim();
+  return (
+    <Panel title={`Other files · ${others.length}`} aside={<span className="dim">scripts, examples, references</span>}>
+      <div className="tabs file-tabs">
+        {others.map((file) => <button key={file} type="button" className={file === at ? "on" : ""} onClick={() => setAt(file)}>{file}</button>)}
+        <button type="button" className={at ? "" : "on"} onClick={() => setAt("")}>+ New file</button>
+      </div>
+      <form className="pad stack" onSubmit={(e) => { e.preventDefault(); if (ready && !busy) void save(); }}>
+        <div className="form-grid">
+        {!at && (
+          <Field label="Path in the folder of the skill" wide hint={'A file that starts with "#!" is a script. The agent can run it by its path.'}>
+            <input className="mono" value={path} placeholder="scripts/check.sh" onChange={(e) => setPath(e.target.value)} />
+          </Field>
+        )}
+        {read === null ? <span className="working">Reading the file</span>
+          : read === undefined ? <div className="dim">This file is not text. Change it in the folder of the skill.</div>
+          : <Field label={at ? `Text of ${at}` : "Text of the file"} wide><textarea className="mono" rows={at ? 14 : 8} value={text} placeholder={"#!/bin/sh\n# What this script does, in one line."} onChange={(e) => setText(e.target.value)} /></Field>}
+        </div>
+        <div className="row">
+          <span className="dim grow">The agent reads these files only when the SKILL.md sends it to them. Name each file in the instructions.</span>
+          {at && <Sure icon="trash" disabled={busy} sure={`Remove ${at} from the skill`} onConfirm={() => void takeAway()}>Remove the file</Sure>}
+          <button type="submit" className="button button-primary" disabled={!ready || busy}>{at ? "Save the file" : "Make the file"}</button>
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+/** Bring in a skill from a folder on this computer. It goes to the offers, where the user reads it and accepts it. */
+function FromAFolder() {
+  const [folder, setFolder] = useState("");
+  const [busy, setBusy] = useState(false);
+  const bring = async () => {
+    setBusy(true);
+    const offer = await change(() => post<OfferedSkill>("/api/library/skills-from-a-folder", { folder: folder.trim() }), "The skill is read. Look at it, then put it in the library.");
+    setBusy(false);
+    if (offer) { setFolder(""); go("extensions", "skills", "offer", offer.id); }
+  };
+  return (
+    <Panel title="Bring in a skill from a folder">
+      <form className="pad stack" onSubmit={(e) => { e.preventDefault(); if (folder.trim() && !busy) void bring(); }}>
+        <Field label="Folder on this computer that has a SKILL.md" hint="The skill is checked and shown to you first. It is not in the library until you accept it.">
+          <input className="mono" value={folder} placeholder="~/skills/make-a-release" onChange={(e) => setFolder(e.target.value)} />
+        </Field>
+        <div className="row"><span className="grow" /><button type="submit" className="button" disabled={!folder.trim() || busy}>Read the skill</button></div>
       </form>
     </Panel>
   );
@@ -102,13 +179,15 @@ function OneOffer({ offer, snapshot }: { offer: OfferedSkill; snapshot: Snapshot
   };
   return (
     <div className="stack">
-      <Panel title={<span className="mono">{offer.skill_id}</span>} aside={<span className="dim small-text">offered {ago(offer.at)} by {offer.by_cell ? <button type="button" className="linkish" onClick={() => go("workcell", offer.by_cell!)}>{offer.by_name}</button> : offer.by_name}</span>}>
+      <Panel title={<span className="mono">{offer.skill_id}</span>} aside={<span className="dim small-text">{offer.from_folder ? "brought in" : "offered"} {ago(offer.at)} by {offer.by_cell ? <button type="button" className="linkish" onClick={() => go("workcell", offer.by_cell!)}>{offer.by_name}</button> : offer.by_name}</span>}>
         <div className="pad stack">
           <div>{offer.description || <span className="dim">The skill gives no description.</span>}</div>
-          <div className="note warn">An agent wrote this text. Agents that get the skill will follow it. Read it before you put it in the library.</div>
+          <div className="note warn">{offer.from_folder
+            ? <>This text is from the folder <span className="mono">{shortPath(offer.from_folder)}</span>. Agents that get the skill will follow it. Read it before you put it in the library.</>
+            : "An agent wrote this text. Agents that get the skill will follow it. Read it before you put it in the library."}</div>
           {replaces && <div className="note warn">A skill with the name <span className="mono">{offer.skill_id}</span> is in the library. If you put this skill in the library, it replaces that skill.</div>}
           <div className="row">
-            <span className="dim grow">An offered skill is not in the library, and no agent has it.</span>
+            <span className="dim grow">This skill is not in the library, and no agent has it.</span>
             <Sure icon="x" disabled={busy} sure="Reject it. The Demiurge removes the offer and its files." onConfirm={() => void reject()}>Reject</Sure>
             <Button kind="primary" icon="check" disabled={busy} onClick={() => void accept()}>Put it in the library</Button>
           </div>
@@ -149,13 +228,13 @@ export function SkillsTab({ id, offer, snapshot }: { id?: string; offer?: string
     <div className="columns">
       <div className="stack">
         {offers.length > 0 && (
-          <Panel title={`Skills that agents offer · ${offers.length}`} aside={<span className="dim">not in the library</span>}>
+          <Panel title={`Skills that wait for you · ${offers.length}`} aside={<span className="dim">not in the library</span>}>
             <div className="extension-list">
               {offers.map((one) => (
                 <button key={one.id} type="button" className={`extension-row ${offered?.id === one.id ? "on" : ""}`} onClick={() => { setMaking(false); go("extensions", "skills", "offer", one.id); }}>
                   <span className="row tight"><b className="mono">{one.skill_id}</b><span className="grow" /><span className="faint small-text nowrap">{plural(one.files.length, "file", "files")}</span></span>
                   {one.description && <span className="dim extension-row-says">{one.description}</span>}
-                  <span className="faint small-text">offered by {one.by_name} · {ago(one.at)}</span>
+                  <span className="faint small-text">{one.from_folder ? "brought in from a folder" : `offered by ${one.by_name}`} · {ago(one.at)}</span>
                 </button>
               ))}
             </div>
@@ -179,7 +258,8 @@ export function SkillsTab({ id, offer, snapshot }: { id?: string; offer?: string
             </table>
           )}
         </Panel>
-        {folder && <div className="dim small-text">Each skill is a folder in <span className="mono">{shortPath(folder)}/skills</span>. Put the other files of a skill (scripts, examples) into its folder by hand.</div>}
+        <FromAFolder />
+        {folder && <div className="dim small-text">Each skill is a folder in <span className="mono">{shortPath(folder)}/skills</span>. You can change the files there by hand too.</div>}
       </div>
       {offered ? <OneOffer key={offered.id} offer={offered} snapshot={snapshot} />
         : picked

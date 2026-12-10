@@ -908,7 +908,14 @@ hand or keep it in Git.
 - An agent has a list of skills (`Cell.skills`). At each start the Demiurge copies them to
   `/home/<unix user>/skills/<id>`, owned by root: the agent reads and runs them and cannot change them. The system
   prompt lists the id and the description of each; the agent reads the SKILL.md when the work calls for it.
-- A change while the agent exists reaches it as one message from the control plane with its next step.
+- A change while the agent exists reaches it as one message from the control plane with its next step. That is so
+  for a skill that it gets or loses, and for a change to the files of a skill that it has (also a change by hand in
+  the folder): the Demiurge copies the files again and tells the agent to read the SKILL.md again.
+- A file of a skill that starts with `#!` can be run by its path. The user makes and changes the files of a skill
+  in the cockpit (text files), or by hand in the folder.
+- A skill from a different place comes in with "Bring in a skill from a folder". It gets the checks of an offered
+  skill and waits with the offers until the user accepts it. The lines at the top of a SKILL.md are read as the
+  Agent Skills format has them, with a description that can go over more than one line.
 - A helper or an agent that an agent started gets the skills of its starter and no persona.
 - A skill runs in the workcell, inside its boundary. It gives no new way out.
 
@@ -1053,7 +1060,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-09 there are 183 tests in 28 files. In the last full run all 183 passed. The test "a spoken sentence
+2026-12-10 there are 185 tests in 28 files. In the last full run all 185 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by

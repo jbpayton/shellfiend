@@ -41,6 +41,12 @@ Early software. No loud voice on this page, because this part has to be exact:
   was forgotten. A folder of markdown files ran in the test only. How well the model selects what to keep over
   many days is not known. The part that writes the notes is not sent the replies of the Demiurge, so "yes, always
   do that" with no more words is not kept.
+- Skills are tested with a scripted model and real machines. On the local model, three agents had two skills, one
+  with scripts and a reference file and one with instructions only. An agent that was asked for a chart read that
+  skill, found a value in its reference file, ran its two scripts and followed the second skill, which the goal
+  did not name. A smaller model (9B) did the same. An agent with unrelated work did not open the skill that did
+  not apply. This was one run for each, with skills that were written for the trial. How agents select from a
+  large library of skills is not known.
 - Agents see the list of channels, ask to join one, make one, leave one and archive one that they made. This is
   tested with a scripted model and real machines. One agent on a local model did all of it one time: it joined an
   open channel, waited for a yes to join a second one, and made and archived a channel of its own. How a model

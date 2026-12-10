@@ -56,6 +56,18 @@ you hand them to an agent at spawn, on its page, or with a sentence. The Demiurg
 
 ![The personas in the library, and the persona of the Demiurge.](../pictures/the_personas.png)
 
+An agent does not carry its skills around in its head. Its prompt has one line for each skill, with the name and when
+to use it. When the work calls for a skill, the agent opens the `SKILL.md`, and it opens a script or a reference only
+when the instructions send it there, so twenty skills cost an agent twenty lines until it needs one. You write the
+instructions and the other files of a skill in the cockpit, or bring in a folder that you got from somewhere else,
+which waits for you to read it like any other offer.
+
+![A skill in the library with its instructions and one of its scripts.](../pictures/a_skill_with_a_script_in_the_library.png)
+
+*An agent with this skill was asked for a chart of the sector Vela-9 and nothing more. It read the instructions,
+looked up the seed in the reference file, ran the two scripts, and wrote the ship's log, which is a second skill
+that nobody had named.*
+
 An agent can read and run its skills and cannot change them. An agent can also write a skill and offer it. An offered
 skill is text that an agent wrote and that later agents will obey, so it goes into no agent until you have read it
 and put it in the library yourself.

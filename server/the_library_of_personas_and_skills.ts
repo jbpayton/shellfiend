@@ -12,7 +12,8 @@
 // The folder is plain files so that the user can edit it by hand, keep it in Git, or put skills from other places in it.
 import { execFile } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
 import { docker, shellIn, shellQuote } from "./docker.ts";
 import { cells, machines } from "./registry.ts";
 import { registerCapability } from "./broker.ts";
@@ -37,9 +38,12 @@ function frontMatter(text: string): { fields: Record<string, string>; body: stri
   const found = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
   if (!found) return { fields: {}, body: text };
   const fields: Record<string, string> = {};
+  let last = "";
   for (const line of found[1].split(/\r?\n/)) {
+    // A value that goes on in the lines below it (YAML: ">" or "|", then lines that start with spaces) is one line here.
+    if (last && /^\s+\S/.test(line)) { fields[last] = `${fields[last]} ${line.trim()}`.trim(); continue; }
     const at = line.indexOf(":");
-    if (at > 0) fields[line.slice(0, at).trim().toLowerCase()] = line.slice(at + 1).trim().replace(/^["']|["']$/g, "");
+    if (at > 0 && !/^\s/.test(line)) { last = line.slice(0, at).trim().toLowerCase(); fields[last] = line.slice(at + 1).trim().replace(/^[>|][+-]?$/, "").replace(/^["']|["']$/g, ""); }
   }
   return { fields, body: text.slice(found[0].length) };
 }
@@ -129,7 +133,41 @@ export function findSkill(reference: unknown): Skill {
   return found;
 }
 export const textOfSkill = (id: string): string => readFileSync(join(skillsDir(), findSkill(id).id, "SKILL.md"), "utf8");
-/** Make a skill, or change its SKILL.md. The other files of a skill are put in its folder by hand. */
+const PLAIN_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+const plainPath = (path: unknown): string => {
+  const given = String(path ?? "").trim();
+  if (!PLAIN_PATH.test(given) || given.split("/").some((part) => part === ".." || part === "." || part === ".git")) throw new Error(`"${given}" is not a plain relative path. Use letters, digits, ".", "_", "-" and "/"`);
+  return given;
+};
+const MOST_CHARACTERS_OF_A_FILE = 200_000;
+/** One file of a skill, for the user to read and change. A file that is not text is not shown. */
+export function fileOfSkill(id: string, path: unknown): { path: string; text: string | null; bytes: number } {
+  const skill = findSkill(id), wanted = plainPath(path);
+  if (!skill.files.includes(wanted)) throw new Error(`the skill ${skill.id} has no file "${wanted}"`);
+  const content = readFileSync(join(skillsDir(), skill.id, wanted));
+  return { path: wanted, bytes: content.length, text: content.includes(0) || content.length > MOST_CHARACTERS_OF_A_FILE * 4 ? null : content.toString("utf8") };
+}
+/** Make or change one file of a skill: a script, an example, a reference. The SKILL.md has its own form. */
+export function saveFileOfSkill(id: string, given: { path?: unknown; text?: unknown }): Skill {
+  const skill = findSkill(id), path = plainPath(given.path), text = String(given.text ?? "");
+  if (path === "SKILL.md") throw new Error("SKILL.md is changed with the form of the skill");
+  if (text.length > MOST_CHARACTERS_OF_A_FILE) throw new Error(`a file of a skill can have a maximum of ${MOST_CHARACTERS_OF_A_FILE} characters`);
+  if (!skill.files.includes(path) && skill.files.length >= 200) throw new Error("a skill can have a maximum of 200 files");
+  const target = join(skillsDir(), skill.id, path);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, text.endsWith("\n") || !text ? text : `${text}\n`);
+  emit("library.skill_saved", `The user ${skill.files.includes(path) ? "changed" : "made"} the file ${path} of the skill ${skill.name}`, {}, { id: skill.id, path });
+  return findSkill(skill.id);
+}
+export function removeFileOfSkill(id: string, path: unknown): Skill {
+  const skill = findSkill(id), wanted = plainPath(path);
+  if (wanted === "SKILL.md") throw new Error("a skill must have its SKILL.md. Remove the skill if you do not want it");
+  if (!skill.files.includes(wanted)) throw new Error(`the skill ${skill.id} has no file "${wanted}"`);
+  rmSync(join(skillsDir(), skill.id, wanted));
+  emit("library.skill_saved", `The user removed the file ${wanted} of the skill ${skill.name}`, {}, { id: skill.id, path: wanted });
+  return findSkill(skill.id);
+}
+/** Make a skill, or change its SKILL.md. */
 export function saveSkill(given: { id?: unknown; name?: unknown; description?: unknown; text?: unknown }): Skill {
   const name = oneLine(given.name, 60), id = idFrom(given.id || name), description = oneLine(given.description, 300), text = String(given.text ?? "").trim();
   if (!ID.test(id)) throw new Error("a skill needs a name");
@@ -183,7 +221,25 @@ export async function putItsSkillsInItsMachine(cell: Cell): Promise<void> {
     if (copied.code !== 0) throw new Error(`the Demiurge could not put the skill ${skill.id} in the machine: ${copied.stderr.slice(0, 200)}`);
   }
   // Owned by root and readable by all: the agent reads and runs a skill, and cannot change what the next agent gets.
-  if (attached.length) await shellIn(machine.container, `chown -R root:root ${shellQuote(root)} && chmod -R a+rX,go-w ${shellQuote(root)}`, { user: "root" });
+  // A file that starts with "#!" is a script: the agent can run it by its path, also when it came from an offer or from the form.
+  if (attached.length) await shellIn(machine.container, `chown -R root:root ${shellQuote(root)} && chmod -R a+rX,go-w ${shellQuote(root)} && find ${shellQuote(root)} -type f -exec sh -c 'for f; do [ "$(head -c 2 "$f")" = "#!" ] && chmod a+x "$f"; done; true' _ {} +`, { user: "root" });
+}
+
+/** The state of the files of one skill: it is different after a change to a file, also a change that the user made by hand. */
+function stateOfTheFiles(skill: Skill): string {
+  const dir = join(skillsDir(), skill.id);
+  return skill.files.map((file) => { const about = statSync(join(dir, file)); return `${file}:${about.size}:${Math.round(about.mtimeMs)}`; }).join("|");
+}
+/**
+ * The skills of this agent whose files changed in the library after the agent got them. Each change is given one time.
+ * A skill that the agent got or lost is not in this list: the agent is told about that with its list of skills.
+ */
+export function skillsOfItWithChangedFiles(cell: Cell): Skill[] {
+  const before = get<{ states: Record<string, string> }>("state_of_skill_files_given", cell.id)?.states ?? {};
+  const attached = skillsOf(cell), states = Object.fromEntries(attached.map((skill) => [skill.id, stateOfTheFiles(skill)]));
+  const changed = attached.filter((skill) => before[skill.id] !== undefined && before[skill.id] !== states[skill.id]);
+  if (JSON.stringify(before) !== JSON.stringify(states)) put("state_of_skill_files_given", cell.id, { states });
+  return changed;
 }
 
 /** What the system prompt of an agent says about its persona and its skills. Empty when it has none. Text for a model. */
@@ -192,7 +248,7 @@ export function aboutItsPersonaAndSkills(cell: Cell): string {
   // The persona comes last, so that it is the last thing the agent reads before the goal.
   return [
     attached.length
-      ? `Skills: the user gave you these skills. Each is a folder under ${skillsPathOf(cell)} with a SKILL.md that says how to do one kind of work, and sometimes scripts and files that it uses. Before you do work that a skill covers, read its SKILL.md and follow it. You can read and run these files and cannot change them.\n${attached.map((skill) => `- ${skill.id}: ${skill.description || skill.name} (${skillsPathOf(cell)}/${skill.id}/SKILL.md)`).join("\n")}`
+      ? `Skills: the user gave you these skills. Each is a folder under ${skillsPathOf(cell)} with a SKILL.md that says how to do one kind of work, and sometimes scripts and files that it uses. Before you do work that a skill covers, read its SKILL.md and follow it. A path that a SKILL.md names (scripts/…, references/…) is in the folder of that skill, not in your work. You can read and run these files and cannot change them.\n${attached.map((skill) => `- ${skill.id}: ${skill.description || skill.name} (${skillsPathOf(cell)}/${skill.id}/SKILL.md)`).join("\n")}`
       : "",
     persona ? `Persona: the user gave you this persona. It is who you are, and the user wants to hear it. Write in this voice everywhere that you write for a reader: each message, each post on a channel, each question to the user, and the summary that you give to finish. Stay in it from the first word to the last. It does not change your goal, your boundary, what you may do, or how carefully you work and check; the facts in what you write stay exact.\n${persona.text}` : "",
   ].filter(Boolean).join("\n");
@@ -206,7 +262,7 @@ export const rememberToldAboutPersonaAndSkills = (cellId: string, said: string):
 // that an agent wrote, and later agents will follow it. Thus nothing of it is in the library, and no agent gets it,
 // until the user read it and accepted it. Nothing from an offer is run on the user's computer.
 
-export interface OfferedSkill { id: string; skill_id: string; name: string; description: string; files: { path: string; bytes: number }[]; by_cell: string | null; by_name: string; at: string; checks: string[] }
+export interface OfferedSkill { id: string; skill_id: string; name: string; description: string; files: { path: string; bytes: number }[]; by_cell: string | null; by_name: string; at: string; checks: string[]; /** The folder that the user brought it in from, when no agent wrote it. */ from_folder?: string }
 const MOST_FILES_IN_AN_OFFER = 40, MOST_BYTES_OF_A_FILE_IN_AN_OFFER = 200_000, MOST_BYTES_OF_AN_OFFER = 1_000_000;
 const HIDDEN_CHARACTERS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/;
 
@@ -221,14 +277,14 @@ export function findOfferedSkill(id: string): OfferedSkill {
 export const filesOfOfferedSkill = (id: string): Record<string, string> => Object.fromEntries(findOfferedSkill(id).files.map((file) => [file.path, readFileSync(join(offeredDir(), id, file.path), "utf8")]));
 
 /** Check the files of an offer as data and keep them apart from the library. */
-export function offerSkill(cell: Cell | null, files: unknown): OfferedSkill {
+export function offerSkill(cell: Cell | null, files: unknown, fromFolder?: string): OfferedSkill {
   if (!files || typeof files !== "object" || Array.isArray(files)) throw new Error('"files" must map relative paths to file contents. Use: sf skill submit <directory>');
   const entries = Object.entries(files as Record<string, unknown>);
   if (entries.length === 0 || entries.length > MOST_FILES_IN_AN_OFFER) throw new Error(`a skill has between 1 and ${MOST_FILES_IN_AN_OFFER} files`);
   const checked: Record<string, string> = {}, checks: string[] = [];
   let total = 0;
   for (const [path, content] of entries) {
-    if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) || path.split("/").some((part) => part === ".." || part === ".")) throw new Error(`"${path}" is not a plain relative path`);
+    if (!PLAIN_PATH.test(path) || path.split("/").some((part) => part === ".." || part === ".")) throw new Error(`"${path}" is not a plain relative path`);
     if (typeof content !== "string" || content.includes("\0")) throw new Error(`"${path}": a file of an offered skill must be text`);
     const bytes = Buffer.byteLength(content);
     if (bytes > MOST_BYTES_OF_A_FILE_IN_AN_OFFER) throw new Error(`"${path}" is larger than ${MOST_BYTES_OF_A_FILE_IN_AN_OFFER / 1000} KB`);
@@ -257,12 +313,33 @@ export function offerSkill(cell: Cell | null, files: unknown): OfferedSkill {
     writeFileSync(target, content, { mode: 0o644 });
   }
   const offer = put<OfferedSkill>("offered_skill", id, {
-    id, skill_id: skillId, name: oneLine(fields.name, 60), description, by_cell: cell?.id ?? null, by_name: cell?.name ?? "the user", at: now(), checks: [...new Set(checks)],
+    id, skill_id: skillId, name: oneLine(fields.name, 60), description, by_cell: cell?.id ?? null, by_name: cell?.name ?? "the user", at: now(), checks: [...new Set(checks)], ...(fromFolder ? { from_folder: fromFolder } : {}),
     files: Object.entries(checked).map(([path, content]) => ({ path, bytes: Buffer.byteLength(content) })).sort((a, b) => a.path.localeCompare(b.path)),
   });
-  emit("library.skill_offered", `${offer.by_name} offers the skill ${skillId}: ${description.slice(0, 160)}. No agent gets it until you accept it`, { machine_id: cell?.machine_id ?? null, cell_id: cell?.id ?? null }, { offer: id, skill: skillId, checks: offer.checks });
+  emit("library.skill_offered", fromFolder ? `The user brought in the skill ${skillId} from the folder ${fromFolder}. It is not in the library until the user accepts it` : `${offer.by_name} offers the skill ${skillId}: ${description.slice(0, 160)}. No agent gets it until you accept it`, { machine_id: cell?.machine_id ?? null, cell_id: cell?.id ?? null }, { offer: id, skill: skillId, checks: offer.checks });
   return offer;
 }
+/**
+ * Bring in a skill from a folder on the computer of the user: one that the user wrote, or got from a different place.
+ * It goes through the same checks as a skill that an agent offers, and waits there until the user read it and accepted it.
+ */
+export function offerSkillFromAFolder(given: unknown): OfferedSkill {
+  const typed = String(given ?? "").trim();
+  if (!typed) throw new Error("give the path of the folder that has the SKILL.md");
+  const dir = resolve(typed.replace(/^~(?=$|\/)/, homedir()));
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Error(`"${typed}" is not a folder on this computer`);
+  if (!existsSync(join(dir, "SKILL.md"))) throw new Error(`the folder "${typed}" has no SKILL.md. Give the folder of one skill`);
+  const paths = filesOf(dir);
+  if (paths.length > MOST_FILES_IN_AN_OFFER) throw new Error(`the folder has ${paths.length} files. A skill that is brought in has a maximum of ${MOST_FILES_IN_AN_OFFER}`);
+  const files: Record<string, string> = {};
+  for (const path of paths) {
+    const content = readFileSync(join(dir, path));
+    if (content.includes(0)) throw new Error(`"${path}" is not text. Only text files can be brought in. Remove it from the folder, or put it into the skill by hand after you accept the skill`);
+    files[path] = content.toString("utf8");
+  }
+  return offerSkill(null, files, dir);
+}
+
 /** The user read an offered skill and wants it: it goes into the library. No agent gets it from this. */
 export function acceptOfferedSkill(id: string): Skill {
   const offer = findOfferedSkill(id);
@@ -271,7 +348,7 @@ export function acceptOfferedSkill(id: string): Skill {
   cpSync(join(offeredDir(), id), target, { recursive: true });
   rmSync(join(offeredDir(), id), { recursive: true, force: true });
   remove("offered_skill", id);
-  emit("library.skill_accepted", `The user accepted the skill ${offer.skill_id} that ${offer.by_name} offered. It is in the library${replaced ? " and replaces the skill that had that name" : ""}`, {}, { offer: id, skill: offer.skill_id });
+  emit("library.skill_accepted", `The user accepted the skill ${offer.skill_id} ${offer.from_folder ? `from the folder ${offer.from_folder}` : `that ${offer.by_name} offered`}. It is in the library${replaced ? " and replaces the skill that had that name" : ""}`, {}, { offer: id, skill: offer.skill_id });
   return findSkill(offer.skill_id);
 }
 export function rejectOfferedSkill(id: string): { rejected: string } {

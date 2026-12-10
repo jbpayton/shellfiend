@@ -11,7 +11,7 @@ services, the line of requests, the lookups in the memory stores.
 npm test
 ```
 
-183 tests in 28 files. Some of the claims they prove:
+185 tests in 28 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -50,6 +50,8 @@ npm test
 | A finish that claims passing tests is checked | `tests/agent_loop_with_a_scripted_model.test.ts` |
 | An alert that leaves the cockpit carries no token and nothing that an agent wrote | `tests/workcells_that_need_attention.test.ts` |
 | An agent can read and run its skills and cannot change them | `tests/personas_and_skills_from_the_library.test.ts` |
+| An agent runs a script of a skill by its path, and is told one time when the files of a skill change | `tests/personas_and_skills_from_the_library.test.ts` |
+| A skill from a folder gets the checks of an offer and waits until you accept it | `tests/personas_and_skills_from_the_library.test.ts` |
 | A skill that an agent offers is in no agent until you accept it | `tests/personas_and_skills_from_the_library.test.ts` |
 | A persona of the Demiurge changes its words and not its signals | `tests/personas_and_skills_from_the_library.test.ts` |
 | Only your words go into the memory of the Demiurge: the request that writes its notes has no text that an agent wrote | `tests/the_memory_of_the_demiurge.test.ts` |

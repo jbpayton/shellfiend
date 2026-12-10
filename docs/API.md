@@ -69,6 +69,8 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | `POST /demiurge/memory` | `{store, writes?}` | attaches a store to the Demiurge, or changes if the Demiurge writes to it. `store` is an id, a name, or `"new"` for a new store of notes with the name `demiurge` |
 | `POST /demiurge/memory/detach` | `{store}` | takes the store away from the Demiurge. The store stays |
 | `GET /library/skills/<id>`, `POST /library/skills`, `DELETE /library/skills/<id>` | `{id?, name, description, text}` | read, make, change or remove a skill (its SKILL.md) |
+| `GET /library/skills/<id>/file?path=`, `POST /library/skills/<id>/file`, `DELETE /library/skills/<id>/file?path=` | `{path, text}` | read, make, change or remove one other file of a skill (text) |
+| `POST /library/skills-from-a-folder` | `{folder}` | read a skill from a folder on the computer. It waits with the offered skills |
 | `POST /library/skills-for-new-agents` | `{skills}` | the skills that each new agent starts with |
 | `GET /library/offered-skills/<id>` | | a skill that an agent offers, with the text of its files in `source` |
 | `POST /library/offered-skills/<id>/accept`, `.../reject` | | put it in the library, or remove the offer |

@@ -10,7 +10,7 @@ import { execIn } from "../docker.ts";
 import { testCommandOf } from "../the_test_command_of_a_repository.ts";
 import { REMOVE_COMPILED_PYTHON, aboutItsRepositories, workspacesOf, TELL_THE_USER, SET_A_TIME_SIGNAL, LIST_MY_TIME_SIGNALS, REMOVE_A_TIME_SIGNAL, cellShell, signalCellProcesses, checkpoint, envNameFor, mayStandUpWorkcells, ownerOfTheWorkspace, workFolderOf, helpersIn, ASK_THE_USER, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE } from "../machines.ts";
 import { abandonApprovals } from "../gates.ts";
-import { aboutItsPersonaAndSkills, putItsSkillsInItsMachine, rememberToldAboutPersonaAndSkills, toldAboutPersonaAndSkills } from "../the_library_of_personas_and_skills.ts";
+import { aboutItsPersonaAndSkills, putItsSkillsInItsMachine, rememberToldAboutPersonaAndSkills, skillsOfItWithChangedFiles, skillsPathOf, toldAboutPersonaAndSkills } from "../the_library_of_personas_and_skills.ts";
 import { PROFILE_TEXT } from "../policy.ts";
 import { aboutWebSearch } from "../web_search_through_a_search_provider.ts";
 import { aboutToolsOfMcpServers } from "../tools_of_mcp_servers.ts";
@@ -509,6 +509,12 @@ async function loop(cellId: string, run: Run): Promise<void> {
       rememberToldAboutPersonaAndSkills(cell.id, aboutPersonaAndSkills);
       await putItsSkillsInItsMachine(cell).catch(() => {});
       push({ role: "user", content: `${FROM_THE_CONTROL_PLANE} ${aboutPersonaAndSkills ? `The user changed your persona or your skills. This is what holds now.\n${aboutPersonaAndSkills}` : "You have no persona and no skills now. The skill files that you had are gone."}` });
+    }
+    // And for a change to the files of a skill that it has: it gets the files as they are now, and reads them again.
+    const changedSkills = skillsOfItWithChangedFiles(cell);
+    if (changedSkills.length) {
+      await putItsSkillsInItsMachine(cell).catch(() => {});
+      push({ role: "user", content: `${FROM_THE_CONTROL_PLANE} The user changed the files of ${changedSkills.length === 1 ? "your skill" : "your skills"} ${changedSkills.map((skill) => skill.id).join(", ")}. The files under ${skillsPathOf(cell)} are the new ones. What you read from ${changedSkills.length === 1 ? "that skill" : "those skills"} before this message can be out of date: read the SKILL.md again before you use ${changedSkills.length === 1 ? "it" : "them"}.` });
     }
     // The same for the channels that the agent is on.
     const { aboutItsChannels, whoIsOnItsChannels, toldAboutChannels, rememberToldAboutChannels } = await channelsModule();

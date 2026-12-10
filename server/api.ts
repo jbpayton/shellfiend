@@ -37,7 +37,7 @@ import { applySignal, appliedFromATurn, compileSignal, conversationWithTheDemiur
 import { onLineOfRequests, requestsInLine } from "./agent/providers.ts";
 import { testCommandsOfRepositories } from "./the_test_command_of_a_repository.ts";
 import { timeSignalsForTheCockpit } from "./persistent_agents_and_time_signals.ts";
-import { acceptOfferedSkill, filesOfOfferedSkill, findOfferedSkill, findSkill, libraryInBrief, rejectOfferedSkill, setPersonaOfTheDemiurge, removePersona, removeSkill, savePersona, saveSkill, setSkillsForNewAgents, textOfSkill } from "./the_library_of_personas_and_skills.ts";
+import { acceptOfferedSkill, fileOfSkill, filesOfOfferedSkill, findOfferedSkill, findSkill, libraryInBrief, offerSkillFromAFolder, rejectOfferedSkill, removeFileOfSkill, saveFileOfSkill, setPersonaOfTheDemiurge, removePersona, removeSkill, savePersona, saveSkill, setSkillsForNewAgents, textOfSkill } from "./the_library_of_personas_and_skills.ts";
 import { deleteExtensionRecord, installExtension, readFiles, removeExtension, reviewExtension } from "./extensions.ts";
 import { browserCommand, browserFrame } from "./browser.ts";
 import { attachTerminal } from "./terminal.ts";
@@ -278,6 +278,10 @@ const routes: Route[] = [
   ["DELETE", /^\/api\/library\/personas\/([\w-]+)$/, ({ params }) => { const removed = removePersona(params[0]); announceChange("library", params[0]); return removed; }],
   ["GET", /^\/api\/library\/skills\/([\w-]+)$/, ({ params }) => ({ ...findSkill(params[0]), text: textOfSkill(params[0]) })],
   ["POST", /^\/api\/library\/skills$/, ({ body }) => { const saved = saveSkill(body); announceChange("library", saved.id); return saved; }],
+  ["GET", /^\/api\/library\/skills\/([\w-]+)\/file$/, ({ params, query }) => fileOfSkill(params[0], query.get("path"))],
+  ["POST", /^\/api\/library\/skills\/([\w-]+)\/file$/, ({ params, body }) => { const saved = saveFileOfSkill(params[0], body); announceChange("library", saved.id); return saved; }],
+  ["DELETE", /^\/api\/library\/skills\/([\w-]+)\/file$/, ({ params, query }) => { const saved = removeFileOfSkill(params[0], query.get("path")); announceChange("library", saved.id); return saved; }],
+  ["POST", /^\/api\/library\/skills-from-a-folder$/, ({ body }) => { const offer = offerSkillFromAFolder(body.folder); announceChange("library", offer.id); return offer; }],
   ["DELETE", /^\/api\/library\/skills\/([\w-]+)$/, ({ params }) => { const removed = removeSkill(params[0]); announceChange("library", params[0]); return removed; }],
   ["POST", /^\/api\/library\/persona-of-the-demiurge$/, ({ body }) => { const persona = setPersonaOfTheDemiurge(body.persona); announceChange("library", "persona_of_the_demiurge"); return { persona_of_the_demiurge: persona?.id ?? null }; }],
   ["GET", /^\/api\/library\/offered-skills\/([\w-]+)$/, ({ params }) => ({ ...findOfferedSkill(params[0]), source: filesOfOfferedSkill(params[0]) })],

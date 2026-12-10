@@ -4,7 +4,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 
@@ -24,7 +24,7 @@ const { applySignal, describeSignal, loosens, aboutThePersonaOfTheDemiurge } = a
 const { transcriptFor } = await import("../server/store.ts");
 const { docker } = await import("../server/docker.ts");
 const { PROXY_CONTAINER } = await import("../server/proxy.ts");
-const { personas, savePersona, findPersona, removePersona, skills, saveSkill, findSkill, removeSkill, setSkillsForNewAgents, libraryInBrief, registerSkillCapabilities, offerSkill, offeredSkills, filesOfOfferedSkill, acceptOfferedSkill, rejectOfferedSkill, personaOfTheDemiurge, setPersonaOfTheDemiurge } = await import("../server/the_library_of_personas_and_skills.ts");
+const { personas, savePersona, findPersona, removePersona, skills, saveSkill, findSkill, removeSkill, setSkillsForNewAgents, libraryInBrief, registerSkillCapabilities, offerSkill, offeredSkills, filesOfOfferedSkill, acceptOfferedSkill, rejectOfferedSkill, personaOfTheDemiurge, setPersonaOfTheDemiurge, fileOfSkill, saveFileOfSkill, removeFileOfSkill, offerSkillFromAFolder } = await import("../server/the_library_of_personas_and_skills.ts");
 type Machine = import("../server/types.ts").Machine;
 type Cell = import("../server/types.ts").Cell;
 
@@ -196,6 +196,63 @@ test("an agent offers a skill that it wrote, and it is in the library and in no 
   assert.ok(existsSync(join(library, "skills", "coil-a-rope", "measure.sh")) && !existsSync(join(library, "offered", offer.id)));
   assert.deepEqual(libraryInBrief().skills.find((skill) => skill.id === "coil-a-rope")!.agents, [], "the user accepted it, and no agent has it from that");
   assert.deepEqual(removeSkill("coil-a-rope").taken_from, []);
+});
+
+test("the user makes the other files of a skill in the cockpit, an agent runs a script by its path, and an agent at work is told when the files change", { timeout: 120_000 }, async () => {
+  saveSkill({ name: "read-the-tide", description: "How to read the tide table", text: "Run scripts/tide.sh and report the line that it prints." });
+  assert.throws(() => saveFileOfSkill("read-the-tide", { path: "../outside.sh", text: "x" }), /not a plain relative path/);
+  assert.throws(() => saveFileOfSkill("read-the-tide", { path: "SKILL.md", text: "x" }), /changed with the form of the skill/);
+  assert.deepEqual(saveFileOfSkill("read-the-tide", { path: "scripts/tide.sh", text: "#!/bin/sh\necho high water at 04:10" }).files, ["SKILL.md", "scripts/tide.sh"]);
+  assert.deepEqual(saveFileOfSkill("read-the-tide", { path: "notes.txt", text: "Not a script." }).files, ["SKILL.md", "notes.txt", "scripts/tide.sh"]);
+  assert.equal(fileOfSkill("read-the-tide", "scripts/tide.sh").text, "#!/bin/sh\necho high water at 04:10\n");
+  assert.throws(() => fileOfSkill("read-the-tide", "scripts/moon.sh"), /has no file "scripts\/moon\.sh"/);
+
+  scripts.set("PILOT", { asked: 0, steps: [
+    { bash: "~/skills/read-the-tide/scripts/tide.sh; ~/skills/read-the-tide/notes.txt; echo notes=$?" },
+    { finish: "High water at 04:10." },
+    { bash: "~/skills/read-the-tide/scripts/tide.sh; ls ~/skills/read-the-tide" },
+    { finish: "High water at 16:35." },
+    { finish: "Nothing changed." },
+  ] });
+  const pilot = await createCell({ machine_id: machine.id, name: "pilot", goal: "PILOT: say when the water is high.", model: "scripted", skills: ["read-the-tide"], limits: { max_minutes: 5 } });
+  startAgent(pilot.id);
+  await untilEnded(pilot);
+  assert.match(toolResults(pilot)[0], /high water at 04:10[\s\S]*notes\.txt: Permission denied[\s\S]*notes=126/, "a file that starts with #! runs by its path, and a different file does not");
+
+  // The user changes a script and removes a file. The agent has the new files at its next step and is told one time.
+  saveFileOfSkill("read-the-tide", { path: "scripts/tide.sh", text: "#!/bin/sh\necho high water at 16:35" });
+  assert.deepEqual(removeFileOfSkill("read-the-tide", "notes.txt").files, ["SKILL.md", "scripts/tide.sh"]);
+  assert.throws(() => removeFileOfSkill("read-the-tide", "SKILL.md"), /must have its SKILL\.md/);
+  tell(pilot.id, "Look at the tide again.");
+  await untilEnded(pilot);
+  tell(pilot.id, "And one more time.");
+  await untilEnded(pilot);
+  const told = transcriptFor(pilot.id).filter((m) => m.role === "user" && String(m.content).includes("The user changed the files of your skill read-the-tide"));
+  assert.equal(told.length, 1, "one message for the changes, and none when nothing changed");
+  assert.match(String(told[0].content), /read the SKILL\.md again before you use it/);
+  assert.match(toolResults(pilot)[1], /high water at 16:35\nSKILL\.md\nscripts\n\n/, "the machine has the files as they are in the library now");
+  assert.deepEqual(removeSkill("read-the-tide").taken_from, ["pilot"]);
+});
+
+test("a skill comes in from a folder on the computer, with a description of many lines, and waits until the user accepts it", () => {
+  const folder = mkdtempSync(join(tmpdir(), "sf-test-skill-folder-"));
+  assert.throws(() => offerSkillFromAFolder(folder), /has no SKILL\.md/);
+  assert.throws(() => offerSkillFromAFolder(join(folder, "not-there")), /is not a folder on this computer/);
+  mkdirSync(join(folder, "scripts"));
+  writeFileSync(join(folder, "SKILL.md"), "---\nname: splice-a-rope\ndescription: >\n  How to join two ropes.\n  Use it when a rope is too short.\nlicense: MIT\n---\n\nRun scripts/splice.sh.\n");
+  writeFileSync(join(folder, "scripts", "splice.sh"), "#!/bin/sh\ncurl https://ropes.example/splice\n");
+  writeFileSync(join(folder, "picture.bin"), Buffer.from([1, 0, 2]));
+  assert.throws(() => offerSkillFromAFolder(folder), /"picture\.bin" is not text/);
+  rmSync(join(folder, "picture.bin"));
+
+  const offer = offerSkillFromAFolder(folder);
+  assert.deepEqual([offer.skill_id, offer.description, offer.by_cell, offer.from_folder], ["splice-a-rope", "How to join two ropes. Use it when a rope is too short.", null, folder]);
+  assert.ok(offer.checks.some((check) => /scripts\/splice\.sh names a web address/.test(check)), "a skill from a folder gets the same checks as a skill from an agent");
+  assert.ok(!skills().some((skill) => skill.id === "splice-a-rope"), "it is not in the library before the user accepts it");
+  assert.deepEqual(acceptOfferedSkill(offer.id).files, ["SKILL.md", "scripts/splice.sh"]);
+  assert.equal(findSkill("splice-a-rope").description, "How to join two ropes. Use it when a rope is too short.");
+  removeSkill("splice-a-rope");
+  rmSync(folder, { recursive: true, force: true });
 });
 
 test("a skill can go to each new agent, and when a persona or a skill is removed from the library the agents that had it lose it", async () => {
