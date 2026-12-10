@@ -71,6 +71,10 @@ export interface MemoryStore {
   folder?: string;
   /** What the store held when it was last counted, in words for the list of stores. */
   holds?: string;
+  /** For an associative store: the time of day ("03:00") at which the Demiurge starts a consolidation pass. Not set: 03:00. "": no pass starts by itself. */
+  consolidates_at?: string;
+  /** The day ("2026-12-10") of the last time the Demiurge looked at this store for its daily pass. */
+  looked_at_for_the_daily_pass?: string;
 }
 /** One memory store attached to one workcell, and what the workcell gets from it. */
 export interface MemoryStoreAttachment {

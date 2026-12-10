@@ -19,8 +19,15 @@ Early software. No loud voice on this page, because this part has to be exact:
   proxy against stand-in servers and a stand-in resolver on the same computer. The proxy stops each
   of them ([proof](PROOF.md)). No person from outside has attacked it.
 - With Docker Compose, one agent did one piece of work from start to diff. The two speech servers ran from their
-  image. The associative memory store is not in the Compose file.
-- The associative memory store installs its engine from a different repository.
+  image.
+- The engine of the associative memory store is a part of Shellfiend and uses the model endpoints that you
+  configured. It is tested with stand-ins for the models: an agent whose work is kept, a second agent that gets the
+  lines, the history, and a daily consolidation pass that starts at its time. The engine has 98 tests of its own. On
+  a local model, a store of 45 lines got a pass that made 88 facts and 47 entities in two minutes, and the map, the
+  pages and a search showed them. The pass that starts by itself each day was not yet seen at its real time of
+  night. A store was not tried on a hosted service, where the small decisions get no probabilities. In the base
+  image of the Compose file the engine started and made a store with the Python of the image. A store was not used
+  with Docker Compose and a model.
 - The avatar was checked in a test browser with still pictures, and its speech was read back by the speech-to-text
   server. On one phone with Safari, speech was recorded and understood, and the spoken answer was heard after a
   correction to the page. Other phones and browsers are not tried. Its mouth follows the loudness of the sound, not

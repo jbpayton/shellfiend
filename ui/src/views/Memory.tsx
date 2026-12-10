@@ -380,6 +380,21 @@ function SearchOfStore({ store, again }: { store: MemoryStore; again: () => void
   );
 }
 
+/** The time of day at which the Demiurge starts a pass by itself, and the switch for it. */
+function DailyPass({ store, again }: { store: MemoryStore; again: () => void }) {
+  const now = store.consolidates_at ?? "";
+  const [at, setAt] = useState(now || "03:00");
+  useEffect(() => { if (now) setAt(now); }, [now]);
+  const set = (value: string, done: string) => void change(() => post(path(store, "/daily-pass"), { at: value }), done).then(again);
+  return (
+    <div className="row">
+      <label className="row tight"><input type="checkbox" checked={!!now} onChange={(e) => set(e.target.checked ? at : "", e.target.checked ? `A pass starts each day at ${at}` : "No pass starts by itself")} /> The Demiurge starts a pass each day at</label>
+      <input type="time" className="mono" value={at} aria-label="the time of the daily pass" onChange={(e) => setAt(e.target.value)} onBlur={() => { if (now && at && at !== now) set(at, `A pass starts each day at ${at}`); }} />
+      <span className="dim grow">{now ? "A day with no lines that wait has no pass. The Demiurge must run at that time." : "Start each pass with the button."}</span>
+    </div>
+  );
+}
+
 function Consolidation({ store, detail, again }: { store: MemoryStore; detail: StoreDetail | null; again: () => void }) {
   const status = detail?.status;
   const pass = status?.consolidation, running = !!pass?.running, last = pass?.last;
@@ -394,12 +409,13 @@ function Consolidation({ store, detail, again }: { store: MemoryStore; detail: S
     <Panel title="Consolidation pass">
       <div className="pad stack">
         <div className="dim">The store finds a line immediately after it gets the line. A consolidation pass reads the lines that wait and makes facts, entities and records of tasks from them.
-          It uses the large model of the store{models?.sleep?.model ? <> (<span className="mono">{models.sleep.model}</span>)</> : null} and can take many minutes. The Demiurge starts a pass only when you tell it to.</div>
+          It uses the large model of the store{models?.sleep?.model ? <> (<span className="mono">{models.sleep.model}</span>)</> : null} and can take many minutes. Its requests wait in the line behind the work of the agents.</div>
+        <DailyPass store={store} again={again} />
         {status && (
           <Facts rows={[
             ["Lines that wait", String(status.waits_for_consolidation)],
             ["State", running ? <span className="working">A pass is running{progress.step ? `: ${progress.step}` : ""}{progress.calls ? ` · ${progress.calls} model calls` : ""}</span> : "No pass is running"],
-            ["Last pass", last ? <span>{String(last.status ?? "ended")}{last.ended ? ` · ${ago(new Date(Number(last.ended) * 1000).toISOString())}` : ""}{last.seconds ? ` · ${Math.round(Number(last.seconds))} s` : ""}</span> : <span className="dim">none since the Demiurge started</span>],
+            ["Last pass", last ? <span>{String(last.status ?? "ended")}{last.ended ? ` · ${ago(new Date(Number(last.ended) * 1000).toISOString())}` : ""}{last.seconds ? ` · ${Math.round(Number(last.seconds))} s` : ""}</span> : <span className="dim">none</span>],
           ]} />
         )}
         {last?.error && <div className="note bad">{String(last.error).slice(0, 400)}</div>}

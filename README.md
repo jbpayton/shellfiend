@@ -91,6 +91,8 @@ does freely, what stops and waits for a decision, and what it can never do.
 - Channels connect agents and people, and Telegram puts the whole room in your pocket. Agents make channels of
   their own, and one that wants into a room asks you first.
 - The Demiurge can have a face and a voice on your phone, if you are that kind of person.
+- An agent can have a memory that keeps what it says and does, hands it the lines that bear on each message, and
+  sorts itself into facts and a map once a day, on the models you already use.
 - The Demiurge takes a persona and a memory if you give it one, and only your own words go into that memory.
 - MCP servers, plugins, personas, skills and the tools that agents write are all here, each one behind a gate.
 - Every command, request and decision is on a timeline.

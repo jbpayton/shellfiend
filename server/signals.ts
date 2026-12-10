@@ -15,7 +15,7 @@ import { allCapabilities, capability as findCapability } from "./broker.ts";
 import { ownerOfTheWorkspace, helpersIn, DEFAULT_TOKENS_FOR_ONE_DAY, addRepository, checkpoint, destroyMachine, findWorkspace, forkCell, workspacesOf, landBranch, removeCell, rollback, writeCellEnvironment, withWhatStandingUpNeeds, ASK_THE_USER, DEFAULT_CAPABILITIES, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE } from "./machines.ts";
 import { answerQuestion, questions, questionsForTheCockpit } from "./a_workcell_asks_for_the_user.ts";
 import { setTestCommandOf, testCommandsOfRepositories } from "./the_test_command_of_a_repository.ts";
-import { associativeMemoryIsAvailable } from "./the_service_for_associative_memory.ts";
+import { aNewAgentCanHaveAStoreOfItsOwn } from "./the_models_of_a_memory_store.ts";
 import { findTimeSignal, removeTimeSignal, scheduleFrom, scheduleInWords, setStays, setTimeSignal, timeSignals } from "./persistent_agents_and_time_signals.ts";
 import { giveTheForkWhatTheFirstKnew, isRunning, kill, noteForTheAgent, pause, resume, runTests, startAgent, tell } from "./agent/loop.ts";
 import { chatJson, type ChatMessage } from "./agent/providers.ts";
@@ -548,7 +548,7 @@ export function describeSignal(signal: Signal): string {
     const inGroup = signal.group && String(signal.group).toLowerCase() !== "none" ? ` in the group ${groupName(signal.group)}` : "";
     const persistent = yes(signal.stays) ? "persistent " : "";
     return `Spawn ${goals.length === 1 ? `one ${persistent}agent` : `${goals.length} ${persistent}agents`}${signal.repo_path ? ` on ${String(signal.repo_path)}` : ""}${Array.isArray(signal.more_repo_paths) && signal.more_repo_paths.length ? ` and ${signal.more_repo_paths.map(String).join(", ")}` : ""}${inGroup}, ${goals.length === 1 ? "in a workcell" : "each in a workcell of its own"} with the network profile ${network}: ${[...new Set(goals)].map((goal) => `"${goal.slice(0, 120)}"`).join(", ")}` + (persistent ? `. ${goals.length === 1 ? "It rests" : "Each rests"} when its work is done, and the next signal starts it again` : "")
-      + (persistent && goals.length === 1 && !(signal.memory as { new_store?: unknown; stores?: unknown[] } | undefined)?.new_store && !((signal.memory as { stores?: unknown[] } | undefined)?.stores ?? []).length && signal.own_memory !== false && String(signal.own_memory) !== "false" && associativeMemoryIsAvailable().available ? ". It gets a new memory store of its own, which it curates" : "")
+      + (persistent && goals.length === 1 && !(signal.memory as { new_store?: unknown; stores?: unknown[] } | undefined)?.new_store && !((signal.memory as { stores?: unknown[] } | undefined)?.stores ?? []).length && signal.own_memory !== false && String(signal.own_memory) !== "false" && aNewAgentCanHaveAStoreOfItsOwn() ? ". It gets a new memory store of its own, which it curates" : "")
       + (yes((signal.memory as { all_stores?: unknown } | undefined)?.all_stores) || String((signal.memory as { all_stores?: unknown } | undefined)?.all_stores ?? "").toLowerCase() === "read" ? `. ${goals.length === 1 ? "It reads" : "They read"} every memory store (${listMemoryStores().length} now) and ${goals.length === 1 ? "changes" : "change"} none of them with that` : "")
       + standUpInASpawn
       + (signal.channel ? `. ${goals.length === 1 ? "It goes" : "They go"} on the channel #${channelName(signal.channel)}${channels.all().some((channel) => channel.name === channelName(signal.channel)) ? "" : ", which the Demiurge makes"}` : "");

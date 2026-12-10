@@ -101,13 +101,48 @@ An agent picks its own test command, and it can pick a narrow one. So you can se
 once, on the Repository page or with a sentence ("test ashfall-crawler with python3 -m unittest"). The Demiurge runs
 yours when an agent that changed the repository finishes, and the cockpit shows whose command ran.
 
+## A memory that sorts itself
+
+Notes are fine until an agent has worked for a month. An associative memory store keeps everything an agent says and
+does, word for word, without the agent lifting a finger, and with each new message it hands the agent the lines that
+bear on it. You attach one store to one agent or to twenty, and a persistent agent gets one of its own.
+
+Once a day, at an hour that you pick for each store, the store sorts what it took in. This consolidation pass reads
+the new lines and turns them into facts, into pages for the people, places and things that the facts are about, and
+into a map of how they hang together. It uses the model endpoints that you already gave Shellfiend, and its requests
+wait in the same line as your agents, so it never pushes your work aside. A day with nothing new has no pass.
+
+![The map of a memory store: people, places and things in ten clusters, with a line for each fact.](../pictures/the_map_of_a_memory_store.png)
+
+*The memory of one star voyage after its first pass: 45 lines became 88 facts about 47 people, places and things in
+two minutes on a local model. A circle is one of them, a line is a fact, and an outline is what gets talked about
+together.*
+
+Every one of them has a page. The page lists what the store believes now, what is planned, and what it believed
+before a later line changed it, and each fact shows the line that it came from.
+
+![The page of Captain Varga, with the facts that the store believes now and the line behind each one.](../pictures/a_page_of_a_memory_store.png)
+
+You can ask the store yourself, with the same tools that an agent calls.
+
+![A search in the store for "Why does the ship not refuel at Tern Depot?", and the lines that it found.](../pictures/a_search_in_a_memory_store.png)
+
+And you can see what the store did for an agent. The Recall view has every message an agent got, whether the store
+judged that the message needed memory at all, and the exact lines that went into the prompt. A limerick about a
+teapot got nothing. A question about a pirate got five lines.
+
+![The Recall view for one question of an agent: the reading of the gate, and the five lines that the agent got.](../pictures/what_a_memory_store_gave_an_agent.png)
+
+Every change to a store is a commit, by an agent, by a pass or by you, and you can put the store back to before any
+of them. The engine is a part of Shellfiend and needs nothing but Python and numpy.
+
 ## And more
 
 - **Ask about the memory.** If you ask "What do the notes say about the release key?", the Demiurge looks through
   the stores and answers. "Make one HTML file out of all the memory" gets an agent that reads every store, page by
   page.
-- **Memory stores** are notes that Git keeps, a folder of markdown files, or an associative memory. You attach a
-  store to one agent or to many, as read only or as read and write.
+- **Memory stores** come in two more kinds: notes that Git keeps, and a folder of markdown files such as your
+  Obsidian vault. You attach a store to one agent or to many, as read only or as read and write.
 - **A browser for each agent,** which you can watch and drive on the browser wall.
 - **The files of a workcell** come with a file manager and a shell, which you open from the card of the workcell,
   from its machine or from the map. Markdown and HTML files show as pages.

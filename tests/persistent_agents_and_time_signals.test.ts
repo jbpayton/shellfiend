@@ -47,6 +47,8 @@ before(async () => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
+      // The Demiurge asks an endpoint for its models when it looks for an embeddings model. This one has none.
+      if (request.method === "GET") { response.writeHead(404); response.end(); return; }
       const body = JSON.parse(Buffer.concat(chunks).toString()) as { messages: { role: string; content: string }[]; tools?: unknown[] };
       response.writeHead(200, { "Content-Type": "application/json" });
       if (!body.tools?.length) {
@@ -108,7 +110,7 @@ test("a persistent agent rests when its work is done, and a signal starts it aga
   const plan = await planSpawn({ goal: "anything", network: "none", stays: true });
   assert.equal(plan.stays, true);
   // One persistent agent gets a memory store of its own, when the engine for such stores is on this computer.
-  assert.ok(plan.no_own_memory ? /not installed|did not start/.test(plan.no_own_memory) : plan.memory_stores.some((store) => store.is_new && /^Memory of the persistent agent/.test(store.name)), "the plan shows the new store, or says why there is none");
+  assert.ok(plan.no_own_memory ? /Python|did not start|embeddings model/.test(plan.no_own_memory) : plan.memory_stores.some((store) => store.is_new && /^Memory of the persistent agent/.test(store.name)), "the plan shows the new store, or says why there is none");
   const without = await planSpawn({ goal: "anything", network: "none", stays: true, own_memory: false });
   assert.deepEqual([without.no_own_memory, without.memory_stores.filter((store) => store.is_new)], ["", []], "the user can say that it gets none");
   assert.deepEqual((await planSpawn({ goal: "anything", network: "none" })).memory_stores.filter((store) => store.is_new), [], "a task agent gets none by itself");

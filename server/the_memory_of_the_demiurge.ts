@@ -144,7 +144,7 @@ export async function whatTheDemiurgeRemembers(sentence: string): Promise<string
         if (others.length) parts.push(markedAsData(`the memory store "${store.name}", from notes that agents wrote`, fit(others.map(noteLine).join("\n"), store.name)));
         if (!notes.length) parts.push(`Your memory store "${store.name}" holds no notes yet.`);
       } else if (store.kind === "associative") {
-        const { text } = await askTheMemoryService<{ text: string }>("POST", `/stores/${store.store}/prefetch`, { query: sentence.slice(0, 6000), session_id: "demiurge" }, 20);
+        const { text } = await askTheMemoryService<{ text: string }>("prefetch", { store: store.store, query: sentence.slice(0, 6000), session_id: "demiurge" }, 120);
         if (text?.trim()) parts.push(markedAsData(`your memory store "${store.name}"`, fit(text.trim().replace(/^Sophia memory — /, ""), store.name)));
       } else {
         let text = "";
@@ -184,7 +184,7 @@ async function keepNow(sentence: string, earlierSentences: string[]): Promise<vo
   for (const store of stores.filter((one) => one.kind === "associative")) {
     try {
       const n = (get<{ n: number }>("demiurge", `kept_in:${store.store}`)?.n ?? -1) + 1;
-      await askTheMemoryService("POST", `/stores/${store.store}/capture`, { session_id: "demiurge", agent_name: "the Demiurge", messages: [{ seq: n, role: "user", content: sentence, timestamp: new Date().toISOString() }] }, 300);
+      await askTheMemoryService("capture", { store: store.store, session_id: "demiurge", agent_name: "the Demiurge", messages: [{ seq: n, role: "user", content: sentence, timestamp: new Date().toISOString() }] }, 300);
       put("demiurge", `kept_in:${store.store}`, { n });
       const record = memoryStores.get(store.store);
       if (record) checkpointSoon(record.id, undefined, { other: "what the user said to the Demiurge" });

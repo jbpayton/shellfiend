@@ -9,7 +9,7 @@ import { registerExtensionCapabilities, restoreInstalledExtensions } from "./ext
 import { registerSkillCapabilities } from "./the_library_of_personas_and_skills.ts";
 import { registerBrowserCapability } from "./browser.ts";
 import { registerCapabilityForAskingTheUser } from "./a_workcell_asks_for_the_user.ts";
-import { registerCapabilitiesForMemoryStores, startCapturingForMemoryStores } from "./memory_stores.ts";
+import { registerCapabilitiesForMemoryStores, startCapturingForMemoryStores, watchTheClockForTheDailyPasses } from "./memory_stores.ts";
 import { registerCapabilitiesForLookingIntoMemoryStores } from "./looking_into_memory_stores.ts";
 import { startChannel } from "./channel.ts";
 import { registerCapabilitiesForChannels, startGateways } from "./channels_for_agents_people_and_gateways.ts";
@@ -41,6 +41,7 @@ registerCapabilitiesForMemoryStores();
 registerCapabilitiesForLookingIntoMemoryStores();
 registerCapabilitiesForChannels();
 startCapturingForMemoryStores();
+watchTheClockForTheDailyPasses();
 const tooOld = await dockerThatIsTooOld();
 if (tooOld) {
   console.error(`Shellfiend needs Docker ${OLDEST_DOCKER} or later. This computer has Docker ${tooOld}.\nWith an older Docker, a machine can get past its network boundary: its network has a gateway to this computer, and its resolver can send questions out. Install a later Docker, and start Shellfiend again.`);

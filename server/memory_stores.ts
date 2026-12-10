@@ -29,6 +29,7 @@ import { onLive } from "./live.ts";
 import { registerCapability, requireString } from "./broker.ts";
 import { checkScope, createScope, listScopes, removeScope, scopeInWords, USER_SCOPE, type Writer } from "./memory.ts";
 import { MEMORY_STORES_DIR, askTheMemoryService, associativeMemoryIsAvailable } from "./the_service_for_associative_memory.ts";
+import { endpointsToSelect, modelsForANewStore } from "./the_models_of_a_memory_store.ts";
 import type { Cell, GateLevel, MemoryStore, MemoryStoreAttachment } from "./types.ts";
 
 const run = promisify(execFile);
@@ -65,6 +66,8 @@ export interface MemoryStoreView {
   /** What it holds, in words, where that is known without asking the service. */
   holds: string;
   can_capture: boolean; can_inject: boolean; can_be_removed: boolean;
+  /** For an associative store: the time of day of its daily consolidation pass, or "" when no pass starts by itself. */
+  consolidates_at?: string;
   attached: { cell_id: string; cell_name: string; state: Cell["state"]; tools: MemoryStoreAttachment["tools"]; captures: boolean; injects: boolean }[];
 }
 
@@ -99,7 +102,7 @@ function viewOfStore(store: MemoryStore): MemoryStoreView {
   return { id: store.id, kind: store.kind, kind_name: KIND_NAME[store.kind], name: store.name,
     in_words: associative ? "Keeps what was said and done. Finds the lines that relate to a question." : `The markdown files in ${store.folder}.`,
     created_at: store.created_at, created_by: store.created_by, folder: store.folder, holds: lastKnown.get(store.id) ?? store.holds ?? "",
-    can_capture: associative, can_inject: associative, can_be_removed: true, attached };
+    can_capture: associative, can_inject: associative, can_be_removed: true, attached, ...(associative ? { consolidates_at: consolidatesAt(store) ?? "" } : {}) };
 }
 
 export function listMemoryStores(): MemoryStoreView[] {
@@ -148,7 +151,7 @@ function inTurn<T>(storeId: string, work: () => Promise<T>): Promise<T> {
 /** Commit what changed since the last commit. Answers null when nothing changed. Call it inside the store's turn. */
 async function commitWhatChanged(store: MemoryStore, subject: string, author?: Writer, body = ""): Promise<string | null> {
   const place = placeOf(store);
-  if (store.kind === "associative") await askTheMemoryService("POST", `/stores/${store.id}/write-as-text`, {}, 600);
+  if (store.kind === "associative") await askTheMemoryService("write_as_text", { store: store.id }, 600);
   await git(place, ["add", "-A"]);
   if (!(await git(place, ["status", "--porcelain"])).trim()) return null;
   const message = [subject, "", body, ...(author && author !== "user" ? [`Workcell: ${author.id}`] : [])].join("\n").trimEnd();
@@ -230,7 +233,7 @@ export async function changeOfStore(storeId: string, commitId: string) {
     if (!path) continue;
     const table = /^in-git\/tables\/([^/]+)\/\d+\.jsonl$/.exec(path)?.[1];
     if (table) { const sum = tables.get(table) ?? { added: 0, removed: 0 }; sum.added += Number(added) || 0; sum.removed += Number(removed) || 0; tables.set(table, sum); }
-    else if (path === "config.yaml") settings = true;
+    else if (path === "settings.json" || path === "config.yaml") settings = true;
     else if (store.kind === "folder_of_markdown_files") files.push({ file: path, added: Number(added) || 0, removed: Number(removed) || 0 });
   }
   return { commit, time, by, summary, settings_changed: settings, files,
@@ -250,7 +253,7 @@ export function putStoreBack(storeId: string, commitId: string, after: boolean, 
     try {
       await git(place, ["rm", "-r", "-f", "-q", "--ignore-unmatch", "--", "."]);
       await git(place, ["checkout", target, "--", "."]);
-      if (store.kind === "associative") await askTheMemoryService("POST", `/stores/${store.id}/read-from-text`, {}, 1800);
+      if (store.kind === "associative") await askTheMemoryService("read_from_text", { store: store.id }, 1800);
     } catch (error) {
       await git(place, ["reset", "-q", "--hard", "HEAD"]).catch(() => {});
       throw error;
@@ -278,9 +281,14 @@ function checkName(name: unknown): string {
   return text;
 }
 
-/** The settings a new associative store starts with on this computer: which models it uses, and where they are. */
-function settingsForNewStores(): Record<string, unknown> {
-  try { return JSON.parse(process.env.SHELLFIEND_ASSOCIATIVE_MEMORY_SETTINGS || "{}"); } catch { return {}; }
+/**
+ * The settings that a new associative store starts with: which model endpoints of the Demiurge it uses. The environment
+ * variable can give other values (a test gives the name of the embeddings model there).
+ */
+async function settingsForNewStores(): Promise<Record<string, unknown>> {
+  let given: Record<string, unknown> = {};
+  try { given = JSON.parse(process.env.SHELLFIEND_ASSOCIATIVE_MEMORY_SETTINGS || "{}"); } catch { /* not JSON: the defaults hold */ }
+  return { ...(await modelsForANewStore(given)), ...given };
 }
 
 /** What a request for a new store must say, checked without making anything. */
@@ -315,7 +323,7 @@ export async function createMemoryStore(asked: { kind?: unknown; name?: unknown;
   const store: MemoryStore = { id: newId("ms"), kind: checked.kind, name: checked.name, created_at: now(), created_by: by === "user" ? "the user" : by.name, ...(checked.folder ? { folder: checked.folder } : {}) };
   const place = placeOf(store);
   if (store.kind === "associative") {
-    const made = await askTheMemoryService("POST", `/stores/${store.id}/create`, { settings: settingsForNewStores() }, 120);
+    const made = await askTheMemoryService("create", { store: store.id, settings: await settingsForNewStores() }, 120);
     nowHolds(store, inWordsOfCounts(made.counts ?? {}));
     // The database is not kept in Git. The text of it in in-git/ is, and the settings and the images are.
     writeFileSync(join(place.dir, ".gitignore"), "plugin-data/sophia/*\n!plugin-data/sophia/images/\nin-git/.written-at\nin-git.new/\n");
@@ -362,7 +370,7 @@ export async function removeMemoryStore(storeId: string): Promise<{ removed: str
   for (const cell of cells.all()) if (attachmentsOf(cell).some((a) => a.store === store.id)) detachStore(cell.id, store.id);
   clearTimeout(waiting.get(store.id)?.timer);
   waiting.delete(store.id);
-  if (store.kind === "associative") await askTheMemoryService("POST", `/stores/${store.id}/close`, {}).catch(() => {});
+  if (store.kind === "associative") await askTheMemoryService("close", { store: store.id }).catch(() => {});
   const from = join(MEMORY_STORES_DIR, store.id), to = join(MEMORY_STORES_DIR, ".removed", `${store.id}-${Date.now()}`);
   let keptAt: string | null = null;
   if (existsSync(from)) { mkdirSync(dirname(to), { recursive: true }); renameSync(from, to); keptAt = to; }
@@ -488,7 +496,7 @@ const ENGINE_TOOL: Record<string, string> = Object.fromEntries(["recall", "assoc
 const WRITES = new Set(["remember", "ingest", "correct", "thought"]);
 
 async function countsOf(store: MemoryStore): Promise<any> {
-  const status = await askTheMemoryService("GET", `/stores/${store.id}/status`);
+  const status = await askTheMemoryService("status", { store: store.id });
   nowHolds(store, inWordsOfCounts(status.counts ?? {}));
   return status;
 }
@@ -498,7 +506,7 @@ export async function useToolOfStore(storeId: string, tool: string, args: Record
   const store = findStore(storeId);
   if (store.kind !== "associative") throw new Error(`"${store.name}" is not an associative memory store`);
   if (!ENGINE_TOOL[tool]) throw new Error(`there is no tool "${tool}"; the tools are ${Object.keys(ENGINE_TOOL).join(", ")}`);
-  const { result } = await askTheMemoryService("POST", `/stores/${store.id}/tool`, { name: ENGINE_TOOL[tool], arguments: args }, 180);
+  const { result } = await askTheMemoryService("tool", { store: store.id, name: ENGINE_TOOL[tool], arguments: args }, 180);
   if (result && typeof result === "object" && typeof result.error === "string") throw new Error(result.error);
   if (WRITES.has(tool)) {
     if (by === "user") await checkpointNow(store.id, by, `The user used the tool ${tool}`).catch(() => null);
@@ -524,7 +532,7 @@ export async function visualizerOfStore(storeId: string, method: "GET" | "POST",
   const store = findStore(storeId);
   if (store.kind !== "associative") throw new Error("only an associative store has this view");
   if (!/^[\w./:%@ +~-]{1,400}$/.test(path) || path.includes("..")) throw new Error("that is not a path of the view");
-  const answer = await askTheMemoryService(method, `/stores/${store.id}/view/${path.split("/").map(encodeURIComponent).join("/")}${query ? `?${query}` : ""}`, method === "POST" ? body : undefined, 120);
+  const answer = await askTheMemoryService("view", { store: store.id, method, route: path, query: Object.fromEntries(new URLSearchParams(query)), body: method === "POST" && body && typeof body === "object" ? body : {}, sleeps_at: consolidatesAt(store) ?? "" }, 120);
   if (method === "POST") checkpointSoon(store.id, "user", { other: `changed in the view (${path.split("/")[0]})` }, 2);
   return answer;
 }
@@ -533,29 +541,64 @@ export async function settingsOfStore(storeId: string, values?: Record<string, u
   const store = findStore(storeId);
   if (store.kind !== "associative") throw new Error("only an associative store has settings");
   if (values) {
-    await askTheMemoryService("POST", `/stores/${store.id}/settings`, { values }, 120);
+    await askTheMemoryService("save_settings", { store: store.id, values }, 120);
     await checkpointNow(store.id, "user", `The user changed the settings: ${Object.keys(values).join(", ")}`.slice(0, 300)).catch(() => null);
     emit("memory_store.settings_changed", `The user changed the settings of the memory store "${store.name}": ${Object.keys(values).join(", ")}`.slice(0, 300), {}, { store: store.id, keys: Object.keys(values) });
   }
-  const answer = await askTheMemoryService<{ fields?: Record<string, unknown>[] }>("GET", `/stores/${store.id}/settings`);
-  return { ...answer, fields: (answer.fields ?? []).map((field) => ({ ...field, label: inTheWordsOfShellfiend(field.label), description: inTheWordsOfShellfiend(field.description) })) };
+  const answer = await askTheMemoryService<{ fields?: Record<string, any>[] }>("settings", { store: store.id });
+  // A setting that names a model endpoint is a list to select from: the endpoints that the user configured.
+  return { ...answer, fields: (answer.fields ?? []).map((field) => field.endpoints ? { ...field, kind: "select", options: endpointsToSelect(field.endpoints === "embeddings") } : field) };
 }
 
-// The engine writes its settings for one agent that sleeps at night. Here a store is a thing that many workcells use,
-// and the pass that the engine calls the night starts when the user starts it. Only the names change; the keys do not.
-const WORDS_OF_THE_ENGINE: [RegExp, string][] = [
-  [/^Night model\b/, "Model for consolidation"], [/^Night server\b/, "Consolidation server"], [/^Night waits for$/, "A consolidation pass waits for"],
-  [/^Night judge$/, "Judge of a consolidation pass"], [/^Night parallel$/, "Calls of a consolidation pass at one time"],
-  [/^Sleep call timeout$/, "Time limit of a consolidation call"], [/^Sleep max wait s$/, "Longest wait of a consolidation pass (seconds)"],
-  [/^Sleep poll s$/, "Time between checks while a consolidation pass waits (seconds)"], [/^Sleep session windows$/, "Session windows of a consolidation pass"],
-  [/, day and night\b/g, ", at all times"], [/\bnight tuning\b/g, "consolidation tuning"], [/\beach night call\b/g, "each call of a consolidation pass"],
-  [/\ba waiting night\b/g, "a consolidation pass that waits"], [/\bthe night's\b/g, "the consolidation pass's"], [/\b[Tt]he night model('s)?\b/g, "the model for consolidation$1"],
-  [/\bNight model\b/g, "Model for consolidation"], [/\bnight model\b/g, "model for consolidation"], [/\bat night\b/g, "in a consolidation pass"],
-  [/\b(the|a) night\b/g, "$1 consolidation pass"], [/\bHow Sophia decides\b/g, "How the store decides"], [/\bSophia's\b/g, "the store's"], [/\bSophia\b/g, "the store"],
-];
-function inTheWordsOfShellfiend(text: unknown): unknown {
-  if (typeof text !== "string") return text;
-  return WORDS_OF_THE_ENGINE.reduce((now, [from, to]) => now.replace(from, to), text);
+
+// ---- the daily consolidation pass -------------------------------------------------------------------------------------
+// An associative store sorts what it got each day: at a time of day that is a setting of the store, the Demiurge starts
+// a consolidation pass by itself. A store with no lines that wait is left alone. The calls of the pass wait in the
+// line of requests behind the work of the agents and the user. The pass starts when the clock gets to the time while
+// the Demiurge runs: a day on which the Demiurge did not run at that time has no pass.
+
+export const CONSOLIDATES_AT_FOR_A_NEW_STORE = "03:00";
+/** The time of day at which the Demiurge starts a pass for this store, or null when the user turned that off. */
+export function consolidatesAt(store: MemoryStore): string | null {
+  if (store.kind !== "associative") return null;
+  return store.consolidates_at === undefined ? CONSOLIDATES_AT_FOR_A_NEW_STORE : store.consolidates_at || null;
+}
+/** Set the time of the daily pass of a store ("03:00"), or turn it off (""). */
+export function setConsolidatesAt(storeId: string, at: unknown): MemoryStoreView {
+  const store = findStore(storeId);
+  if (store.kind !== "associative") throw new Error("only an associative store has a consolidation pass");
+  const text = String(at ?? "").trim();
+  const found = /^(\d{1,2}):(\d{2})$/.exec(text);
+  if (text && (!found || Number(found[1]) > 23 || Number(found[2]) > 59)) throw new Error(`"${text}" is not a time of day. Give it as hours and minutes, for example 03:00`);
+  store.consolidates_at = found ? `${found[1].padStart(2, "0")}:${found[2]}` : "";
+  memoryStores.save(store);
+  emit("memory_store.daily_pass_set", store.consolidates_at ? `The memory store "${store.name}" gets a consolidation pass each day at ${store.consolidates_at}` : `The memory store "${store.name}" gets no consolidation pass by itself`, {}, { store: store.id, at: store.consolidates_at });
+  announceChange("memory_store", store.id);
+  return viewOfStore(store);
+}
+const twoDigits = (n: number): string => String(n).padStart(2, "0");
+/** Start the pass of each store whose time came. `at` is the moment to look at (a test gives one). */
+export async function startTheDailyPasses(at = new Date()): Promise<string[]> {
+  const day = `${at.getFullYear()}-${twoDigits(at.getMonth() + 1)}-${twoDigits(at.getDate())}`, time = `${twoDigits(at.getHours())}:${twoDigits(at.getMinutes())}`;
+  const started: string[] = [];
+  for (const store of memoryStores.all()) {
+    if (consolidatesAt(store) !== time || store.looked_at_for_the_daily_pass === day) continue;
+    store.looked_at_for_the_daily_pass = day;
+    memoryStores.save(store);
+    try {
+      const status = await askTheMemoryService("status", { store: store.id });
+      if (status.consolidation?.running || !status.short_term_windows) continue;
+      await consolidateStore(store.id);
+      started.push(store.id);
+    } catch (error) {
+      emit("memory_store.daily_pass_failed", `The daily consolidation pass of the memory store "${store.name}" did not start: ${String((error as Error).message).slice(0, 200)}`, {}, { store: store.id });
+    }
+  }
+  return started;
+}
+/** Look at the clock two times in each minute, so that no minute is missed. */
+export function watchTheClockForTheDailyPasses(): void {
+  setInterval(() => { if (associativeMemoryIsAvailable().available && memoryStores.all().some((store) => consolidatesAt(store))) void startTheDailyPasses().catch(() => {}); }, 30_000).unref();
 }
 
 /** Start the engine's consolidation pass: it reads the lines that wait, and makes facts, entities and task records from them. It uses the store's larger model and can take minutes. */
@@ -563,12 +606,12 @@ export async function consolidateStore(storeId: string): Promise<{ started: true
   const store = findStore(storeId);
   if (store.kind !== "associative") throw new Error("only an associative store has a consolidation pass");
   await checkpointNow(store.id, undefined, "What the store held before the consolidation pass").catch(() => null);
-  await askTheMemoryService("POST", `/stores/${store.id}/consolidate`, {});
+  await askTheMemoryService("consolidate", { store: store.id });
   emit("memory_store.consolidation_started", `The consolidation pass of the memory store "${store.name}" started`, {}, { store: store.id });
   announceChange("memory_store", store.id);
   const watch = setInterval(async () => {
     try {
-      const status = await askTheMemoryService("GET", `/stores/${store.id}/status`);
+      const status = await askTheMemoryService("status", { store: store.id });
       if (status.consolidation?.running) return;
       clearInterval(watch);
       nowHolds(store, inWordsOfCounts(status.counts ?? {}));
@@ -787,7 +830,7 @@ export async function captureWhatIsNew(cellId: string): Promise<Record<string, n
     const places = [...(request >= 0 ? [request] : []), ...Array.from({ length: transcript.length - start }, (_, i) => start + i).filter((n) => kept(transcript[n]))];
     const fresh = places.filter((n) => n >= first).length;
     try {
-      if (fresh) await askTheMemoryService("POST", `/stores/${store.id}/capture`, { session_id: cell.id, agent_name: cell.name, messages: places.map(shaped) }, 300);
+      if (fresh) await askTheMemoryService("capture", { store: store.id, session_id: cell.id, agent_name: cell.name, messages: places.map(shaped) }, 300);
       put("memory_capture_place", key, { n: transcript.length - 1 });
       if (fresh) { sent[store.id] = fresh; checkpointSoon(store.id, cell, { captured: fresh }); }
     } catch (error) {
@@ -810,7 +853,7 @@ export async function linesFromItsStores(cell: Cell, message: string): Promise<s
     const store = memoryStores.get(a.store);
     if (!a.injects || !store || store.kind !== "associative") continue;
     try {
-      const { text } = await askTheMemoryService<{ text: string }>("POST", `/stores/${store.id}/prefetch`, { query: message.slice(0, 6000), session_id: cell.id }, 20);
+      const { text } = await askTheMemoryService<{ text: string }>("prefetch", { store: store.id, query: message.slice(0, 6000), session_id: cell.id }, 120);
       // The engine's own heading names the product it was written for. Here the store has a name of its own.
       if (text?.trim()) parts.push(text.trim().replace(/^Sophia memory — /, `From the memory store "${store.name}": `));
     } catch (error) {

@@ -120,11 +120,11 @@ True as of 2026-11-26, with all five stages and the memory stores built: every r
   - The list: each store with its kind, what it holds, the workcells it is attached to, and what it does with no
     tool call ("keeps the work of 1", "gives related lines to 1"). "New memory store" opens a form with the three
     kinds; an associative store was made from it.
-  - The page of an associative store: Contents is the visualizer of the hermes-sophia engine in a frame (Overview,
+  - The page of an associative store: Contents is the view of the store in a frame, from `memory_service/visualizer` since 2026-12-10 (Overview,
     Graph, Pages, Recall, Settings were each opened; the Graph and Pages views were looked at again after a
     consolidation pass gave 2 facts and 1 entity). Search ("Find related lines" and "Follow connections", and a
     box to keep a line), Workcells (attach, the level of the tools, the two switches), History (each change with
-    its author) and Maintenance (start a consolidation pass) were opened. Pressed on a store made for that
+    its author) and Maintenance (start a consolidation pass) were opened. On 2026-12-10, after the engine moved into Shellfiend, each view was opened again in a test browser on a store with 88 facts, a page was opened, and a search was run. The switch and the time of the daily pass on Maintenance were looked at and not clicked. Pressed on a store made for that
     purpose: Attach, "Put it in the store", "Find related lines", "To before this" and "To after this" with their
     confirmation (0 lines, then 1 line again), Detach, "Change the name", and Remove with its confirmation. The
     same page was looked at in the light theme.

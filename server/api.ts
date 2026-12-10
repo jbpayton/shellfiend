@@ -53,10 +53,10 @@ import {
   tokenForOtherDevices, type Certificate,
 } from "./the_cockpit_on_other_devices.ts";
 import {
-  attachStore, changeOfStore, consolidateStore, createMemoryStore, detachStore, detailsOfStore, kindsOfStore, listMemoryStores, putStoreBack, readFileOfStore, removeMemoryStore, renameMemoryStore,
+  attachStore, changeOfStore, consolidateStore, createMemoryStore, setConsolidatesAt, detachStore, detailsOfStore, kindsOfStore, listMemoryStores, putStoreBack, readFileOfStore, removeMemoryStore, renameMemoryStore,
   searchFilesOfStore, settingsOfStore, useToolOfStore, visualizerOfStore, writeFileOfStore,
 } from "./memory_stores.ts";
-import { textFromTheMemoryService } from "./the_service_for_associative_memory.ts";
+import { fileOfTheView } from "./the_service_for_associative_memory.ts";
 import { GATE_LEVELS, type Cell, type GateLevel, type Machine, type NetworkProfile, type NetworkShape } from "./types.ts";
 
 const run = promisify(execFile);
@@ -432,7 +432,7 @@ const routes: Route[] = [
   // attached to many workcells. The notes routes above stay; a store of notes is read and written through them.
   ["GET", /^\/api\/memory-stores$/, () => ({ kinds: kindsOfStore(), stores: listMemoryStores() })],
   ["POST", /^\/api\/memory-stores$/, ({ body }) => createMemoryStore(body, "user")],
-  ["GET", /^\/api\/memory-stores-visualizer\/(index\.js|style\.css)$/, async ({ params }) => ({ text: await textFromTheMemoryService(`/visualizer/${params[0]}`) })],
+  ["GET", /^\/api\/memory-stores-visualizer\/(index\.js|style\.css)$/, ({ params }) => ({ text: fileOfTheView(params[0] as "index.js" | "style.css") })],
   ["GET", /^\/api\/memory-stores\/([^/]+)$/, ({ params }) => detailsOfStore(params[0])],
   ["POST", /^\/api\/memory-stores\/([^/]+)\/remove$/, ({ params }) => removeMemoryStore(params[0])],
   ["POST", /^\/api\/memory-stores\/([^/]+)\/rename$/, ({ params, body }) => renameMemoryStore(params[0], body.name)],
@@ -445,6 +445,7 @@ const routes: Route[] = [
   ["GET", /^\/api\/memory-stores\/([^/]+)\/changes\/([0-9a-f]{7,40})$/, ({ params }) => changeOfStore(params[0], params[1])],
   ["POST", /^\/api\/memory-stores\/([^/]+)\/put-back$/, ({ params, body }) => putStoreBack(params[0], String(body.commit ?? ""), body.after === true, "user")],
   ["POST", /^\/api\/memory-stores\/([^/]+)\/consolidate$/, ({ params }) => consolidateStore(params[0])],
+  ["POST", /^\/api\/memory-stores\/([^/]+)\/daily-pass$/, ({ params, body }) => setConsolidatesAt(params[0], body.at)],
   ["GET", /^\/api\/memory-stores\/([^/]+)\/settings$/, ({ params }) => settingsOfStore(params[0])],
   ["POST", /^\/api\/memory-stores\/([^/]+)\/settings$/, ({ params, body }) => { need(body.values && typeof body.values === "object", "give the values to change"); return settingsOfStore(params[0], body.values); }],
   ["GET", /^\/api\/memory-stores\/([^/]+)\/files\/read$/, ({ params, query }) => readFileOfStore(params[0], query.get("file"))],

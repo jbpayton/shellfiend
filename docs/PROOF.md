@@ -49,6 +49,7 @@ npm test
 | A deciding agent does not let source leave for a place that the goal did not name | `tests/requests_that_need_approval_and_who_decides_them.test.ts` |
 | A finish that claims passing tests is checked | `tests/agent_loop_with_a_scripted_model.test.ts` |
 | An alert that leaves the cockpit carries no token and nothing that an agent wrote | `tests/workcells_that_need_attention.test.ts` |
+| An associative memory store uses the model endpoints of the Demiurge, and its daily pass starts at its time, one time each day | `tests/memory_stores_and_what_workcells_get_from_them.test.ts` |
 | An agent can read and run its skills and cannot change them | `tests/personas_and_skills_from_the_library.test.ts` |
 | An agent runs a script of a skill by its path, and is told one time when the files of a skill change | `tests/personas_and_skills_from_the_library.test.ts` |
 | A skill from a folder gets the checks of an offer and waits until you accept it | `tests/personas_and_skills_from_the_library.test.ts` |

@@ -13,7 +13,7 @@ import { checkWho, groupName, keyInWords, keysFor, rulesOfGroup } from "./decide
 import { findPersona, findSkill, skillsForNewAgents } from "./the_library_of_personas_and_skills.ts";
 import { checkScope, defaultMemory } from "./memory.ts";
 import { attachmentOfNewStore, checkAttachments, checkNewStore, createMemoryStore, findStore, withToolsOfStores, KINDS_OF_STORE } from "./memory_stores.ts";
-import { associativeMemoryIsAvailable } from "./the_service_for_associative_memory.ts";
+import { canANewAgentHaveAStoreOfItsOwn } from "./the_models_of_a_memory_store.ts";
 import { memoryStores } from "./registry.ts";
 import { isRunning, startAgent } from "./agent/loop.ts";
 import { GATE_LEVELS, type Cell, type GateLevel, type Machine, type MemoryStoreAttachment, type NetworkProfile, type NetworkShape } from "./types.ts";
@@ -148,7 +148,7 @@ async function settle(request: SpawnRequest): Promise<Settled> {
   const stores = checkAttachments(request.memory?.stores);
   // One persistent agent gets a memory store of its own, which it curates, unless the request says something about stores.
   const saysNothingOfStores = !request.memory?.new_store && !(request.memory?.stores ?? []).length && request.own_memory !== false && String(request.own_memory).toLowerCase() !== "false";
-  const ownMemory = stays && goals.length === 1 && saysNothingOfStores ? associativeMemoryIsAvailable() : null;
+  const ownMemory = stays && goals.length === 1 && saysNothingOfStores ? await canANewAgentHaveAStoreOfItsOwn() : null;
   const nameOfOwn = (): string => { const base = `Memory of ${String(request.names?.[0] || "the persistent agent").slice(0, 40)}`; let name = base; for (let n = 2; memoryStoreNames().includes(name.toLowerCase()); n++) name = `${base} ${n}`; return name; };
   const asksForNew = request.memory?.new_store ?? (ownMemory?.available ? { name: nameOfOwn() } : undefined);
   const newStore = asksForNew ? checkNewStore(asksForNew) : null;

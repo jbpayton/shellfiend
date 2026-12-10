@@ -170,9 +170,10 @@ The rest are the broker's own records, changed directly and written to the event
 | `GET /memory-stores/:id/changes/:commit` | | one change with its patch |
 | `POST /memory-stores/:id/put-back` | `{commit, after?}` | puts the store back to how it was before that change, or with `after: true` immediately after it, as a new change |
 | `POST /memory-stores/:id/consolidate` | | associative only: starts one consolidation pass; answers at once |
-| `GET`, `POST /memory-stores/:id/settings` | `{values}` for the change | associative only: the settings of this store |
+| `POST /memory-stores/:id/daily-pass` | `{at}` | associative only: the time of day of the daily consolidation pass (`"03:00"`), or `""` for none. A store in `GET /memory-stores` has it as `consolidates_at` |
+| `GET`, `POST /memory-stores/:id/settings` | `{values}` for the change | associative only: the settings of this store. A setting that names a model has the model endpoints as `options` |
 | `GET /memory-stores/:id/files/read?file=`, `…/files/search?text=`, `POST …/files/write` | `{file, text}` | folder only |
-| `GET`, `POST /memory-stores/:id/view/<path>` | | associative only: the data routes of the engine's visualizer. `GET /memory-stores-visualizer/index.js` and `style.css` give its files |
+| `GET`, `POST /memory-stores/:id/view/<path>` | | associative only: the data of the view of the store. `GET /memory-stores-visualizer/index.js` and `style.css` give the files of the view |
 | `POST /extensions/:id/review` | | starts the test run and review again; answers at once, progress arrives as events |
 | `POST /extensions/:id/install` | `{gates?, grant_to_existing_cells?, despite_rejection?, note?}` | refused if not reviewed, if the files changed since the review, or if the reviewer rejected it and `despite_rejection` is not `true` |
 | `POST /extensions/:id/reject` | `{note?}` | |

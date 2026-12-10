@@ -7,8 +7,9 @@ RUN npm ci
 COPY ui/ ./
 RUN npm run build
 
+# Python and numpy are for the engine of the associative memory stores (memory_service/).
 FROM node:24-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates tar openssl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates tar openssl python3 python3-numpy && rm -rf /var/lib/apt/lists/*
 COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
 WORKDIR /shellfiend
 COPY package.json package-lock.json ./

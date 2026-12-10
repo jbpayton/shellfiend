@@ -391,3 +391,72 @@ export async function chatJson(model: ModelConfig, messages: ChatMessage[], opti
   }
   return object;
 }
+
+// ---- two more kinds of request, for the memory stores -----------------------------------------------------------------------
+// An associative memory store needs vectors for its lines, and answers of one token with the probability of each
+// possible answer. Both go to an endpoint that the user configured, with its address, its key and its headers.
+
+async function postTo(model: ModelConfig, url: string, body: unknown, signal?: AbortSignal): Promise<any> {
+  let response: Response;
+  try { response = await fetch(url, { method: "POST", headers: headersFor(model), body: JSON.stringify(body), signal, dispatcher: patient }) as unknown as Response; }
+  catch (error) { throw new ModelCallError(`The Demiurge cannot connect to the model endpoint "${model.id}" at ${url}: ${(error as any)?.cause?.message || (error as Error).message}`, 0, ""); }
+  const text = await response.text();
+  if (!response.ok) throw new ModelCallError(`The model endpoint "${model.id}" refused the request with status ${response.status}: ${text.slice(0, 300)}`, response.status, text);
+  try { return JSON.parse(text); } catch { throw new ModelCallError(`The model endpoint "${model.id}" gave an answer that is not JSON: ${text.slice(0, 200)}`, response.status, text); }
+}
+/** The address of a different service at the server of an endpoint in the OpenAI format: "/embeddings", "/models". */
+export const addressAtTheServerOf = (model: ModelConfig, service: string): string => addressOf({ ...model, provider: "openai_compatible" }).replace(/\/chat\/completions$/, service);
+
+/**
+ * One vector for each text, from the embeddings model `name` at the server of this endpoint. These requests are
+ * small and go to a different model than the one that writes, so they do not wait in the line of requests.
+ */
+export async function embeddingsFrom(model: ModelConfig, name: string, texts: string[], signal?: AbortSignal): Promise<number[][]> {
+  if (model.provider === "anthropic") throw new Error(`The model endpoint "${model.id}" has the Anthropic format, which has no embeddings. Select an endpoint in the OpenAI format whose server has an embeddings model.`);
+  const answer = await postTo(model, addressAtTheServerOf(model, "/embeddings"), { model: name, input: texts }, signal);
+  const rows = [...(answer?.data ?? [])].sort((a: any, b: any) => (a.index ?? 0) - (b.index ?? 0)).map((row: any) => row.embedding);
+  if (rows.length !== texts.length || rows.some((row) => !Array.isArray(row))) throw new Error(`The embeddings model "${name}" at the endpoint "${model.id}" gave ${rows.length} vectors for ${texts.length} texts.`);
+  return rows;
+}
+/** The names of the models that the server of an endpoint in the OpenAI format says it has. Empty when it does not say. */
+export async function modelsAtTheServerOf(model: ModelConfig): Promise<string[]> {
+  if (model.provider === "anthropic") return [];
+  try {
+    const response = await fetch(addressAtTheServerOf(model, "/models"), { headers: headersFor(model), signal: AbortSignal.timeout(5000) });
+    const listed = (await response.json() as any)?.data;
+    return Array.isArray(listed) ? listed.map((one: any) => String(one?.id ?? "")).filter(Boolean) : [];
+  } catch { return []; }
+}
+
+/** For each endpoint, the form of the one-letter question that it answered: 0 with reasoning turned off, 1 as the endpoint is set, 2 only the plain way. */
+const formThatWorks = new Map<string, number>();
+/**
+ * The possible first tokens of the answer to a prompt, each with the logarithm of its probability, most probable
+ * first. The answer is one letter, so the model is asked not to reason first: the settings of the endpoint for
+ * reasoning are left out of this one request. An endpoint that refuses that is asked as it is set. An endpoint that
+ * gives no probabilities gives its one answer, with the probability 1.
+ */
+export async function firstTokenFrom(model: ModelConfig, prompt: string, most: number, options: ChatOptions = {}): Promise<[string, number][]> {
+  if (model.provider !== "anthropic" && (formThatWorks.get(model.id) ?? 0) < 2) {
+    const tops = await inLine(model, options, async () => {
+      const { reasoning_effort: _effort, reasoning: _reasoning, thinking: _thinking, chat_template_kwargs: _kwargs, ...withoutReasoning } = model.extra_body as Record<string, unknown>;
+      const question = { model: model.model, messages: [{ role: "user", content: prompt }], max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: Math.max(1, Math.min(20, Math.floor(most))) };
+      const forms = [{ ...withoutReasoning, ...question, chat_template_kwargs: { enable_thinking: false } }, { ...model.extra_body, ...question }];
+      for (let form = formThatWorks.get(model.id) ?? 0; form < forms.length; form++) {
+        let answer: any;
+        try { answer = await postTo(model, addressOf(model), forms[form], options.signal); }
+        catch (error) { if (error instanceof ModelCallError && error.status >= 400) continue; throw error; }
+        const first = answer?.choices?.[0]?.logprobs?.content?.[0];
+        const listed = (first?.top_logprobs ?? []).map((one: any): [string, number] => [String(one?.token ?? ""), Number(one?.logprob)]).filter((one: [string, number]) => Number.isFinite(one[1]));
+        if (listed.length) { formThatWorks.set(model.id, form); return listed; }
+      }
+      formThatWorks.set(model.id, 2);
+      return null;
+    });
+    if (tops) return tops;
+  }
+  const said = await chat(model, [{ role: "user", content: `${prompt}\n\nAnswer with the one letter only.` }], [], { ...options, max_tokens: 400, temperature: 0 });
+  const letter = /[A-Za-z0-9]/.exec(String(said.message.content ?? ""))?.[0];
+  if (!letter) throw new Error(`The model endpoint "${model.id}" gave no answer to a question with one letter as its answer.`);
+  return [[letter, 0]];
+}

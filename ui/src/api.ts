@@ -111,6 +111,8 @@ export interface KindOfStoreInfo { kind: KindOfStore; name: string; in_words: st
 export interface MemoryStore {
   id: string; kind: KindOfStore; kind_name: string; name: string; in_words: string; created_at: string | null; created_by: string | null;
   scope?: string; folder?: string; holds: string; can_capture: boolean; can_inject: boolean; can_be_removed: boolean;
+  /** For an associative store: the time of day of its daily consolidation pass, or "" when no pass starts by itself. */
+  consolidates_at?: string;
   attached: { cell_id: string; cell_name: string; state: CellState; tools: ToolsOfAStore; captures: boolean; injects: boolean }[];
 }
 /** One memory store that is attached to the Demiurge. `agents_that_write` are the agents that also write to it. */

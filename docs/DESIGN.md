@@ -526,7 +526,7 @@ tools and two passive operations.
 | kind | what it is | where it is kept |
 |---|---|---|
 | Notes (`notes`) | the scopes of `server/memory.ts`; each scope shows as one store | the memory repository of the control plane |
-| Associative memory (`associative`) | the hermes-sophia engine, used as a library. It keeps what was said and done word for word and finds the lines that relate to a question | one directory for each store under `memory-stores/` in the data directory |
+| Associative memory (`associative`) | the engine in `memory_service/associative_memory`. It keeps what was said and done word for word, finds the lines that relate to a question, and sorts them into facts and pages in a consolidation pass | one directory for each store under `memory-stores/` in the data directory |
 | Folder of markdown files (`folder_of_markdown_files`) | a folder on this computer, for example an Obsidian vault | the user's folder. The control plane writes nothing into it but the files a workcell or the user writes |
 
 A new kind is a new entry in `KINDS_OF_STORE` and `TOOLS_OF_KIND` plus its tool functions. The record of a store is
@@ -558,13 +558,11 @@ nothing. A spawn makes the new store one time and attaches it to each workcell, 
 store. A store that the spawn form made is in the Memory list like any other.
 
 **The page of a store.** Contents, Search, Workcells, History, and for the associative kind Maintenance. Search uses
-the same tools that a workcell calls. Contents of an associative store is the visualizer of the engine itself
-(Overview, Graph, Pages, Recall, Settings), loaded in a frame from the installed engine with no change to the
-hermes-sophia repository. Three things are changed at load time: the words that name the Hermes persona, the night
-and sleep are replaced (`ui/src/memory_visualizer_words.ts`, and on the server `WORDS_OF_THE_ENGINE` for the labels
-of the settings); the Continuity view is taken out, because it is a function of the Hermes agent and not of a store;
-and the page takes the colours of the theme. The styles of the engine load after `ui/src/memory_visualizer.css`, so
-a rule there must have a higher specificity than the rule of the engine to win.
+the same tools that a workcell calls. Contents of an associative store is the view of the store (Overview, Graph, Pages, Recall,
+Settings): a plain script with no build step in `memory_service/visualizer`, shown in a frame. The page in the frame
+(`ui/src/memory_visualizer.ts`) gives the script React and a function that reads the store through the Demiurge, and
+the page takes the colours of the theme. The styles of the view load after `ui/src/memory_visualizer.css`, so a rule
+there must have a higher specificity than the rule of the view to win.
 
 **Undo is Git.** The user's decision: no new mechanism. Notes were in Git already. For an associative store, the
 service writes the database out as small text files (`in-git/`), and the control plane commits them in a repository
@@ -575,15 +573,44 @@ can be undone too. For a folder store, the history is a bare repository outside 
 goes into the user's vault. Removal of an associative store moves its directory to a kept place and detaches it from
 each workcell. Removal of a folder store leaves the folder as it is.
 
-**The service.** `memory_service/service.py` is a Python process that the control plane starts the first time an
-associative store is used (`server/the_service_for_associative_memory.ts`). The two speak over a Unix socket in the
-data directory. The service has no port, so no machine and no workcell can reach it. A workcell uses a store only
-through the broker. The service stops when the control plane ends. `memory_service/set_up.sh` installs its Python
-environment. Without that environment the two other kinds work, and the associative kind says why it cannot.
+**The engine is a part of Shellfiend.** Until 2026-12-10 the engine and its view were installed from the
+hermes-sophia repository. The user's decision: no outside dependency. The engine is now the Python package
+`memory_service/associative_memory` (about 5,900 lines, the same author, MIT), with its tests in
+`memory_service/tests` (`npm run test:memory-engine`, 98 tests, which need pytest). It needs Python 3.10 or later and
+one package, numpy. The Demiurge uses the Python that the user named, the environment that `memory_service/set_up.sh`
+made, or the `python3` of the computer when it has numpy. With none of them the two other kinds work, and the
+associative kind says why it cannot.
 
-**Consolidation.** The engine builds facts, entities and pages from the kept lines in a pass that uses the larger
-model. In Shellfiend the pass does not run on a schedule. The user starts it from the Maintenance tab, and it is one
-commit in the history.
+`memory_service/service.py` is a child process that the Demiurge starts the first time an associative store is used
+(`server/the_service_for_associative_memory.ts`). The two speak over the standard input and output of the child,
+one line of JSON for each request and each answer. There is no port and no socket, so no machine and no workcell can
+reach the engine. A workcell uses a store only through the broker. The child ends when the Demiurge ends. Some names
+inside stay as they were, so that a store from before the move opens with no conversion: the database is
+`plugin-data/sophia/sophia.db` in the directory of the store, and the tools of the engine are `sophia_recall` and so
+on. Nothing of that is shown to the user or to an agent. The settings of a store are `settings.json` in its
+directory. A store from before the move has a `config.yaml`, which is read one time (that needs pyyaml).
+
+**The models of a store are model endpoints of the Demiurge.** The engine has no model server and no model settings
+of its own (`server/the_models_of_a_memory_store.ts`). It needs three kinds of work: vectors for its lines
+(embeddings), a small decision with each message (which lines relate to it, read from the probabilities of a
+one-letter answer), and the writing of a consolidation pass. Each call goes over the two pipes to the Demiurge, which
+sends it to a model endpoint that the user configured, with the key and the headers of that endpoint. The decisions
+and the writing wait in the line of requests of the endpoint like the turns of the agents. Embeddings do not: they
+are small and go to a different model. Which endpoint does which work is in the settings of the store, as lists to
+select from. A new store gets the endpoint that the Demiurge itself uses, and for embeddings the first endpoint in
+the OpenAI format whose server lists a model with "embed" in its name. If no endpoint has one, the store is not made
+and the message says what to add. An endpoint that gives no probabilities (the Anthropic format, some hosted
+services) gives its one answer, which the engine reads as a sure answer. A persistent agent gets a store of its own
+only when the Demiurge knows that an embeddings model is there.
+
+**Consolidation.** The engine builds facts, entities and pages from the kept lines in a consolidation pass, and the
+pass is one commit in the history. Each associative store gets a pass each day at a time of day that is a setting of
+the store (`MemoryStore.consolidates_at`, 03:00 for a new store, "" for none; `POST /memory-stores/:id/daily-pass`,
+and a control on the Maintenance tab). The Demiurge looks at the clock two times in each minute. A store with no
+lines that wait is left alone. The pass starts when the clock gets to the time while the Demiurge runs: a day on
+which the Demiurge did not run at that time has no pass. The user can also start a pass from the Maintenance tab.
+The engine waited for a free model server when it was a part of Hermes. Here it does not: its calls wait in the line
+of requests.
 
 ## Model endpoints
 
@@ -864,7 +891,7 @@ same after "yes". This is the one way in which the text of a question leaves the
 `Dockerfile`, `compose.yaml`, `compose.env.example`. One container for the Demiurge and the cockpit, on the network of
 the host, with the Docker socket; two services that only build the machine image and the proxy image. The data folder
 and the folder with the repositories are mounted at the same paths as on the host, because the Demiurge gives these
-paths to Docker. Run on 2026-11-28: one agent, from spawn to diff, with the local model. The profile `speech` adds the two speech servers. Not in the file yet: the associative memory engine. Kubernetes is the second step and needs workcells as
+paths to Docker. Run on 2026-11-28: one agent, from spawn to diff, with the local model. The profile `speech` adds the two speech servers. The image has Python and numpy for the engine of the associative memory stores. Kubernetes is the second step and needs workcells as
 pods.
 
 ## Speech is optional
@@ -1228,8 +1255,8 @@ Run by hand on the local 27B, 2026-11-25:
 
     npm run build:images      # shellfiend-machine:dev (about 1.8 GB) and shellfiend-proxy:dev
     npm run build:ui
-    memory_service/set_up.sh  # optional: the Python environment for associative memory stores (give it a
-                              # directory with hermes-sophia to use that copy; no argument installs the public one)
+    memory_service/set_up.sh  # only if the python3 of this computer has no numpy: a Python environment for the
+                              # engine of the associative memory stores
     npm start                 # prints the URL to open, with a session token
     npm test
 
@@ -1243,8 +1270,8 @@ Run by hand on the local 27B, 2026-11-25:
 | `SHELLFIEND_MODEL_URL`, `SHELLFIEND_MODEL` | the first configured model | the local router |
 | `SHELLFIEND_OTHER_DEVICES` | `1` opens the door for other devices at start-up, whatever the setting says | off |
 | `SHELLFIEND_LAN_ADDRESS` | the address that door listens on, if the one chosen by the route to the internet is wrong | chosen |
-| `SHELLFIEND_ASSOCIATIVE_MEMORY_SETTINGS` | JSON with the settings a new associative store starts with (model server, the three models) | the defaults of the engine |
-| `SHELLFIEND_PYTHON_FOR_ASSOCIATIVE_MEMORY` | the Python that runs the service for associative stores | `memory_service/.venv/bin/python` |
+| `SHELLFIEND_ASSOCIATIVE_MEMORY_SETTINGS` | JSON with settings that a new associative store starts with, in place of what the Demiurge finds (for example `{"embed_model": "…"}`) | none |
+| `SHELLFIEND_PYTHON_FOR_ASSOCIATIVE_MEMORY` | the Python that runs the engine of the associative stores | `memory_service/.venv/bin/python` if it is there, or `python3` if it has numpy |
 | `SHELLFIEND_DEV_ORIGIN` | an extra allowed origin, for the Vite dev server | none |
 | `SHELLFIEND_GITHUB_GIT_URL`, `SHELLFIEND_GITHUB_API_URL` | stand-ins for GitHub, for tests | none |
 

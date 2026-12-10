@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/main.ts",
+    "test:memory-engine": "python3 -m pytest memory_service/tests -q -p no:cacheprovider",
     "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 \"tests/*.test.ts\"",
     "build:images": "docker build -t shellfiend-machine:dev machine && docker build -t shellfiend-proxy:dev proxy",
     "build:ui": "cd ui && npm run build"

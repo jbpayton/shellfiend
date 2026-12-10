@@ -1,8 +1,8 @@
-// The page in the frame on the Contents tab of an associative memory store. The engine of those stores has a
-// visualizer of its own, written as a tab for the Hermes dashboard. This page is the host that the visualizer expects:
-// it gives the visualizer React, a function that reads the store through the control plane, and the settings of the
-// store. Then it loads the visualizer's script and stylesheet from the control plane and shows it. The address of the
-// page keeps the store (?store=) and the visualizer adds its own place in it (?mv=, ?mk=), so Back and Forward work.
+// The page in the frame on the Contents tab of an associative memory store. It hosts the view of the store, which is a
+// plain script in memory_service/visualizer: this page gives the script React, a function that reads the store
+// through the Demiurge, and the settings of the store. Then it loads the script and its stylesheet from the Demiurge
+// and shows the view. The address of the page keeps the store (?store=) and the view adds its own place in it
+// (?mv=, ?mk=), so Back and Forward work.
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource/ibm-plex-sans/400.css";
@@ -14,7 +14,6 @@ import "./theme_tokens.css";
 import "./memory_visualizer.css";
 import { token } from "./api.ts";
 import { THEME_KEY } from "./themes.ts";
-import { prepareTheScript, prepareTheStyles } from "./memory_visualizer_words.ts";
 
 const given = new URLSearchParams(window.location.search);
 const store = given.get("store") ?? "";
@@ -35,24 +34,22 @@ async function ask<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-/** The visualizer asks for /api/plugins/sophia/<view>. Here that is the view of this one store. */
-const ENGINE_PATH = "/api/plugins/sophia";
-function fetchJSON(url: string, init?: RequestInit): Promise<unknown> {
-  return ask(url.startsWith(ENGINE_PATH) ? `${ofTheStore}/view${url.slice(ENGINE_PATH.length)}` : url, init);
-}
+const fetchJSON = (url: string, init?: RequestInit): Promise<unknown> => ask(url, init);
 
-const host = window as unknown as Record<string, unknown>;
-let Visualizer: React.ComponentType | null = null;
-host.__HERMES_PLUGIN_SDK__ = {
+let View: React.ComponentType | null = null;
+const host: Record<string, unknown> = {
   React,
   hooks: { useState: React.useState, useEffect: React.useEffect, useCallback: React.useCallback, useMemo: React.useMemo, useRef: React.useRef, useContext: React.useContext },
   fetchJSON,
+  addressOfTheView: `${ofTheStore}/view`,
+  nameOfTheStore: "Memory store",
   api: {
-    getMemoryProviderConfig: () => ask(`${ofTheStore}/settings`),
-    updateMemoryProviderConfig: (_name: string, values: Record<string, unknown>) => ask(`${ofTheStore}/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values }) }),
+    settings: () => ask(`${ofTheStore}/settings`),
+    saveSettings: (values: Record<string, unknown>) => ask(`${ofTheStore}/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values }) }),
   },
+  show: (component: React.ComponentType) => { View = component; },
 };
-host.__HERMES_PLUGINS__ = { register: (_name: string, component: React.ComponentType) => { Visualizer = component; } };
+(window as unknown as Record<string, unknown>).__THE_HOST_OF_THE_MEMORY_VIEW__ = host;
 
 // The cockpit changes the theme in its own page. This page gets the change through the storage of the browser.
 window.addEventListener("storage", (event) => { if (event.key === THEME_KEY && event.newValue) document.documentElement.dataset.theme = event.newValue; });
@@ -66,13 +63,12 @@ async function begin(): Promise<void> {
       ask<{ text: string }>("/api/memory-stores-visualizer/style.css"),
       ask<{ store: { name: string } }>(ofTheStore),
     ]);
-    document.head.append(Object.assign(document.createElement("style"), { textContent: prepareTheStyles(styles.text) }));
-    const prepared = prepareTheScript(script.text, about.store.name);
-    if (prepared.notFound.length) console.warn("Shellfiend did not find these words in the visualizer of the engine, so the words of the engine stay:", prepared.notFound);
-    new Function(prepared.text)();
-    if (!Visualizer) throw new Error("the visualizer of the engine did not start");
+    document.head.append(Object.assign(document.createElement("style"), { textContent: styles.text }));
+    host.nameOfTheStore = about.store.name;
+    new Function(script.text)();
+    if (!View) throw new Error("the view of the store did not start");
     root.replaceChildren();
-    createRoot(root).render(React.createElement(Visualizer));
+    createRoot(root).render(React.createElement(View));
   } catch (error) {
     say(`The Demiurge cannot show this store: ${error instanceof Error ? error.message : String(error)}`, true);
   }

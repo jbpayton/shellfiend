@@ -12,16 +12,12 @@ import { join } from "node:path";
 process.env.SHELLFIEND_DATA_DIR ??= join(homedir(), ".local", "share", "shellfiend-test");
 process.env.SHELLFIEND_NAME_PREFIX ??= "sft";
 process.env.SHELLFIEND_PROXY_NAME ??= "sft-proxy";
-const MODEL_SERVER = "http://127.0.0.1:8090";
-process.env.SHELLFIEND_ASSOCIATIVE_MEMORY_SETTINGS ??= JSON.stringify({ server_url: MODEL_SERVER, lmstudio_url: MODEL_SERVER, embed_model: "nomic-embed", decider_model: "qwen35-9b",
-  sleep_model: "qwen/qwen4-35b-a3b", embed_api: "openai", decider_api: "openai", sleep_api: "openai", lms_cli: "" });
-
 const { startChannel } = await import("../server/channel.ts");
 const { createMachine, destroyMachine, createCell, cellShell } = await import("../server/machines.ts");
 const { machines, cells, models, memoryStores, ensureDefaults } = await import("../server/registry.ts");
 const { registerBuiltInCapabilities } = await import("../server/capabilities.ts");
 const { startAgent, isRunning } = await import("../server/agent/loop.ts");
-const { transcriptFor, eventsFor } = await import("../server/store.ts");
+const { transcriptFor, eventsFor, get, put, remove } = await import("../server/store.ts");
 const { docker } = await import("../server/docker.ts");
 const { PROXY_CONTAINER } = await import("../server/proxy.ts");
 const { planSpawn, spawn } = await import("../server/spawn.ts");
@@ -31,9 +27,21 @@ const stores = await import("../server/memory_stores.ts");
 type Machine = import("../server/types.ts").Machine;
 type Cell = import("../server/types.ts").Cell;
 
-const embeddingsAnswer = await fetch(`${MODEL_SERVER}/v1/models`, { signal: AbortSignal.timeout(4000) }).then(async (r) => JSON.stringify(await r.json()).includes("nomic-embed"), () => false);
-const associativeCannotRun = !associativeMemoryIsAvailable().available ? "the Python environment for associative stores is not installed"
-  : !embeddingsAnswer ? "no server for embeddings answers" : false;
+const associativeCannotRun = !associativeMemoryIsAvailable().available ? "this computer has no Python with numpy for the engine of associative stores" : false;
+
+/** A vector for a text from its words, so that texts with the same words are near each other. A stand-in for an embeddings model. */
+function vectorOf(text: string): number[] {
+  const vector = new Array<number>(256).fill(0);
+  for (const word of text.toLowerCase().match(/[a-z0-9]+/g) ?? []) {
+    if (word.length < 3) continue;
+    let hash = 0;
+    for (const letter of word) hash = (hash * 31 + letter.charCodeAt(0)) >>> 0;
+    vector[hash % 256] += 1;
+  }
+  return vector;
+}
+/** What the stand-in got that was not a turn of an agent: the texts for vectors, the questions with one letter as the answer, and the requests to write. */
+const askedByStores = { vectors: 0, choices: 0, writes: [] as string[] };
 
 type Step = { say?: string; bash?: string; finish?: string };
 let script: Step[] = [];
@@ -41,6 +49,7 @@ let asked = 0;
 /** The messages of the latest request, as the model would have read them. */
 let lastMessages: { role: string; content: string }[] = [];
 let server: Server;
+let endpointBefore: { id: string } | null = null;
 let machine: Machine;
 const folders: string[] = [];
 const made: string[] = [];
@@ -51,7 +60,14 @@ before(async () => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
-      lastMessages = JSON.parse(Buffer.concat(chunks).toString()).messages;
+      const json = (value: unknown) => { response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify(value)); };
+      // The same endpoint serves the memory stores: the list of its models, vectors, answers of one letter, and text.
+      if (request.url === "/v1/models") return json({ data: [{ id: "scripted" }, { id: "words-as-vectors-embed" }] });
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      if (request.url === "/v1/embeddings") { askedByStores.vectors += body.input.length; return json({ data: (body.input as string[]).map((text, index) => ({ index, embedding: vectorOf(text) })) }); }
+      if (body.logprobs) { askedByStores.choices++; return json({ choices: [{ message: { role: "assistant", content: "B" }, logprobs: { content: [{ token: "B", logprob: -0.05, top_logprobs: [{ token: "B", logprob: -0.05 }, { token: "A", logprob: -3 }] }] } }] }); }
+      if (!body.tools?.length) { askedByStores.writes.push(String(body.messages.at(-1)?.content ?? "")); return json({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "" } }], usage: { prompt_tokens: 50, completion_tokens: 1 } }); }
+      lastMessages = body.messages;
       const step = script[asked++] ?? { finish: "The script ran out." };
       const call = step.bash !== undefined ? { name: "bash", arguments: { command: step.bash } } : step.finish !== undefined ? { name: "finish", arguments: { summary: step.finish } } : null;
       response.writeHead(200, { "Content-Type": "application/json" });
@@ -65,6 +81,9 @@ before(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
   models.save({ id: "scripted", provider: "openai_compatible", base_url: `http://127.0.0.1:${port}/v1`, model: "scripted", key_credential: "", context_tokens: 65536, extra_body: {} });
+  // The endpoint that the Demiurge itself uses is the one that a new associative store uses.
+  endpointBefore = get<{ id: string }>("setting", "signal_model") ?? null;
+  put("setting", "signal_model", { id: "scripted" });
   registerBuiltInCapabilities();
   stores.registerCapabilitiesForMemoryStores();
   stores.startCapturingForMemoryStores();
@@ -78,6 +97,7 @@ after(async () => {
     const { kept_at } = await stores.removeMemoryStore(id);
     if (kept_at) rmSync(kept_at, { recursive: true, force: true });
   }
+  if (endpointBefore) put("setting", "signal_model", endpointBefore); else remove("setting", "signal_model");
   models.drop("scripted");
   server.close();
   for (const m of machines.all()) if (m.state === "running") await destroyMachine(m);
@@ -266,16 +286,41 @@ test("the work of a workcell is kept in an associative store with no tool call, 
   assert.match(await recall("What is the pilot boat named?"), /Kittiwake/);
   assert.ok(eventsFor({ limit: 400 }).some((e) => e.type === "memory_store.put_back"));
 
-  // The settings are the engine's, with its names for things replaced by words that say what they are.
-  const { fields } = await stores.settingsOfStore(store.id) as { fields: { key: string; label: string; description: string }[] };
+  // The store has no model server of its own: its models are model endpoints of the Demiurge, and its vectors came from one.
+  const { fields } = await stores.settingsOfStore(store.id) as { fields: { key: string; label: string; description: string; kind: string; value: string; options: { value: string }[] }[] };
   assert.ok(fields.length > 20);
-  for (const field of fields) assert.doesNotMatch(`${field.label} ${field.description}`, /Sophia|\bNight\b|\bSleep\b|the night/, `the words of the setting ${field.key}`);
+  for (const field of fields) assert.doesNotMatch(`${field.label} ${field.description}`, /Sophia|Hermes|LM Studio|\bNight\b|\bSleep\b|the night/, `the words of the setting ${field.key}`);
+  const setting = (key: string) => fields.find((field) => field.key === key)!;
+  assert.deepEqual(["decider_model", "sleep_model", "embed_endpoint"].map((key) => [setting(key).kind, setting(key).value]), [["select", "scripted"], ["select", "scripted"], ["select", "scripted"]]);
+  assert.ok(setting("sleep_model").options.some((option) => option.value === "scripted"), "the endpoints of the Demiurge are the ones to select from");
+  assert.equal(setting("embed_model").value, "words-as-vectors-embed", "the embeddings model was found at the server of the endpoint");
+  assert.ok(askedByStores.vectors > 0 && askedByStores.choices > 0, "the vectors and the decisions came from the endpoint of the Demiurge");
+
+  // The daily consolidation pass: at the time of the store, the Demiurge starts a pass for the lines that wait, one time each day.
+  assert.equal(view(store.id).consolidates_at, "03:00", "a new store gets a pass each day");
+  assert.throws(() => stores.setConsolidatesAt(store.id, "25:00"), /is not a time of day/);
+  assert.equal(stores.setConsolidatesAt(store.id, "4:30").consolidates_at, "04:30");
+  const waits = async () => (await stores.detailsOfStore(store.id) as any).status;
+  assert.ok((await waits()).waits_for_consolidation > 0);
+  const at = (hours: number, minutes: number) => new Date(2026, 11, 11, hours, minutes, 10);
+  assert.deepEqual(await stores.startTheDailyPasses(at(4, 29)), [], "not before its time");
+  assert.deepEqual(await stores.startTheDailyPasses(at(4, 30)), [store.id]);
+  await until(async () => !(await waits()).consolidation.running, "the pass ended", 120_000);
+  const after = await waits();
+  assert.equal(after.consolidation.last.status, "complete", JSON.stringify(after.consolidation.last).slice(0, 600));
+  assert.equal(after.waits_for_consolidation, 0, "the pass read the lines that waited");
+  assert.ok(askedByStores.writes.length > 0, "the writing of the pass went to the endpoint of the Demiurge");
+  assert.deepEqual(await stores.startTheDailyPasses(at(4, 30)), [], "one time each day");
+  await until(() => eventsFor({ limit: 400 }).some((e) => e.type === "memory_store.consolidation_ended"), "the end of the pass is on the timeline", 30_000);
+  assert.equal(stores.setConsolidatesAt(store.id, "").consolidates_at, "");
+  memoryStores.save({ ...memoryStores.get(store.id)!, looked_at_for_the_daily_pass: undefined });
+  assert.deepEqual(await stores.startTheDailyPasses(at(4, 30)), [], "a store with the daily pass turned off gets none");
 
   // Removing the store takes it from each workcell with its tools. The files are kept in a place the answer names.
   const { kept_at } = await stores.removeMemoryStore(store.id);
   assert.deepEqual([attachmentsIn(writer), attachmentsIn(reader)], [[], []]);
   assert.equal(cells.get(reader.id)!.capabilities["memory.recall"], undefined);
   assert.equal(memoryStores.get(store.id), undefined);
-  assert.ok(kept_at && existsSync(join(kept_at, "config.yaml")));
+  assert.ok(kept_at && existsSync(join(kept_at, "settings.json")));
   rmSync(kept_at!, { recursive: true, force: true });
 });
