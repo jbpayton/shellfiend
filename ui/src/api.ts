@@ -20,6 +20,8 @@ export interface Machine {
 }
 export interface Workspace { repo_path: string; repo_name: string; base_commit: string; base_branch: string; branch: string; path: string }
 export interface Cell {
+  /** For a copy that writes a skill: the agent whose work the skill is from. For an agent that tries a skill: the skill. */
+  makes_a_skill_from?: string; tries_skill?: { skill: string; offer?: string };
   id: string; machine_id: string; name: string; goal: string; unix_user: string; workspace: Workspace | null; model: string;
   /** Each other repository of the workcell, a clone in a folder of its own beside the first. `workspace` can be null when this is not empty. */
   more_workspaces?: Workspace[];
@@ -82,7 +84,11 @@ export interface Persona { id: string; name: string; description: string; text: 
 export interface Skill { id: string; name: string; description: string; files: string[]; bytes: number; agents: string[]; text?: string }
 /** The personas and the skills: files in a folder on the user's computer. */
 /** A skill that an agent wrote and offers to the user. It is not in the library, and no agent has it, until the user accepts it. `source` is the text of each file, given only for one offer. */
-export interface OfferedSkill { id: string; skill_id: string; name: string; description: string; files: { path: string; bytes: number }[]; by_cell: string | null; by_name: string; at: string; checks: string[]; from_folder?: string; source?: Record<string, string> }
+export interface OfferedSkill { id: string; skill_id: string; name: string; description: string; files: { path: string; bytes: number }[]; by_cell: string | null; by_name: string; at: string; checks: string[]; from_folder?: string; made_from?: { cell: string; name: string }; after_untrusted_data_from?: string[]; most_like?: { skill: string; words: string[] }; source?: Record<string, string> }
+/** An agent whose finished work is probably worth a skill, and why. */
+export interface CandidateForASkill { cell: string; name: string; goal: string; steps: number; why: string }
+/** One agent that tried a skill. */
+export interface TrialOfASkill { cell: string; name: string; state: CellState; task: string; times_it_opened_the_skill: number; result: string; at: string }
 /** The personas and the skills: files in a folder on the user's computer. `persona_of_the_demiurge` is the id of a persona, or null. */
 export interface Library { folder: string; personas: Persona[]; skills: Skill[]; skills_for_new_agents: string[]; persona_of_the_demiurge?: string | null; offered_skills?: OfferedSkill[] }
 export interface EventRecord { seq: number; time: string; machine_id: string | null; cell_id: string | null; type: string; summary: string; details: Record<string, any> }

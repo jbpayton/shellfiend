@@ -70,6 +70,9 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | `POST /demiurge/memory/detach` | `{store}` | takes the store away from the Demiurge. The store stays |
 | `GET /library/skills/<id>`, `POST /library/skills`, `DELETE /library/skills/<id>` | `{id?, name, description, text}` | read, make, change or remove a skill (its SKILL.md) |
 | `GET /library/skills/<id>/file?path=`, `POST /library/skills/<id>/file`, `DELETE /library/skills/<id>/file?path=` | `{path, text}` | read, make, change or remove one other file of a skill (text) |
+| `POST /cells/<id>/make-a-skill` | `{about?}` | a copy of the agent writes a skill from its work and offers it; answers `{workcell, id}` of the copy |
+| `GET /library/skill-candidates` | | finished agents whose work is probably worth a skill, each with `why` |
+| `POST /library/skills/<id>/try`, `POST /library/offered-skills/<id>/try` | `{task, model?}` | a new agent gets the skill and the task. `GET …/trials` lists these agents with `times_it_opened_the_skill` and `result` |
 | `POST /library/skills-from-a-folder` | `{folder}` | read a skill from a folder on the computer. It waits with the offered skills |
 | `POST /library/skills-for-new-agents` | `{skills}` | the skills that each new agent starts with |
 | `GET /library/offered-skills/<id>` | | a skill that an agent offers, with the text of its files in `source` |

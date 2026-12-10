@@ -54,6 +54,12 @@ Early software. No loud voice on this page, because this part has to be exact:
   did not name. A smaller model (9B) did the same. An agent with unrelated work did not open the skill that did
   not apply. This was one run for each, with skills that were written for the trial. How agents select from a
   large library of skills is not known.
+- A skill from the work of an agent is tested with a scripted model and real machines. On the local model it ran
+  two times. From an agent that built a star catalogue and a checker, the copy wrote a skill with the checker and
+  a reference file, and a new agent that tried it used the checker for a different sector. How good such skills are
+  over many kinds of work is not known: published tests of skills that agents write for themselves found little
+  gain when nobody reviewed them, which is why a person reads each one here. The trial is one agent with the
+  skill, not a measured comparison.
 - Agents see the list of channels, ask to join one, make one, leave one and archive one that they made. This is
   tested with a scripted model and real machines. One agent on a local model did all of it one time: it joined an
   open channel, waited for a yes to join a second one, and made and archived a channel of its own. How a model

@@ -25,6 +25,7 @@ const { transcriptFor } = await import("../server/store.ts");
 const { docker } = await import("../server/docker.ts");
 const { PROXY_CONTAINER } = await import("../server/proxy.ts");
 const { personas, savePersona, findPersona, removePersona, skills, saveSkill, findSkill, removeSkill, setSkillsForNewAgents, libraryInBrief, registerSkillCapabilities, offerSkill, offeredSkills, filesOfOfferedSkill, acceptOfferedSkill, rejectOfferedSkill, personaOfTheDemiurge, setPersonaOfTheDemiurge, fileOfSkill, saveFileOfSkill, removeFileOfSkill, offerSkillFromAFolder } = await import("../server/the_library_of_personas_and_skills.ts");
+const { makeASkillFromTheWorkOf, candidatesForASkill, tryASkill, trialsOfASkill } = await import("../server/a_skill_from_the_work_of_an_agent.ts");
 type Machine = import("../server/types.ts").Machine;
 type Cell = import("../server/types.ts").Cell;
 
@@ -253,6 +254,51 @@ test("a skill comes in from a folder on the computer, with a description of many
   assert.equal(findSkill("splice-a-rope").description, "How to join two ropes. Use it when a rope is too short.");
   removeSkill("splice-a-rope");
   rmSync(folder, { recursive: true, force: true });
+});
+
+test("the user asks for a skill from the work of an agent: a copy with its conversation writes it, the offer says where it is from, and a new agent tries it before it is in the library", { timeout: 240_000 }, async () => {
+  scripts.set("BOSUN", { asked: 0, steps: [
+    { bash: "ls /no/such/pier" },
+    { finish: "The boat is tied with a reef knot." },
+    // The copy has the conversation of the first agent, so the stand-in continues the same script for it.
+    { bash: "mkdir -p ~/reef-knot && printf -- '---\\nname: reef-knot\\ndescription: How to tie a reef knot\\n---\\nRight over left, then left over right.\\n' > ~/reef-knot/SKILL.md && sf skill submit ~/reef-knot" },
+    { finish: "The skill waits for the user." },
+  ] });
+  const bosun = await createCell({ machine_id: machine.id, name: "bosun", goal: "BOSUN: tie the boat with a knot that does not slip.", model: "scripted", limits: { max_minutes: 5 } });
+  await assert.rejects(makeASkillFromTheWorkOf(bosun, ""), /did no work yet/);
+  startAgent(bosun.id);
+  await untilEnded(bosun);
+  assert.deepEqual(candidatesForASkill().filter((one) => one.cell === bosun.id).map((one) => one.why), ["1 steps, 1 command that failed before it found the way"].map((why) => why.replace("1 steps", `${cells.get(bosun.id)!.usage.turns} steps`)), "work in which the agent got out of trouble is named");
+  cells.save({ ...cells.get(bosun.id)!, read_untrusted_data: { since: new Date().toISOString(), from: ["knots.example"] } });
+  assert.equal(describeSignal({ type: "make_skill_from", cell: "bosun", about: "knots for a pier" }), "Make a skill from the work of bosun: a copy of bosun writes it and offers it (knots for a pier). bosun is not interrupted, and no agent gets the skill until you accept it");
+  assert.equal(loosens({ type: "make_skill_from", cell: "bosun" }), false);
+
+  const { id } = await makeASkillFromTheWorkOf(cells.get(bosun.id)!, "knots for a pier");
+  await assert.rejects(makeASkillFromTheWorkOf(cells.get(bosun.id)!, ""), /writes a skill from the work of bosun now/);
+  const copy = await untilEnded(cells.get(id)!);
+  assert.equal(copy.makes_a_skill_from, bosun.id);
+  const said = transcriptFor(copy.id).filter((m) => m.role === "user").map((m) => String(m.content));
+  assert.ok(said[0].startsWith("BOSUN: tie the boat"), "the copy starts with the conversation of the first agent");
+  assert.match(said.find((text) => text.includes("Write a skill from the work above")) ?? "", /Write a skill from the work above[\s\S]*The user says what the skill is for: knots for a pier[\s\S]*sf skill submit <directory>/);
+  assert.equal(cells.get(bosun.id)!.state, "finished", "the first agent is not changed");
+
+  const offer = offeredSkills().find((one) => one.skill_id === "reef-knot")!;
+  assert.deepEqual([offer.made_from, offer.after_untrusted_data_from, offer.most_like], [{ cell: bosun.id, name: "bosun" }, ["knots.example"], { skill: "tie-a-knot", words: ["knot", "tie"] }]);
+  assert.ok(offer.checks.some((check) => /read untrusted data before it wrote this \(knots\.example\)/.test(check)), offer.checks.join("; "));
+  assert.deepEqual(candidatesForASkill().filter((one) => one.cell === bosun.id), [], "an agent with an offer from its work is not named again");
+  assert.ok(!skills().some((skill) => skill.id === "reef-knot"));
+
+  // A new agent tries the skill while it waits. Only that agent has it.
+  setSkillsForNewAgents([]);
+  await assert.rejects(tryASkill(offer.id, { task: " " }), /Give a small piece of work/);
+  scripts.set("TRIAL", { asked: 0, steps: [{ bash: "cat ~/skills/reef-knot/SKILL.md" }, { finish: "Tied." }] });
+  const trial = await tryASkill(offer.id, { task: "TRIAL: tie two ropes of the same size.", model: "scripted" });
+  await untilEnded(cells.get(trial.id)!);
+  assert.match(systemPromptOf(cells.get(trial.id)!), /- reef-knot: How to tie a reef knot \(/);
+  assert.match(toolResults(cells.get(trial.id)!)[0], /Right over left, then left over right\./);
+  assert.deepEqual(trialsOfASkill(offer.id).map((one) => [one.name, one.state, one.times_it_opened_the_skill, one.result]), [["tries-reef-knot", "finished", 1, "Tied."]]);
+  assert.deepEqual(trialsOfASkill("tie-a-knot"), []);
+  rejectOfferedSkill(offer.id);
 });
 
 test("a skill can go to each new agent, and when a persona or a skill is removed from the library the agents that had it lose it", async () => {

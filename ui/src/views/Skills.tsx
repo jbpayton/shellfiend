@@ -1,7 +1,7 @@
 // Skills: one kind of extension. A skill is how to do one kind of work: a folder with a SKILL.md and other files. An agent
 // sees the name and the description, and reads the skill when it needs it. A skill runs in the workcell and gives no new way out.
 import { useEffect, useState } from "react";
-import type { OfferedSkill, Skill, Snapshot } from "../api.ts";
+import type { CandidateForASkill, OfferedSkill, Skill, Snapshot, TrialOfASkill } from "../api.ts";
 import { get, post, remove } from "../api.ts";
 import { attempt, go, refresh } from "../store.ts";
 import { Button, Empty, Field, Panel, Sure, ago, bytes, shortPath } from "../bits.tsx";
@@ -15,6 +15,74 @@ async function change<T>(work: () => Promise<T>, done?: string): Promise<T | und
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 /** The instructions of a SKILL.md: the file without the lines of name and description at its top. */
 const instructionsOf = (file: string): string => file.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
+
+/**
+ * Try a skill: a new agent gets the skill and one small piece of work. The list shows if each agent opened the skill
+ * and how its work ended. `address` is the address of the skill or of the offer.
+ */
+function TryIt({ address, waits }: { address: string; waits: boolean }) {
+  const [task, setTask] = useState("");
+  const [trials, setTrials] = useState<TrialOfASkill[]>([]);
+  const [busy, setBusy] = useState(false);
+  const read = () => void get<{ trials: TrialOfASkill[] }>(`${address}/trials`).then((answer) => setTrials(answer.trials)).catch(() => {});
+  const atWork = trials.some((trial) => ["created", "running", "waiting", "paused"].includes(trial.state));
+  useEffect(() => { read(); }, [address]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!atWork) return;
+    const timer = window.setInterval(read, 4000);
+    return () => window.clearInterval(timer);
+  }, [atWork]); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = async () => {
+    setBusy(true);
+    const made = await attempt(() => post<{ workcell: string }>(`${address}/try`, { task }), "The agent started");
+    setBusy(false);
+    if (made) { setTask(""); read(); void refresh(); }
+  };
+  return (
+    <Panel title="Try it" aside={<span className="dim">a new agent, with no network</span>}>
+      <form className="pad stack" onSubmit={(e) => { e.preventDefault(); if (task.trim() && !busy) void start(); }}>
+        <Field label="A small piece of work of this kind" wide hint={`Do not name the skill. The agent must find it from the work.${waits ? " Only this agent gets the skill." : ""}`}>
+          <textarea rows={3} value={task} placeholder="Chart the star field of the sector Pavo-2 into the file pavo.svg." onChange={(e) => setTask(e.target.value)} />
+        </Field>
+        <div className="row"><span className="grow" /><button type="submit" className="button" disabled={!task.trim() || busy}>Start an agent that tries it</button></div>
+      </form>
+      {trials.map((trial) => (
+        <div key={trial.cell} className="pad stack" style={{ borderTop: "1px solid var(--line)" }}>
+          <div className="row tight">
+            <button type="button" className="linkish mono" onClick={() => go("workcell", trial.cell)}>{trial.name}</button>
+            <span className={`chip ${trial.state === "finished" ? "ok" : trial.state === "failed" || trial.state === "killed" ? "bad" : ""}`}>{trial.state}</span>
+            <span className={trial.times_it_opened_the_skill ? "" : "dim"}>{trial.times_it_opened_the_skill ? `It opened the skill in ${plural(trial.times_it_opened_the_skill, "command", "commands")}.` : atWork ? "It did not open the skill yet." : "It did not open the skill."}</span>
+            <span className="grow" /><span className="faint small-text">{ago(trial.at)}</span>
+          </div>
+          <div className="dim small-text">Work: {trial.task}</div>
+          {trial.result && <div className="small-text" style={{ whiteSpace: "pre-wrap" }}>{trial.result}</div>}
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
+/** The agents whose finished work is probably worth a skill. The user starts the copy that writes the skill. */
+function Candidates() {
+  const [candidates, setCandidates] = useState<CandidateForASkill[]>([]);
+  const read = () => void get<{ candidates: CandidateForASkill[] }>("/api/library/skill-candidates").then((answer) => setCandidates(answer.candidates)).catch(() => {});
+  useEffect(read, []);
+  if (candidates.length === 0) return null;
+  const make = async (one: CandidateForASkill) => { if (await change(() => post<{ workcell: string }>(`/api/cells/${encodeURIComponent(one.cell)}/make-a-skill`, {}), `A copy of ${one.name} writes the skill. It comes to the skills that wait for you.`)) read(); };
+  return (
+    <Panel title="Work that is probably worth a skill" aside={<span className="dim">finished agents</span>}>
+      <div className="extension-list">
+        {candidates.map((one) => (
+          <div key={one.cell} className="extension-row" style={{ cursor: "default" }}>
+            <span className="row tight"><button type="button" className="linkish mono" onClick={() => go("workcell", one.cell)}>{one.name}</button><span className="grow" /><Button small onClick={() => void make(one)}>Make a skill from it</Button></span>
+            <span className="dim extension-row-says">{one.goal}</span>
+            <span className="faint small-text">{one.why}</span>
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
 
 /** The form for one skill. With no skill, it makes a new one. */
 function OneSkill({ skill, snapshot, onCancel, onMade }: { skill: Skill | null; snapshot: Snapshot; onCancel?: () => void; onMade?: () => void }) {
@@ -71,6 +139,7 @@ function OneSkill({ skill, snapshot, onCancel, onMade }: { skill: Skill | null; 
       </form>
     </Panel>
     {skill && <OtherFiles key={skill.id} skill={skill} />}
+    {skill && <TryIt key={`try ${skill.id}`} address={`/api/library/skills/${encodeURIComponent(skill.id)}`} waits={false} />}
     </div>
   );
 }
@@ -182,6 +251,9 @@ function OneOffer({ offer, snapshot }: { offer: OfferedSkill; snapshot: Snapshot
       <Panel title={<span className="mono">{offer.skill_id}</span>} aside={<span className="dim small-text">{offer.from_folder ? "brought in" : "offered"} {ago(offer.at)} by {offer.by_cell ? <button type="button" className="linkish" onClick={() => go("workcell", offer.by_cell!)}>{offer.by_name}</button> : offer.by_name}</span>}>
         <div className="pad stack">
           <div>{offer.description || <span className="dim">The skill gives no description.</span>}</div>
+          {offer.made_from && <div className="dim">Made from the work of <button type="button" className="linkish mono" onClick={() => go("workcell", offer.made_from!.cell)}>{offer.made_from.name}</button>, by a copy of that agent that had its whole conversation.</div>}
+          {offer.after_untrusted_data_from && <div className="note warn">The agent read untrusted data before it wrote this skill ({offer.after_untrusted_data_from.slice(0, 6).join(", ")}). An instruction from there can be in the text.</div>}
+          {offer.most_like && !replaces && <div className="note">The skill <button type="button" className="linkish mono" onClick={() => go("extensions", "skills", offer.most_like!.skill)}>{offer.most_like.skill}</button> in the library is the most like this one (words in common: {offer.most_like.words.slice(0, 8).join(", ")}). Look at it before you make a second skill for the same work.</div>}
           <div className="note warn">{offer.from_folder
             ? <>This text is from the folder <span className="mono">{shortPath(offer.from_folder)}</span>. Agents that get the skill will follow it. Read it before you put it in the library.</>
             : "An agent wrote this text. Agents that get the skill will follow it. Read it before you put it in the library."}</div>
@@ -193,6 +265,7 @@ function OneOffer({ offer, snapshot }: { offer: OfferedSkill; snapshot: Snapshot
           </div>
         </div>
       </Panel>
+      <TryIt address={`/api/library/offered-skills/${encodeURIComponent(offer.id)}`} waits />
       <Panel title="Checks on the files" aside={<span className="dim">no model involved</span>}>
         {offer.checks.length
           ? <ul className="findings">{offer.checks.map((check, n) => <li key={n}>{check}</li>)}</ul>
@@ -240,6 +313,7 @@ export function SkillsTab({ id, offer, snapshot }: { id?: string; offer?: string
             </div>
           </Panel>
         )}
+        <Candidates />
         <Panel title={`Skills · ${skills.length}`} aside={<Button small icon="plus" disabled={making || skills.length === 0} onClick={() => setMaking(true)}>New skill</Button>}>
           {skills.length === 0 && <Empty title="No skill is in the library">Make one with the form. An agent sees the name and the description of each skill that it has. It reads the skill when the work makes it necessary.</Empty>}
           {skills.length > 0 && (

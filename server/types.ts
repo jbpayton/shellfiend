@@ -110,6 +110,10 @@ export interface Cell {
   task_grants: string[];
   /** There when data from a source that is not trusted went into this workcell: since when, and from which sources. It is not taken away. */
   read_untrusted_data?: { since: string; from: string[] };
+  /** For a copy of an agent that the user made to write a skill: the id of the agent whose work the skill is from. */
+  makes_a_skill_from?: string;
+  /** For an agent that the user started to try a skill: the skill, and the offer when the skill is not in the library yet. */
+  tries_skill?: { skill: string; offer?: string };
   /** Who decides this workcell's gated requests, by kind of request; see WhoDecides. What is not said here follows the standing settings. */
   who_decides: WhoDecides;
   /** The same, for this workcell and every workcell it stands up, and the ones those stand up. A workcell's own `who_decides` comes first. */

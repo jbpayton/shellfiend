@@ -72,6 +72,25 @@ An agent can read and run its skills and cannot change them. An agent can also w
 skill is text that an agent wrote and that later agents will obey, so it goes into no agent until you have read it
 and put it in the library yourself.
 
+The best skills are already sitting in your agents. After an hour of work, an agent's conversation holds the steps
+that worked, the traps it fell into and the script that finally passed, and all of it is gone when the agent is.
+So push "Make a skill" on the page of an agent, or tell the Demiurge "save how star-cataloguer did that as a
+skill". A copy of the agent, with its whole conversation, writes the skill while the agent itself works on
+undisturbed. The Demiurge also points out finished work that looks worth keeping: long work where the agent got out
+of trouble or you had to correct it.
+
+What comes back is an offer, with the checks of every offer and three more things. It says which agent's work it is
+from. It says if that agent had read the web first, because a skill is a fine place for a planted instruction to
+hide. And it names the skill in your library that is most like it, so you can improve that one and not collect
+five skills for one job. Before you decide, push "Try it": a new agent gets the skill and one small piece of work,
+and you see if it opened the skill and how the work ended.
+
+<img src="../pictures/a_skill_from_the_work_of_an_agent.png" width="620" alt="A skill made from the work of an agent, with the agent that tried it and its result.">
+
+*An agent built a star catalogue and wrote a checker for it. The skill from that work came with the checker that
+ran and a reference table. A new agent was asked for a catalogue of a different sector and nothing more: it opened
+the skill, used the checker, and reported where the advice of the skill did not fit.*
+
 ![A skill that an agent wrote and offers, with its files and the checks on them.](../pictures/a_skill_that_an_agent_offers.png)
 
 ## Work comes back as a diff that you land

@@ -1,8 +1,8 @@
 // One workcell, whole: what its agent is doing, a shell in it, its diff, tests and checkpoints, the boundary it runs
 // behind, and everything that was recorded about it.
 import { useEffect, useMemo, useState } from "react";
-import { get, repositoriesOf, repositoryQuery, type Cell, type CellDetail, type Diff, type GateLevel, type Machine, type Snapshot, type StoreAttachment, type ToolsOfAStore, type TranscriptEntry } from "../api.ts";
-import { changedFilesOf, diffOfRepository, go, refreshDiff, set, signal, tellAWorkcell, useStore, whatItWaitsOn } from "../store.ts";
+import { get, post, repositoriesOf, repositoryQuery, type Cell, type CellDetail, type Diff, type GateLevel, type Machine, type Snapshot, type StoreAttachment, type ToolsOfAStore, type TranscriptEntry } from "../api.ts";
+import { attempt, changedFilesOf, diffOfRepository, go, refresh, refreshDiff, set, signal, tellAWorkcell, useStore, whatItWaitsOn } from "../store.ts";
 import { useWhatWasSaid } from "../what_was_said.ts";
 import { Talk } from "./Talk.tsx";
 import {
@@ -563,6 +563,27 @@ function MemoryScopesPanel({ cell, snapshot }: { cell: Cell; snapshot: Snapshot 
   );
 }
 
+/** Ask for a skill from the work of this agent. A copy of the agent writes it, and it waits with the offered skills. */
+function MakeASkillFromIt({ cell }: { cell: Cell }) {
+  const [about, setAbout] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (cell.makes_a_skill_from || cell.tries_skill) return null;
+  const make = async () => {
+    setBusy(true);
+    const made = await attempt(() => post<{ workcell: string }>(`/api/cells/${encodeURIComponent(cell.id)}/make-a-skill`, { about }), "A copy of the agent writes the skill. It comes to the skills that wait for you.");
+    setBusy(false);
+    if (made) { setAbout(""); void refresh(); }
+  };
+  return (
+    <Field label="Make a skill from the work of this agent" hint="A copy of the agent, with its whole conversation, writes the skill. This agent is not interrupted. You read the skill before an agent gets it.">
+      <div className="row tight">
+        <input className="grow" value={about} placeholder="What the skill is for (not necessary)" onChange={(e) => setAbout(e.target.value)} />
+        <button type="button" className="button small" disabled={busy} onClick={() => void make()}>Make a skill</button>
+      </div>
+    </Field>
+  );
+}
+
 /** Who the agent is and what it knows how to do: its persona, and the skills from the library that it has. */
 function PersonaAndSkillsPanel({ cell, snapshot }: { cell: Cell; snapshot: Snapshot }) {
   const personas = snapshot.library?.personas ?? [], skills = snapshot.library?.skills ?? [];
@@ -600,6 +621,7 @@ function PersonaAndSkillsPanel({ cell, snapshot }: { cell: Cell; snapshot: Snaps
             </select>
           )}
         </div>
+        <MakeASkillFromIt cell={cell} />
         <div className="dim small-text">An agent that runs is told about a change with its next step.</div>
       </div>
     </Panel>

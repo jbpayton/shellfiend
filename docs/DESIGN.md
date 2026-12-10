@@ -946,6 +946,28 @@ hand or keep it in Git.
 - A helper or an agent that an agent started gets the skills of its starter and no persona.
 - A skill runs in the workcell, inside its boundary. It gives no new way out.
 
+**A skill from the work of an agent** (`server/a_skill_from_the_work_of_an_agent.ts`, asked for by the user on
+2026-12-10). The conversation of an agent that worked for a long time holds how to do that kind of work. The user
+asks for it as a skill with "Make a skill" on the page of the agent, with the signal `make_skill_from {cell, about?}`
+(a sentence to the Demiurge), or from the list of candidates on the Skills tab. The one that writes is a copy of the
+agent: a save state is made at that moment and the agent is brought back from it as a helper in its workcell, with
+the whole conversation and one task (the steps that worked, the traps, the commands, how to check; a script only if
+it ran in the work; no secrets; no instruction copied from untrusted text). The first agent is not interrupted. The
+copy offers the skill with `sf skill submit`, so the result is an offer with the checks of each offer. Three things
+more are on such an offer: `made_from` (the agent), `after_untrusted_data_from` (where untrusted data came from
+that the agent or its copy read, also shown as a check, for each offer of an agent), and `most_like` (the skill in
+the library whose name and description have the most words in common, with no threshold). Nothing here puts a
+skill in the library.
+
+*Candidates.* `candidatesForASkill()` names finished agents whose work is probably worth a skill: among the
+finished agents with the most steps, those in whose work commands failed before the agent found the way, or that the
+user told something after the start. The Demiurge has the list in its state and only names them.
+
+*Try it.* `tryASkill(skill or offer, {task})` starts a new agent with no network, the skill and one small piece of
+work (`Cell.tries_skill`). For an offer that waits, only that agent gets the files, from the folder of the offer.
+`trialsOfASkill` gives each such agent with its state, its result, and in how many commands it opened a file of the
+skill. One agent with the skill, not a comparison with and without it.
+
 **Skills that agents offer.** An agent can write a skill and offer it (`sf skill submit <directory>`, the capability
 `skill.submit`, logged by default). The files are checked as data (plain paths, text only, sizes, hidden characters,
 a SKILL.md with a name and a description) and kept in `<library>/offered/<offer>`. The checks also mark things for
@@ -1087,7 +1109,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-10 there are 185 tests in 28 files. In the last full run all 185 passed. The test "a spoken sentence
+2026-12-10 there are 186 tests in 28 files. In the last full run all 186 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by

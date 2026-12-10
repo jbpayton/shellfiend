@@ -200,7 +200,15 @@ export function setSkillsForNewAgents(ids: unknown[]): string[] {
 
 // ---- what an agent gets --------------------------------------------------------------------------------------------------------
 
-const skillsOf = (cell: Cell): Skill[] => { const all = skills(); return (cell.skills ?? []).map((id) => all.find((one) => one.id === id)).filter((one): one is Skill => !!one); };
+/** A skill as an agent has it: from the library, or (for an agent that tries a skill that waits for the user) from the offers. `dir` is where its files are. */
+type SkillOfAnAgent = Skill & { dir: string };
+function skillsOf(cell: Cell): SkillOfAnAgent[] {
+  const all = skills();
+  const fromTheLibrary = (cell.skills ?? []).map((id) => all.find((one) => one.id === id)).filter((one): one is Skill => !!one).map((skill) => ({ ...skill, dir: join(skillsDir(), skill.id) }));
+  const tried = cell.tries_skill?.offer ? get<OfferedSkill>("offered_skill", cell.tries_skill.offer) : undefined;
+  if (!tried || !existsSync(join(offeredDir(), tried.id)) || fromTheLibrary.some((skill) => skill.id === tried.skill_id)) return fromTheLibrary;
+  return [...fromTheLibrary, { id: tried.skill_id, name: tried.name, description: tried.description, files: tried.files.map((file) => file.path), bytes: tried.files.reduce((sum, file) => sum + file.bytes, 0), dir: join(offeredDir(), tried.id) }];
+}
 const personaOf = (cell: Cell): Persona | null => (cell.persona ? personas().find((one) => one.id === cell.persona) ?? null : null);
 /** Where the skills of an agent are in its machine. The agent can read them and cannot change them. */
 export const skillsPathOf = (cell: Cell): string => `/home/${cell.unix_user}/skills`;
@@ -217,7 +225,7 @@ export async function putItsSkillsInItsMachine(cell: Cell): Promise<void> {
   await shellIn(machine.container, `rm -rf ${shellQuote(root)}; ${attached.length ? `mkdir -p ${attached.map((skill) => shellQuote(`${root}/${skill.id}`)).join(" ")}` : "true"}`, { user: "root" });
   for (const skill of attached) {
     if (skill.bytes > MOST_BYTES_OF_A_SKILL) throw new Error(`the skill ${skill.id} is larger than 5 MB`);
-    const copied = await docker(["exec", "-i", "-u", "root", machine.container, "tar", "-x", "--no-same-owner", "-C", `${root}/${skill.id}`], { input: await tar(join(skillsDir(), skill.id)) });
+    const copied = await docker(["exec", "-i", "-u", "root", machine.container, "tar", "-x", "--no-same-owner", "-C", `${root}/${skill.id}`], { input: await tar(skill.dir) });
     if (copied.code !== 0) throw new Error(`the Demiurge could not put the skill ${skill.id} in the machine: ${copied.stderr.slice(0, 200)}`);
   }
   // Owned by root and readable by all: the agent reads and runs a skill, and cannot change what the next agent gets.
@@ -226,15 +234,14 @@ export async function putItsSkillsInItsMachine(cell: Cell): Promise<void> {
 }
 
 /** The state of the files of one skill: it is different after a change to a file, also a change that the user made by hand. */
-function stateOfTheFiles(skill: Skill): string {
-  const dir = join(skillsDir(), skill.id);
-  return skill.files.map((file) => { const about = statSync(join(dir, file)); return `${file}:${about.size}:${Math.round(about.mtimeMs)}`; }).join("|");
+function stateOfTheFiles(skill: SkillOfAnAgent): string {
+  return skill.files.map((file) => { const about = statSync(join(skill.dir, file)); return `${file}:${about.size}:${Math.round(about.mtimeMs)}`; }).join("|");
 }
 /**
  * The skills of this agent whose files changed in the library after the agent got them. Each change is given one time.
  * A skill that the agent got or lost is not in this list: the agent is told about that with its list of skills.
  */
-export function skillsOfItWithChangedFiles(cell: Cell): Skill[] {
+export function skillsOfItWithChangedFiles(cell: Cell): { id: string }[] {
   const before = get<{ states: Record<string, string> }>("state_of_skill_files_given", cell.id)?.states ?? {};
   const attached = skillsOf(cell), states = Object.fromEntries(attached.map((skill) => [skill.id, stateOfTheFiles(skill)]));
   const changed = attached.filter((skill) => before[skill.id] !== undefined && before[skill.id] !== states[skill.id]);
@@ -262,7 +269,13 @@ export const rememberToldAboutPersonaAndSkills = (cellId: string, said: string):
 // that an agent wrote, and later agents will follow it. Thus nothing of it is in the library, and no agent gets it,
 // until the user read it and accepted it. Nothing from an offer is run on the user's computer.
 
-export interface OfferedSkill { id: string; skill_id: string; name: string; description: string; files: { path: string; bytes: number }[]; by_cell: string | null; by_name: string; at: string; checks: string[]; /** The folder that the user brought it in from, when no agent wrote it. */ from_folder?: string }
+export interface OfferedSkill { id: string; skill_id: string; name: string; description: string; files: { path: string; bytes: number }[]; by_cell: string | null; by_name: string; at: string; checks: string[]; /** The folder that the user brought it in from, when no agent wrote it. */ from_folder?: string;
+  /** The agent whose work the skill is from, when the user asked for a skill from the work of an agent. */
+  made_from?: { cell: string; name: string };
+  /** Where untrusted data came from that the agent read before it wrote the skill. A skill can carry instructions from there. */
+  after_untrusted_data_from?: string[];
+  /** The skill in the library that has the most words in common with this one, when one has any. */
+  most_like?: { skill: string; words: string[] } }
 const MOST_FILES_IN_AN_OFFER = 40, MOST_BYTES_OF_A_FILE_IN_AN_OFFER = 200_000, MOST_BYTES_OF_AN_OFFER = 1_000_000;
 const HIDDEN_CHARACTERS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/;
 
@@ -275,6 +288,20 @@ export function findOfferedSkill(id: string): OfferedSkill {
 }
 /** The files of an offered skill, for the user to read. */
 export const filesOfOfferedSkill = (id: string): Record<string, string> => Object.fromEntries(findOfferedSkill(id).files.map((file) => [file.path, readFileSync(join(offeredDir(), id, file.path), "utf8")]));
+
+const SMALL_WORDS = new Set("a an and are as at be before by do does each for from how if in into is it its of on one or that the then this to use used when with you your work kind".split(" "));
+const wordsOf = (text: string): Set<string> => new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => word.length > 2 && !SMALL_WORDS.has(word)));
+/** The skill in the library whose name and description have the most words in common with these, so that the user can change that skill and not make a second one. */
+function theSkillMostLike(id: string, nameAndDescription: string): { skill: string; words: string[] } | null {
+  const mine = wordsOf(nameAndDescription);
+  let best: { skill: string; words: string[] } | null = null;
+  for (const skill of skills()) {
+    if (skill.id === id) continue;
+    const shared = [...wordsOf(`${skill.name} ${skill.description}`)].filter((word) => mine.has(word));
+    if (shared.length > (best?.words.length ?? 0)) best = { skill: skill.id, words: shared.sort() };
+  }
+  return best;
+}
 
 /** Check the files of an offer as data and keep them apart from the library. */
 export function offerSkill(cell: Cell | null, files: unknown, fromFolder?: string): OfferedSkill {
@@ -305,6 +332,10 @@ export function offerSkill(cell: Cell | null, files: unknown, fromFolder?: strin
   if (!description) throw new Error("SKILL.md needs a description of one line. An agent reads it to know when to use the skill");
   if (!body.trim()) throw new Error("SKILL.md has no instructions after its first lines");
   if (skills().some((one) => one.id === skillId)) checks.push(`a skill with the name ${skillId} is in the library. If you accept this one, it replaces that one`);
+  const source = cell?.makes_a_skill_from ? cells.get(cell.makes_a_skill_from) : undefined;
+  const untrusted = [...new Set([...(cell?.read_untrusted_data?.from ?? []), ...(source?.read_untrusted_data?.from ?? [])])];
+  if (untrusted.length) checks.push(`the agent read untrusted data before it wrote this (${untrusted.slice(0, 6).join(", ")}). Text from there can be in the skill as an instruction`);
+  const mostLike = theSkillMostLike(skillId, `${fields.name} ${description}`);
 
   const id = newId("offer");
   for (const [path, content] of Object.entries(checked)) {
@@ -314,9 +345,10 @@ export function offerSkill(cell: Cell | null, files: unknown, fromFolder?: strin
   }
   const offer = put<OfferedSkill>("offered_skill", id, {
     id, skill_id: skillId, name: oneLine(fields.name, 60), description, by_cell: cell?.id ?? null, by_name: cell?.name ?? "the user", at: now(), checks: [...new Set(checks)], ...(fromFolder ? { from_folder: fromFolder } : {}),
+    ...(source ? { made_from: { cell: source.id, name: source.name } } : {}), ...(untrusted.length ? { after_untrusted_data_from: untrusted } : {}), ...(mostLike ? { most_like: mostLike } : {}),
     files: Object.entries(checked).map(([path, content]) => ({ path, bytes: Buffer.byteLength(content) })).sort((a, b) => a.path.localeCompare(b.path)),
   });
-  emit("library.skill_offered", fromFolder ? `The user brought in the skill ${skillId} from the folder ${fromFolder}. It is not in the library until the user accepts it` : `${offer.by_name} offers the skill ${skillId}: ${description.slice(0, 160)}. No agent gets it until you accept it`, { machine_id: cell?.machine_id ?? null, cell_id: cell?.id ?? null }, { offer: id, skill: skillId, checks: offer.checks });
+  emit("library.skill_offered", fromFolder ? `The user brought in the skill ${skillId} from the folder ${fromFolder}. It is not in the library until the user accepts it` : `${offer.by_name} offers the skill ${skillId}${source ? `, made from the work of ${source.name}` : ""}: ${description.slice(0, 160)}. No agent gets it until you accept it`, { machine_id: cell?.machine_id ?? null, cell_id: cell?.id ?? null }, { offer: id, skill: skillId, checks: offer.checks });
   return offer;
 }
 /**
