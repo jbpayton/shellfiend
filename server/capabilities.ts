@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { registerCapability, requireString } from "./broker.ts";
 import { transcriptFor } from "./store.ts";
 import { cells, credentials, stoodUpBy } from "./registry.ts";
+import { markedAsData, theWorkcellReadUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
 import { readNotes, removeNote, scopeInWords, scopeOfRepository, writeNote } from "./memory.ts";
 import { addRepository, checkpoint, exportBranch, findWorkspace, httpsRemote, ownerOfTheWorkspace, workspacesOf } from "./machines.ts";
 import type { Cell, Workspace } from "./types.ts";
@@ -27,35 +28,20 @@ export function registerBuiltInCapabilities(): void {
   // The steps of the agent that are no longer in its conversation stay in the record. The agent reads them in small parts.
   registerCapability({
     name: "steps.read",
-    description: "Read your own earlier steps from the record: what you said and which command you ran. Use it after old steps left your conversation. With workcell=<name>, read the steps of an agent that you started, to see what it does or did.",
-    arguments: { last: "optional: how many of the last steps (default 20)", find: "optional: only steps that have this word in what you said or ran", step: "optional: the number of one step, to see its command and its output in full", workcell: "optional: the name of an agent that you started, to read its steps and not your own" },
+    description: "Read your own earlier steps from the record: what you said and which command you ran. Use it after old steps left your conversation. With workcell=<name>, read the steps of an agent that you started or that the user lets you monitor, to see what it does or did.",
+    arguments: { last: "optional: how many of the last steps (default 20)", find: "optional: only steps that have this word in what you said or ran", step: "optional: the number of one step, to see its command and its output in full", workcell: "optional: the name of an agent that you started or that you monitor, to read its steps and not your own" },
     risk: "read_only", default_gate: "free", for_each_agent: true, answers_in_text: true,
-    describe: (cell, args) => ({ title: args.workcell ? `${cell.name} reads the steps of ${String(args.workcell)}, which it started` : `${cell.name} reads its own earlier steps`, explanation: "The agent reads the record of its own conversation, or of an agent that it started." }),
+    describe: (cell, args) => ({ title: args.workcell ? `${cell.name} reads the steps of ${String(args.workcell)}` : `${cell.name} reads its own earlier steps`, explanation: "The agent reads the record of its own conversation, of an agent that it started, or of an agent that the user lets it monitor." }),
     handle: async (cell, args) => {
-      // An agent made its helpers and answers for their work, so it can see what they do. It sees no other agent.
+      // An agent made its helpers and answers for their work, so it can see what they do. A different agent it sees
+      // only when the user said that it monitors that agent.
       const asked = typeof args.workcell === "string" ? args.workcell.trim() : "";
-      const mine = asked ? stoodUpBy(cell) : [];
-      const other = asked ? mine.find((one) => one.name === asked || one.id === asked) : null;
-      if (asked && !other) throw new Error(`there is no agent "${asked}" among the agents that you started (${mine.map((one) => one.name).join(", ") || "you started none"})`);
-      const of = other ?? cell, who = other ? other.name : "You", has = other ? `${other.name} (${other.state}) has` : "You have", more = other ? ` workcell=${other.name}` : "";
-      const said = transcriptFor(of.id);
-      const steps = said.map((message, at) => ({ message, at })).filter(({ message }) => message.role === "assistant").map(({ message, at }, n) => ({ n: n + 1, at, message }));
-      const commandOf = (message: { tool_calls?: { name: string; arguments: Record<string, unknown> }[] }) => (message.tool_calls ?? []).map((call) => call.name === "bash" ? String(call.arguments.command ?? "") : `finish: ${String(call.arguments.summary ?? "")}`).join("\n");
-      if (args.step !== undefined && args.step !== "") {
-        const one = steps.find((step) => step.n === Number(args.step));
-        if (!one) throw new Error(`there is no step ${String(args.step)}. ${has} ${steps.length} steps.`);
-        const outputs: string[] = [];
-        for (let at = one.at + 1; at < said.length && said[at].role === "tool"; at++) outputs.push(String(said[at].content));
-        const cut = (text: string, most: number) => text.length > most ? `${text.slice(0, most)}\n[... ${text.length - most} characters more]` : text;
-        return `Step ${one.n} of ${steps.length}${other ? ` of ${other.name}` : ""}.\n${who} said: ${String(one.message.content).trim() || "(nothing)"}\n${who} ran:\n${cut(commandOf(one.message), 6000) || "(nothing)"}\nThe output:\n${cut(outputs.join("\n---\n"), 6000) || "(none)"}`;
-      }
-      const word = typeof args.find === "string" ? args.find.trim().toLowerCase() : "";
-      const matching = word ? steps.filter((step) => `${step.message.content}\n${commandOf(step.message)}`.toLowerCase().includes(word)) : steps;
-      const shown = matching.slice(-Math.max(1, Math.min(60, Number(args.last) || 20)));
-      const line = (text: string, most: number) => text.replace(/\s+/g, " ").trim().slice(0, most);
-      return `${has} ${steps.length} steps${word ? `, ${matching.length} with "${word}"` : ""}. ${shown.length < matching.length ? `The last ${shown.length}` : "All of them"}:\n`
-        + shown.map((step) => `${step.n}. ${line(String(step.message.content), 200) || "(said nothing)"}${commandOf(step.message) ? ` | ran: ${line(commandOf(step.message), 110)}` : ""}`).join("\n")
-        + `\nOne step in full: sf call steps.read${more} step=<number>`;
+      const mine = asked ? stoodUpBy(cell) : [], monitored = asked ? agentsThatItMonitors(cell) : [];
+      const watched = asked ? monitored.find((one) => one.name === asked || one.id === asked) ?? null : null;
+      const other = asked ? mine.find((one) => one.name === asked || one.id === asked) ?? watched : null;
+      if (asked && !other) throw new Error(`You cannot read the steps of "${asked}". You read the steps of the agents that you started (${mine.map((one) => one.name).join(", ") || "none"}) and of the agents that the user lets you monitor (${monitored.map((one) => one.name).join(", ") || "none"}). Only the user gives that: a different gate on steps.read does not. Ask the user to let you monitor "${asked}"`);
+      if (watched) return stepsOfAnAgentThatItMonitors(cell, watched, await readTheSteps(cell, watched, args));
+      return readTheSteps(cell, other, args);
     },
   });
   registerCapability({
@@ -181,4 +167,47 @@ async function createDraftPullRequest(cell: Cell, workspace: Workspace, title: s
   if (!response.ok) throw new Error(`GitHub refused the pull request (${response.status}): ${text.slice(0, 300)}`);
   const pull = JSON.parse(text);
   return { url: pull.html_url, number: pull.number, repository: workspace.repo_name, branch, commit, draft: true };
+}
+
+/** The agents that the user lets this agent monitor. One that is gone is not in the list. */
+export function agentsThatItMonitors(cell: Cell): Cell[] {
+  return (cell.monitors ?? []).map((id) => cells.get(id)).filter((one): one is Cell => !!one);
+}
+
+/**
+ * What an agent gets of an agent that it monitors: the state and the use first, then the steps. The steps hold what
+ * the other agent read, so they come as data, and what the other agent read from an untrusted source counts for this one too.
+ */
+function stepsOfAnAgentThatItMonitors(cell: Cell, watched: Cell, steps: string): string {
+  const from = `the steps of the agent ${watched.name}`;
+  if (watched.read_untrusted_data) theWorkcellReadUntrustedData(cell.id, `${from}, which read untrusted data`);
+  const used = watched.usage.prompt_tokens + watched.usage.completion_tokens;
+  const about = [
+    `${watched.name} is ${watched.state}${watched.state === "waiting" ? " (it waits for a decision of the user)" : ""}. It used ${used} tokens in ${watched.usage.turns} steps${watched.minutes_worked ? ` and ${Math.round(watched.minutes_worked)} minutes` : ""}.`,
+    `Its goal: ${watched.goal.replace(/\s+/g, " ").slice(0, 400)}`,
+    ...(watched.result ? [`Its last report: ${String(watched.result).replace(/\s+/g, " ").slice(0, 1500)}`] : []),
+  ].join("\n");
+  return markedAsData(from, `${about}\n\n${steps}`);
+}
+
+async function readTheSteps(cell: Cell, other: Cell | null, args: Record<string, unknown>): Promise<string> {
+  const of = other ?? cell, who = other ? other.name : "You", has = other ? `${other.name} (${other.state}) has` : "You have", more = other ? ` workcell=${other.name}` : "";
+  const said = transcriptFor(of.id);
+  const steps = said.map((message, at) => ({ message, at })).filter(({ message }) => message.role === "assistant").map(({ message, at }, n) => ({ n: n + 1, at, message }));
+  const commandOf = (message: { tool_calls?: { name: string; arguments: Record<string, unknown> }[] }) => (message.tool_calls ?? []).map((call) => call.name === "bash" ? String(call.arguments.command ?? "") : `finish: ${String(call.arguments.summary ?? "")}`).join("\n");
+  if (args.step !== undefined && args.step !== "") {
+    const one = steps.find((step) => step.n === Number(args.step));
+    if (!one) throw new Error(`there is no step ${String(args.step)}. ${has} ${steps.length} steps.`);
+    const outputs: string[] = [];
+    for (let at = one.at + 1; at < said.length && said[at].role === "tool"; at++) outputs.push(String(said[at].content));
+    const cut = (text: string, most: number) => text.length > most ? `${text.slice(0, most)}\n[... ${text.length - most} characters more]` : text;
+    return `Step ${one.n} of ${steps.length}${other ? ` of ${other.name}` : ""}.\n${who} said: ${String(one.message.content).trim() || "(nothing)"}\n${who} ran:\n${cut(commandOf(one.message), 6000) || "(nothing)"}\nThe output:\n${cut(outputs.join("\n---\n"), 6000) || "(none)"}`;
+  }
+  const word = typeof args.find === "string" ? args.find.trim().toLowerCase() : "";
+  const matching = word ? steps.filter((step) => `${step.message.content}\n${commandOf(step.message)}`.toLowerCase().includes(word)) : steps;
+  const shown = matching.slice(-Math.max(1, Math.min(60, Number(args.last) || 20)));
+  const line = (text: string, most: number) => text.replace(/\s+/g, " ").trim().slice(0, most);
+  return `${has} ${steps.length} steps${word ? `, ${matching.length} with "${word}"` : ""}. ${shown.length < matching.length ? `The last ${shown.length}` : "All of them"}:\n`
+    + shown.map((step) => `${step.n}. ${line(String(step.message.content), 200) || "(said nothing)"}${commandOf(step.message) ? ` | ran: ${line(commandOf(step.message), 110)}` : ""}`).join("\n")
+    + `\nOne step in full: sf call steps.read${more} step=<number>`;
 }

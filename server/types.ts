@@ -153,6 +153,8 @@ export interface Cell {
   tokens_of_the_day?: { day: string; tokens: number };
   /** The minutes that the agent worked, in all its runs together. The limit of minutes is measured against this. */
   minutes_worked?: number;
+  /** The ids of the workcells whose agents this agent can monitor: it reads their state, their use and their steps. Only the user gives this. */
+  monitors?: string[];
   ended_at: string | null;
   /** The workcell whose state this one started from (a fork, or a workcell stood up with its parent's work). */
   parent_cell: string | null;

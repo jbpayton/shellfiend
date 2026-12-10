@@ -169,6 +169,10 @@ Only the boundary does.
   on its channels that can read the web), and which ways out exist. The level follows from that: *contained* (no way
   out), *bounded* (ways out, behind gates), or *exposed* (open egress, or large sends that nobody decides). It is
   computed from the live settings, also for a workcell that does not exist yet, so you see it before you spawn.
+- **An agent sees a different agent only with your word.** An agent reads the steps of the agents that it started.
+  To let it monitor any other agent is your decision, one agent at a time, and it counts as widening access, because
+  the steps hold what that agent read. The reader gets them a part at a time, marked as data, and if the monitored
+  agent read the web, the reader counts as one that read untrusted content too. It reads only.
 - **An agent joins a channel only with your word.** A channel is a way through the wall, because what one member
   posts, the others get. An agent sees the list of channels and asks to join one, and the request waits for you and
   says what the join opens: who gets its posts, which of them can reach the web, whether a Telegram chat is

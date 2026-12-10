@@ -148,7 +148,7 @@ test("a helper works on the files of its captain as a user of its own; each sees
   const steps = second.slice(second.indexOf("STEPS"));
   assert.match(steps, /plum-helper \(finished\) has 2 steps\. All of them:\n1\. .*\| ran: id -un; pwd; cat captain\.txt/);
   assert.match(steps, /One step in full: sf call steps\.read workcell=plum-helper step=<number>\nStep 1 of 2 of plum-helper\.\nplum-helper said: /);
-  assert.match(steps, /there is no agent \\"plum-captain\\" among the agents that you started \(plum-helper\)/);
+  assert.match(steps, /You cannot read the steps of \\"plum-captain\\"\. You read the steps of the agents that you started \(plum-helper\)/);
   assert.match(first, /"goal": "HELPER-PLUM: write helper\.txt and add a line to captain\.txt"/, "the results say what each helper is for");
   assert.match(transcriptFor(made.id)[0].content as string, /^You are plum-helper, an autonomous agent/, "an agent knows its own name");
   assert.match(transcriptFor(made.id)[0].content as string, /You are a helper in that workcell: you work on the same files as plum-captain/);

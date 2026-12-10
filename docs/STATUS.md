@@ -45,6 +45,10 @@ Early software. No loud voice on this page, because this part has to be exact:
   tested with a scripted model and real machines. One agent on a local model did all of it one time: it joined an
   open channel, waited for a yes to join a second one, and made and archived a channel of its own. How a model
   uses these tools in long work is not known: how often it asks to join, and whether it archives what it made.
+- One agent monitors a different agent when the user says so. This is tested with a scripted model and a real
+  machine. On a local model, the Demiurge proposed it from one sentence, and the agent that monitors gave a correct
+  report of the other agent from one read of 6,300 characters, where the whole conversation of that agent has
+  400,000. Monitoring over many hours, and of an agent that changes fast, is not tried.
 - The approval of sends after untrusted data is tested with a real machine and the real proxy against stand-in servers
   on the same computer, with the commands of an agent and no model. How much it asks you in long work on the open
   web is not known yet. It does not see untrusted text in a repository, in Telegram or in a post of a different

@@ -29,6 +29,11 @@ function whatIsNotThere(signal: Signal, result: unknown): string | null {
       if (!channel) return `the channel ${signal.channel} is not in the list of channels`;
       return !!channel.demiurge === yes(signal.on) ? null : `the Demiurge ${yes(signal.on) ? "does not listen" : "still listens"} on #${channel.name}`;
     }
+    case "set_monitoring": {
+      const watcher = cells.all().find((one) => one.id === signal.cell || one.name === signal.cell), watched = cells.all().find((one) => one.id === signal.of || one.name === signal.of);
+      if (!watcher || !watched) return null;
+      return !!watcher.monitors?.includes(watched.id) === yes(signal.on) ? null : `${watcher.name} ${yes(signal.on) ? "does not monitor" : "still monitors"} ${watched.name}`;
+    }
     case "set_channel_for_agents": {
       const channel = channelNamed(signal.channel);
       if (!channel) return `the channel ${signal.channel} is not in the list of channels`;

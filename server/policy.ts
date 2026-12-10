@@ -315,6 +315,11 @@ export function posture(machine: Machine, cell: Cell): Posture {
   const others = machine.cells_have_root ? "the files of other workcells on this machine (workcells have root here)" : "";
   if (others) privateData.push(others);
   const untrusted: string[] = [];
+  // The steps of an agent hold what that agent read: its files, and the pages that it opened.
+  for (const watched of (cell.monitors ?? []).map((id) => cells.get(id)).filter((one): one is Cell => !!one)) {
+    privateData.push(`the steps of ${watched.name}, which it monitors`);
+    if (watched.read_untrusted_data || !["none", "localhost_only"].includes(machines.get(watched.machine_id)?.network.profile ?? "none")) untrusted.push(`what ${watched.name} read from the web, in its steps`);
+  }
   if (webOpen) untrusted.push(net.profile === "approved_domains" ? "pages from approved domains" : net.profile === "package_registries_via_proxy" ? "package contents" : "any public web page");
   if (cell.workspace || cell.more_workspaces?.length) untrusted.push((cell.workspace ? 1 : 0) + (cell.more_workspaces?.length ?? 0) > 1 ? "the contents of its repositories" : "the repository's own contents");
   const out: string[] = [];

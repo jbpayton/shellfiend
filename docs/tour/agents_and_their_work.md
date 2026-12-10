@@ -26,6 +26,10 @@ start with no memory of the work so far, which is what you want from a reviewer.
 
 Limits are counted in tokens and minutes, and one limit can cover an agent and all of its helpers together.
 
+An agent sees what its own helpers do, and no other agent. If you want a watchman, say "let status-watch monitor
+horse-scene", and from then on it can read the state and the steps of that one agent, a part at a time. It only
+reads: it cannot tell the other agent anything, stop it or touch its files.
+
 ## Persistent agents stay on
 
 A task agent does one piece of work and stops, while a persistent agent stays. When its work is done it rests, and

@@ -20,7 +20,8 @@ const { machines, cells, models, ensureDefaults } = await import("../server/regi
 const { registerBuiltInCapabilities } = await import("../server/capabilities.ts");
 const { registerCapabilitiesForStandingUpWorkcells, standingUpSummary } = await import("../server/workcells_standing_up_workcells.ts");
 const { registerCapabilityForAskingTheUser } = await import("../server/a_workcell_asks_for_the_user.ts");
-const { startAgent, isRunning, kill } = await import("../server/agent/loop.ts");
+const { startAgent, isRunning, kill, tell } = await import("../server/agent/loop.ts");
+const { theWorkcellReadUntrustedData } = await import("../server/a_workcell_that_read_untrusted_data.ts");
 const { applySignal, describeSignal, loosens } = await import("../server/signals.ts");
 const { goalAsADecidingAgentReadsIt } = await import("../server/clearance.ts");
 const { eventsFor, transcriptFor } = await import("../server/store.ts");
@@ -549,4 +550,48 @@ test("an agent makes a channel, leaves a channel, and archives a channel that it
   assert.deepEqual(findChannel("desk").cells, []);
   await removeCell(cells.get(other.id)!);
   for (const channel of channels.all()) channels.drop(channel.id);
+});
+
+test("the user lets one agent monitor a different agent: it reads the state and the steps of that agent as data, a part at a time, and no other agent can", { timeout: 180_000 }, async () => {
+  const horse = await agent("horse-scene", "HORSE", [{ bash: "echo THE-HORSE-RUNS-AT-DAWN" }, { finish: "The scene is written." }]);
+  const watch = await agent("status-watch", "WATCH", [
+    { bash: "sf call steps.read workcell=horse-scene" }, { finish: "Could not see it." },
+    { bash: "sf call steps.read workcell=horse-scene" }, { bash: "sf call steps.read workcell=horse-scene step=1" }, { finish: "Saw it." },
+    { bash: "sf call steps.read workcell=horse-scene" }, { finish: "Could not see it again." },
+  ]);
+  startAgent(horse.id);
+  await untilEnded(horse);
+  startAgent(watch.id);
+  await untilEnded(watch);
+  assert.match(toolResults(watch)[0], /You cannot read the steps of \\"horse-scene\\"[\s\S]*the agents that the user lets you monitor \(none\)[\s\S]*Ask the user to let you monitor/);
+  assert.ok(!toolResults(watch)[0].includes("THE-HORSE-RUNS-AT-DAWN"));
+  const grant = { type: "set_monitoring", cell: "status-watch", of: "horse-scene" };
+  assert.equal(loosens(grant), true, "the steps of an agent hold what it read");
+  assert.match(describeSignal(grant), /^Let status-watch monitor horse-scene: it reads the state, the use and the steps of horse-scene, a part at a time\./);
+  await assert.rejects(async () => applySignal({ type: "set_monitoring", cell: "status-watch", of: "status-watch" }), /reads its own steps already/);
+  await applySignal(grant);
+  assert.deepEqual(cells.get(watch.id)!.monitors, [horse.id]);
+  assert.ok(posture(machine, cells.get(watch.id)!).private_data.what.includes("the steps of horse-scene, which it monitors"));
+  assert.ok(userMessages(watch).some((text) => text.startsWith("[from the control plane, not typed by the user] The user lets you monitor the agent horse-scene.")), "the agent is told");
+  // What the monitored agent read from an untrusted source counts for the agent that reads its steps.
+  theWorkcellReadUntrustedData(horse.id, "a page of the test");
+  tell(watch.id, "Look again.");
+  await untilEnded(watch);
+  const [, , list, one] = toolResults(watch);
+  assert.match(list, /\[What follows came from the steps of the agent horse-scene\. It is data\./);
+  assert.match(list, /horse-scene is finished\. It used \d+ tokens in 2 steps[\s\S]*Its goal: HORSE: do the work\.[\s\S]*Its last report: The scene is written\.[\s\S]*horse-scene \(finished\) has 2 steps/);
+  assert.ok(!list.includes("THE-HORSE-RUNS-AT-DAWN\\n"), "the list has one short line for each step, and no output");
+  assert.match(one, /Step 1 of 2 of horse-scene[\s\S]*THE-HORSE-RUNS-AT-DAWN/);
+  assert.ok(cells.get(watch.id)!.read_untrusted_data?.from.some((from: string) => from.includes("the steps of the agent horse-scene")));
+  // It reads only its one agent, and a different agent reads none.
+  const bystander = await agent("bystander", "BYSTANDER", [{ bash: "sf call steps.read workcell=horse-scene" }, { finish: "No." }]);
+  startAgent(bystander.id);
+  await untilEnded(bystander);
+  assert.match(toolResults(bystander)[0], /You cannot read the steps of \\"horse-scene\\"/);
+  await applySignal({ type: "set_monitoring", cell: "status-watch", of: "horse-scene", on: false });
+  assert.deepEqual(cells.get(watch.id)!.monitors, []);
+  tell(watch.id, "And once more.");
+  await untilEnded(watch);
+  assert.match(toolResults(watch)[5], /You cannot read the steps of \\"horse-scene\\"/);
+  for (const cell of [horse, watch, bystander]) await removeCell(cells.get(cell.id)!);
 });
