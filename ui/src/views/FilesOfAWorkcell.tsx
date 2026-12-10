@@ -1,6 +1,6 @@
 // The files of a workcell: a list of one folder on the left, and one file on the right. It reads; it does not write.
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
-import { get, post, socketUrl, type Cell, type FileOfAWorkcell, type FolderOfAWorkcell } from "../api.ts";
+import { addressWithTheToken, get, post, type Cell, type FileOfAWorkcell, type FolderOfAWorkcell } from "../api.ts";
 import { Button, Empty, Icon, ago, bytes } from "../bits.tsx";
 
 const pathQuery = (path: string) => `path=${encodeURIComponent(path)}`;
@@ -42,7 +42,7 @@ export function FilesTab({ cell, available }: { cell: Cell; available: boolean }
   if (!available) return <Empty title="No files to show">The machine of this workcell does not run. Its files show here while the machine runs.</Empty>;
   const shown = folder?.asked === path ? folder : null, here = shown?.found;
   const read = file && file.asked === open ? file : null;
-  const link = (kind: "download" | "archive", of: string) => socketUrl(`/api/cells/${cell.id}/files/${kind}?${pathQuery(of)}`);
+  const link = (kind: "download" | "archive", of: string) => addressWithTheToken(`/api/cells/${cell.id}/files/${kind}?${pathQuery(of)}`);
   const parts = here ? here.path.split("/").filter(Boolean) : [];
   return (
     <div className="filestab">

@@ -350,6 +350,11 @@ export interface FileEntry { name: string; kind: "folder" | "file" | "link" | "o
 export interface FolderOfAWorkcell { path: string; home: string; work_folder: string; entries: FileEntry[]; not_shown: number }
 export interface FileOfAWorkcell { path: string; size: number; changed_at: string; kind: "text" | "image" | "binary"; text?: string; cut?: boolean }
 
+/** The address of something that the browser gets by itself (a download, a picture), where no header carries the token. */
+export function addressWithTheToken(path: string): string {
+  return `${path}${path.includes("?") ? "&" : "?"}token=${token}`;
+}
+
 export function socketUrl(path: string): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${scheme}//${window.location.host}${path}${path.includes("?") ? "&" : "?"}token=${token}`;
