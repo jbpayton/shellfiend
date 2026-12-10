@@ -146,8 +146,8 @@ call that safety.
 
 This is early software, and this section is exact about it. It ran on one Linux computer, where agents did real work
 on a local model and on the hosted services of OpenAI and Anthropic. Work of many hours on a hosted service is not
-tried, and Telegram is tested against a stand-in server only. The full list of what was run and what was not is in
-[docs/STATUS.md](docs/STATUS.md).
+tried. Telegram ran with one bot and one private chat, and a group is tested against a stand-in server only. The
+full list of what was run and what was not is in [docs/STATUS.md](docs/STATUS.md).
 
 ## License
 

@@ -10,8 +10,10 @@ Early software. No loud voice on this page, because this part has to be exact:
   with four helpers on each did a small piece of work from start to diff, with prompt caching, and the Demiurge
   answered on both. Work of many hours on a hosted service is not tried. Gateways are tested against stand-in
   servers only.
-- The Telegram gateway is tested against a stand-in server only, not against Telegram. That is also true for the rule
-  that only one person in a group counts as you.
+- The Telegram gateway ran against Telegram with one bot and one private chat, connected with the code. From the
+  phone the user asked the Demiurge about the agents and got answers, a question of an agent came to the chat, and
+  a "yes" to a proposal that widens access was not applied there. A group is tested against a stand-in server
+  only, and so is the rule that only one person in a group counts as you.
 - The network boundary has tests that are written as attacks: names that carry data, a name that changes its
   address, sends with no declared size, hidden WebSockets, raw tunnels. They run with a real machine and the real
   proxy against stand-in servers and a stand-in resolver on the same computer. The proxy stops each
