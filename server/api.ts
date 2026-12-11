@@ -36,7 +36,7 @@ import { answerQuestion, closeQuestion, questionsForTheCockpit } from "./a_workc
 import { attentionNow, inQuietHours, markSeen, setWaysToBeTold, tellATestAlert, waysToBeTold, FORMATS_OF_A_POST, TELL_IN_WORDS, URGENCIES, URGENCY_IN_WORDS, type Urgency } from "./workcells_that_need_attention.ts";
 import { isRunning, kill, startAgent } from "./agent/loop.ts";
 import { keepAPictureFromTheUser } from "./pictures_from_the_user.ts";
-import { applySignal, appliedFromATurn, compileSignal, conversationWithTheDemiurge, describeSignal, forgetTheConversationWithTheDemiurge, loosens, removeMachineAndThoseThatUseIt, SIGNALS, type Signal } from "./signals.ts";
+import { applySignal, appliedFromATurn, compileSignal, conversationWithTheDemiurge, describeSignal, describeWithPicturesOffered, forgetTheConversationWithTheDemiurge, loosens, removeMachineAndThoseThatUseIt, SIGNALS, type Signal } from "./signals.ts";
 import { onLineOfRequests, requestsInLine } from "./agent/providers.ts";
 import { testCommandsOfRepositories } from "./the_test_command_of_a_repository.ts";
 import { timeSignalsForTheCockpit } from "./persistent_agents_and_time_signals.ts";
@@ -277,7 +277,7 @@ const routes: Route[] = [
     } catch { /* the report says what was not done */ }
     return { results, report, ...(follow_up ? { follow_up } : {}) };
   }],
-  ["POST", /^\/api\/signals\/describe$/, ({ body }) => ({ says: describeSignal(body.signal), loosens: loosens(body.signal) })],
+  ["POST", /^\/api\/signals\/describe$/, ({ body }) => ({ says: describeWithPicturesOffered(body.signal, body.pictures_offered), loosens: loosens(body.signal) })],
   ["POST", /^\/api\/signals\/compile$/, ({ body }) => { need(typeof body.text === "string" && body.text.trim(), "there is no text to read"); return compileSignal(body.text.trim().slice(0, 2000), typeof body.repo_path === "string" && body.repo_path ? body.repo_path : undefined, typeof body.waits === "string" ? body.waits : undefined, undefined, body.pictures); }],
   ["POST", /^\/api\/library\/personas$/, ({ body }) => { const saved = savePersona(body); announceChange("library", saved.id); return saved; }],
   ["DELETE", /^\/api\/library\/personas\/([\w-]+)$/, ({ params }) => { const removed = removePersona(params[0]); announceChange("library", params[0]); return removed; }],

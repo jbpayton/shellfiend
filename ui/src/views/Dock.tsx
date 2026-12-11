@@ -4,7 +4,7 @@
 // and what is said goes to its agent as a message.
 import { useEffect, useRef, useState } from "react";
 import type { Cell, PostureLevel, Proposal, RequestInLine, Signal, Snapshot } from "../api.ts";
-import { choose, compile, confirm, dismiss, go, goToTheNextThatNeedsYou, selectCell, set, setDock, setSpeakApprovals, heardForAWorkcell, useStore, workcellsThatNeedYou, type ConsoleEntry } from "../store.ts";
+import { choose, compile, givePictureWith, confirm, dismiss, go, goToTheNextThatNeedsYou, selectCell, set, setDock, setSpeakApprovals, heardForAWorkcell, useStore, workcellsThatNeedYou, type ConsoleEntry } from "../store.ts";
 import { ButtonToAddPictures, PicturesShown, usePicturesToGive } from "./PicturesToGive.tsx";
 import { DockForOneWorkcell } from "./DockForOneWorkcell.tsx";
 import { Talk } from "./Talk.tsx";
@@ -34,7 +34,14 @@ function ProposalRow({ entry, proposal, index, snapshot }: { entry: ConsoleEntry
   return (
     <div className="proposal">
       {open ? <input type="checkbox" checked={!!entry.chosen[index]} disabled={!!proposal.error} onChange={(e) => choose(entry.id, index, e.target.checked)} aria-label="apply this signal" /> : <span />}
-      <div className="proposal-says">{proposal.says || type}</div>
+      <div className="proposal-says">{proposal.says || type}
+        {open && !proposal.error && proposal.pictures_offered?.map((picture) => (
+          <label key={picture.id} className="check proposal-picture" title="With the mark, the picture becomes a file in the workcell of the agent, and the agent is told where it is.">
+            <input type="checkbox" checked={Array.isArray(proposal.signal.pictures) && proposal.signal.pictures.includes(picture.id)} onChange={(e) => void givePictureWith(entry.id, index, picture.id, e.target.checked)} />
+            Give it your picture {picture.name}
+          </label>
+        ))}
+      </div>
       <div className="proposal-meta">
         {proposal.loosens && (
           <span className="widens">

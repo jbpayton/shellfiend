@@ -169,7 +169,8 @@ of them. The engine is a part of Shellfiend and needs nothing but Python and num
   and never into the agent's conversation, so words hidden in a picture can bend a description and nothing more.
 - **You can hand over a picture.** The paperclip beside the text box takes a sketch, a screenshot or a photo of a
   whiteboard, and so do paste and drop. Given to the Demiurge with a sentence, the picture goes to its model with
-  your words, and the agent it starts gets the picture as a file in its workcell. Given to an agent, it lands in the
+  your words. The Demiurge decides if the agent it starts needs the picture, the proposal says so either way, and a
+  checkbox on the proposal lets you change that before you confirm. Given to an agent, it lands in the
   workcell and the message says where. In a run on a local model, the Demiurge read a sketch of a traffic board,
   said which ship was late, and the agent it started built the page from the sketch.
 - **A memory keeps the pictures too.** When an agent with an associative memory looks at a picture, the store keeps

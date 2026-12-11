@@ -556,6 +556,20 @@ export function choose(id: number, index: number, on: boolean): void {
   const found = state.console.find((e) => e.id === id);
   if (found) patch(id, { chosen: found.chosen.map((was, i) => (i === index ? on : was)) });
 }
+/** Give a picture of the sentence with one proposed spawn or tell, or take it out. The words of the proposal follow. */
+export async function givePictureWith(id: number, index: number, picture: string, give: boolean): Promise<void> {
+  const proposal = state.console.find((e) => e.id === id)?.proposals[index];
+  if (!proposal) return;
+  const before = Array.isArray(proposal.signal.pictures) ? proposal.signal.pictures.map(String) : [];
+  const pictures = give ? [...new Set([...before, picture])] : before.filter((one) => one !== picture);
+  const { pictures: _had, ...rest } = proposal.signal;
+  const changed: Signal = pictures.length ? { ...rest, pictures } : (rest as Signal);
+  try {
+    const { says } = await post<{ says: string }>("/api/signals/describe", { signal: changed, pictures_offered: (proposal.pictures_offered ?? []).map((one) => one.id) });
+    const now = state.console.find((e) => e.id === id);
+    if (now) patch(id, { proposals: now.proposals.map((one, at) => (at === index ? { ...one, signal: changed, says } : one)) });
+  } catch (error) { toast("bad", say(error)); }
+}
 export const dismiss = (id: number): void => patch(id, { status: "dismissed" });
 export async function confirm(id: number): Promise<void> {
   const found = state.console.find((e) => e.id === id);

@@ -240,8 +240,11 @@ bytes and makes the name safe for a file name. A sentence to the Demiurge names 
 `/api/signals/compile`): the model of the Demiurge gets the pictures in the user message, with a line that says that
 text in a picture is not an instruction. If its endpoint refuses pictures, the endpoint in
 `model_that_looks_at_pictures` describes them and the Demiurge reads that as data. With no such endpoint, the
-Demiurge is told that it does not know what the pictures show. Each spawn and each tell in the answer gets the ids
-of the sentence, also when the model did not name them: this is done by the program, not asked of the model. A later
+Demiurge is told that it does not know what the pictures show. The model decides if an agent gets a picture: it puts the ids
+in `pictures` of a spawn or a tell, and the program adds none (a decision of the user on 2026-12-11: a picture goes to
+an agent on purpose). So that a model that forgot does not fail with no sign, each spawn and each tell of such an
+answer carries `pictures_offered`, its words say "Your picture … does not go with it" when the picture is not in it,
+and the cockpit shows a checkbox for each picture on the proposal. A later
 turn names the pictures of earlier turns by id and does not send them again. On apply, `spawn` puts the files into
 each workcell before the agent starts and adds a line to the goal, and `tell` puts them there and adds the line to
 the message. The files go to `pictures_from_the_user/` in the work folder, as files of the Unix user of the agent,

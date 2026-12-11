@@ -90,7 +90,9 @@ Early software. No loud voice on this page, because this part has to be exact:
 - You give a picture to the Demiurge or to an agent: tested with stand-ins for the models and a real machine. On the
   local model, the Demiurge got a sketch of a page with a sentence, said what was in it, and proposed an agent. That
   agent got the sketch as a file, looked at it and built the page. This ran two times, through the API and one time
-  through the paperclip button in a test browser. Paste and drop were not tried in a browser. A hosted service is
+  through the paperclip button in a test browser. In that browser the checkbox on the proposal took the picture out
+  and put it back. In three sentences that asked for an agent, the local model named the picture each time, so a
+  model that forgets it was seen with the stand-in only. Paste and drop were not tried in a browser. A hosted service is
   not tried. An agent gets a picture as a file and asks a model about it: it does not get the picture in its own
   conversation.
 - An associative memory store keeps the pictures that its agents looked at: tested with a stand-in for the model

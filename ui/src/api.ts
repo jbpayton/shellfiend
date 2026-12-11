@@ -279,7 +279,7 @@ export interface SpawnPlan {
   /** Not empty: a persistent agent gets no memory store of its own, and this sentence says why. */
   no_own_memory?: string;
 }
-export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; plan?: SpawnPlan; /** It needs what an earlier step makes, so it is checked when its turn comes. */ after_step?: number }
+export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; /** The pictures that the user gave with the sentence. Each goes with this spawn or tell only when its id is in `signal.pictures`. */ pictures_offered?: { id: string; name: string }[]; plan?: SpawnPlan; /** It needs what an earlier step makes, so it is checked when its turn comes. */ after_step?: number }
 export interface Compiled { heard: string; turn?: string; proposals: Proposal[]; reply?: string; unclear: string | null; seconds?: number; /** The sentence was the yes or the no of the user to the proposal that waited. */ answer_to_what_waits?: "yes" | "no" }
 /** One request to a model endpoint: the one that the endpoint serves now (`served_since` is set), or one that waits in the line. */
 export interface RequestInLine { id: number; who: string; cell_id?: string; model: string; since: string; served_since: string | null; first: boolean }
