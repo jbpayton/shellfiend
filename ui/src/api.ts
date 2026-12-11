@@ -119,6 +119,8 @@ export interface MemoryStore {
   scope?: string; folder?: string; holds: string; can_capture: boolean; can_inject: boolean; can_be_removed: boolean;
   /** For an associative store: the time of day of its daily consolidation pass, or "" when no pass starts by itself. */
   consolidates_at?: string;
+  /** For an associative store: the model endpoints that it asked since the Demiurge started. */
+  asks_models?: string[];
   attached: { cell_id: string; cell_name: string; state: CellState; tools: ToolsOfAStore; captures: boolean; injects: boolean }[];
 }
 /** One memory store that is attached to the Demiurge. `agents_that_write` are the agents that also write to it. */
@@ -210,6 +212,10 @@ export interface Snapshot {
   mcp_servers?: McpServer[];
   /** After a workcell read untrusted data, its sends off this computer need approval. Absent is yes. */
   ask_before_sends_after_untrusted_data?: boolean;
+  /** What a model does with the output that a marked workcell reads, and the endpoint that checks ("" is the model of the agent). */
+  check_of_untrusted_data?: { level: "off" | "warn" | "hold" | "review"; model: string };
+  /** The endpoint that looks at pictures for the agents and for the Demiurge. "" is the model of each agent. */
+  model_that_looks_at_pictures?: string;
   settings: {
     clearance_model: string; signal_model: string; stt_url: string; recent_repos: string[]; other_devices: OtherDevices;
     /** The address of the server that speaks, and the voice ("" is the voice that the server uses by default). */
@@ -278,7 +284,7 @@ export interface Compiled { heard: string; turn?: string; proposals: Proposal[];
 /** One request to a model endpoint: the one that the endpoint serves now (`served_since` is set), or one that waits in the line. */
 export interface RequestInLine { id: number; who: string; cell_id?: string; model: string; since: string; served_since: string | null; first: boolean }
 /** One sentence that the user said to the Demiurge at an earlier time, and what the Demiurge answered. */
-export interface TurnWithTheDemiurge { id: string; at: string; heard: string; reply: string; says: string[]; applied: string[]; seconds: number }
+export interface TurnWithTheDemiurge { id: string; at: string; heard: string; reply: string; says: string[]; applied: string[]; seconds: number; /** The pictures that the user gave with the sentence. */ pictures?: { id: string; name: string }[] }
 export type ApplyResult = { ok: true; signal: Signal; did: string; result: unknown } | { ok: false; signal: Signal; error: string; did?: string };
 /** What the program saw after it applied the steps of a proposal. */
 export interface ReportOfSteps { done: string[]; not_done: { what: string; why: string }[]; says: string }

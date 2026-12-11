@@ -60,7 +60,8 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | request | body | what it does |
 |---|---|---|
 | `POST /spawn/plan` | a spawn request | says what a spawn would create, and creates nothing |
-| `POST /signals/compile` | `{text, repo_path?, waits?}` | one turn with the Demiurge: `{heard, turn, reply, proposals, seconds, answer_to_what_waits?, looked_at?}`; changes nothing. A proposal with `after_step` needs what that earlier step makes, and is checked when it is applied. `looked_at` says what the Demiurge looked up in the memory stores before it answered. `waits` is the id of the turn whose proposal the user did not answer yet; then `answer_to_what_waits` is `yes` or `no` when the sentence was the answer of the user to it, and the caller applies or dismisses that proposal |
+| `POST /pictures?name=<file name>` | the bytes of a PNG, JPEG, GIF or WebP picture, 8 MB at most | keeps a picture that the user gives: `{id, name, type, bytes, at}`. A sentence or a signal then names the `id` |
+| `POST /signals/compile` | `{text, repo_path?, waits?, pictures?}` | one turn with the Demiurge: `{heard, turn, reply, proposals, seconds, answer_to_what_waits?, looked_at?}`; changes nothing. A proposal with `after_step` needs what that earlier step makes, and is checked when it is applied. `looked_at` says what the Demiurge looked up in the memory stores before it answered. `waits` is the id of the turn whose proposal the user did not answer yet; then `answer_to_what_waits` is `yes` or `no` when the sentence was the answer of the user to it, and the caller applies or dismisses that proposal |
 | `POST /signals/apply` | `{signals, turn?}` | applies confirmed signals; with `turn`, the Demiurge reads what was applied with the next sentence |
 | `GET /demiurge/conversation`, `DELETE /demiurge/conversation` | | the turns with the Demiurge; forget them |
 | `POST /library/personas`, `DELETE /library/personas/<id>` | `{id?, name, description, text}` | make, change or remove a persona |
@@ -178,6 +179,7 @@ The rest are the broker's own records, changed directly and written to the event
 | `POST /memory-stores/:id/daily-pass` | `{at}` | associative only: the time of day of the daily consolidation pass (`"03:00"`), or `""` for none. A store in `GET /memory-stores` has it as `consolidates_at` |
 | `GET`, `POST /memory-stores/:id/settings` | `{values}` for the change | associative only: the settings of this store. A setting that names a model has the model endpoints as `options` |
 | `GET /memory-stores/:id/files/read?file=`, `…/files/search?text=`, `POST …/files/write` | `{file, text}` | folder only |
+| `GET /memory-stores/:id/view/pictures` | | associative only: `{pictures: [{id, file, name, bytes, kept_at, session_id, description, described_by, looks: [{at, text}]}]}`, the pictures that agents looked at. `GET /memory-stores/:id/pictures/<file>` gives the bytes of one |
 | `GET`, `POST /memory-stores/:id/view/<path>` | | associative only: the data of the view of the store. `GET /memory-stores-visualizer/index.js` and `style.css` give the files of the view |
 | `POST /extensions/:id/review` | | starts the test run and review again; answers at once, progress arrives as events |
 | `POST /extensions/:id/install` | `{gates?, grant_to_existing_cells?, despite_rejection?, note?}` | refused if not reviewed, if the files changed since the review, or if the reviewer rejected it and `despite_rejection` is not `true` |

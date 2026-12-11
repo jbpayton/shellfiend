@@ -86,8 +86,23 @@ Early software. No loud voice on this page, because this part has to be exact:
   OpenAI and the Anthropic format. On the local model (Qwen4-35B, which takes pictures), one agent that was asked to
   make a star chart and to check how it looks took a screenshot with its browser, asked if labels overlap, corrected
   two that touched and looked again. Nobody told it to use the tool. A hosted service is not tried. A model that
-  does not take pictures gives the agent words that say so. The user cannot give a picture to the Demiurge or to an
-  agent yet, and a memory store keeps no pictures yet.
+  does not take pictures gives the agent words that say so.
+- You give a picture to the Demiurge or to an agent: tested with stand-ins for the models and a real machine. On the
+  local model, the Demiurge got a sketch of a page with a sentence, said what was in it, and proposed an agent. That
+  agent got the sketch as a file, looked at it and built the page. This ran two times, through the API and one time
+  through the paperclip button in a test browser. Paste and drop were not tried in a browser. A hosted service is
+  not tried. An agent gets a picture as a file and asks a model about it: it does not get the picture in its own
+  conversation.
+- An associative memory store keeps the pictures that its agents looked at: tested with a stand-in for the model
+  and the real engine. On the local model, one agent looked at a sketch, and the store kept the file and the
+  description, and its Pictures tab showed them. A search was tried in the test only. An agent that recalls gets the
+  words and cannot take the picture back out of the store. The consolidation pass was not looked at with such lines
+  in a store.
+- The parts of the Demiurge that ask a model are on the map. This was seen in a test browser: the boxes, their
+  lines, and the line of the part that reads what you say lit while it asked. The line from a memory store to its
+  model is drawn from what the store asked since the Demiurge started, so it is not there directly after a start.
+- The controls for the check of untrusted data and for the model that looks at pictures were clicked in a test
+  browser, and each change reached the Demiurge.
 - The Demiurge starts the two speech servers when the user pushes the button on the page of the avatar. This ran
   one time on one computer: both containers came up, and a sentence that one spoke was understood by the other.
   The image and the models were on the computer already, so the build and the download of the models (about 1 GB)
@@ -96,10 +111,11 @@ Early software. No loud voice on this page, because this part has to be exact:
   `machine/install_a_stronger_runtime.sh` installs one. This was run with the standard runtime only, and the cockpit
   has no control for it.
 - The pictures in the README and the tour are from real runs on small demonstration repositories. Nothing in them is drawn by
-  hand. All of them but three are from one staged world: a roguelike, a browser synth, a star map and a dossier of
+  hand. All of them but four are from one staged world: a roguelike, a browser synth, a star map and a dossier of
   signals, built by agents on three models. That world was run two times, on 2026-12-04 and on 2026-12-07, and the
   pictures are from the two runs. The two pictures of the avatar and the picture of the MCP tools are
-  from older runs of a local model.
+  from older runs of a local model. The picture of the Pictures tab of a memory store is from a run on 2026-12-11,
+  and the sketch in it was made by a script for that run.
 
 The full design, with what was run and what was not, is in [docs/DESIGN.md](DESIGN.md). The words the product
 uses are in [docs/WORDS.md](WORDS.md).

@@ -59,6 +59,8 @@ def answer(home: str, method: str, route: str, query: Dict[str, str], body: Dict
             if found is None:
                 raise Refused(404, f"there is no page {rest!r}")
             return found
+        if part == "pictures":
+            return O.pictures(path)
         if part == "recall" and not rest:
             before = query.get("before")
             return O.recall_list(path, cfg, _number(query, "limit", 60, 500), float(before) if before else None)

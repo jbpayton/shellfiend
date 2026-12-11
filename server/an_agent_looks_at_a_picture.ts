@@ -19,11 +19,13 @@ import { machines, models, announceChange } from "./registry.ts";
 import { get, put, emit } from "./store.ts";
 import { workFolderOf } from "./machines.ts";
 import { markedAsData } from "./a_workcell_that_read_untrusted_data.ts";
+import { keepAPictureInTheStoresOf } from "./memory_stores.ts";
 import type { Cell, ModelConfig } from "./types.ts";
 
 export const LOOK_AT_A_PICTURE = "picture.look";
 /** A picture larger than this is not sent to a model: 8 MB. */
 const MOST_BYTES = 8_000_000;
+export const MOST_BYTES_OF_A_PICTURE = MOST_BYTES;
 
 export const endpointThatLooksAtPictures = (): string => { const id = get<{ id: string }>("setting", "model_that_looks_at_pictures")?.id ?? ""; return id && models.get(id) ? id : ""; };
 export function setEndpointThatLooksAtPictures(given: unknown): void {
@@ -63,19 +65,22 @@ export async function lookAtAPicture(endpoint: ModelConfig, picture: { type: str
   if ((refusedPictures.get(endpoint.id) ?? 0) > Date.now()) throw new Error(cannot);
   try {
     const said = await chat(endpoint, [{ role: "system", content: INSTRUCTIONS }, { role: "user", content: `The question of the agent: ${question}`, pictures: [{ type: picture.type, base64: picture.bytes.toString("base64") }] }], [],
-      { who: about.who ? `${about.who}, to look at a picture` : "a look at a picture", cell_id: about.cell_id, temperature: 0 });
+      { who: about.who ? `${about.who}, to look at a picture` : "a look at a picture", cell_id: about.cell_id, temperature: 0, part: "pictures" });
     const text = String(said.message.content ?? "").trim();
     if (!text) throw new Error(`the model endpoint "${endpoint.id}" gave no answer about the picture`);
     return text;
   } catch (error) {
-    // An endpoint that does not take pictures refuses the request. The words differ from server to server.
-    if (error instanceof ModelCallError && error.status >= 400 && error.status <= 500 && /image|picture|vision|multimodal|mmproj|content.*(array|list|string)/i.test(String(error.message))) {
-      refusedPictures.set(endpoint.id, Date.now() + 600_000);
-      throw new Error(cannot);
-    }
+    if (theEndpointRefusedThePicture(endpoint, error)) throw new Error(cannot);
     throw error;
   }
 }
+/** The error is the refusal of an endpoint that does not take pictures. The words differ from server to server. It is not asked again for ten minutes. */
+export function theEndpointRefusedThePicture(endpoint: ModelConfig, error: unknown): boolean {
+  if (!(error instanceof ModelCallError && error.status >= 400 && error.status <= 500 && /image|picture|vision|multimodal|mmproj|content.*(array|list|string)/i.test(String(error.message)))) return false;
+  refusedPictures.set(endpoint.id, Date.now() + 600_000);
+  return true;
+}
+export const theEndpointTakesNoPictures = (endpoint: ModelConfig): boolean => (refusedPictures.get(endpoint.id) ?? 0) > Date.now();
 
 export function registerLookingAtPictures(): void {
   registerCapability({
@@ -100,6 +105,8 @@ export function registerLookingAtPictures(): void {
       if (!endpoint) throw new Error("there is no model endpoint that can look at the picture");
       const answer = await lookAtAPicture(endpoint, { type, bytes }, question, { who: cell.name, cell_id: cell.id });
       emit("picture.looked_at", `${cell.name} asked about the picture ${path.slice(0, 120)}`, { machine_id: cell.machine_id, cell_id: cell.id }, { path, question, bytes: bytes.length, by: endpoint.id, answer: answer.slice(0, 600) });
+      // A memory store that records the work of this agent keeps the picture with what the model said.
+      await keepAPictureInTheStoresOf(cell, { name: path, type, bytes }, question, answer, `the model endpoint ${endpoint.id}, for the agent ${cell.name}`);
       return markedAsData(`a model (${endpoint.id}) that looked at the picture ${path.slice(0, 120)}`, answer);
     },
   });

@@ -5,6 +5,7 @@ import { get, post, repositoriesOf, repositoryQuery, type Cell, type CellDetail,
 import { attempt, changedFilesOf, diffOfRepository, go, refresh, refreshDiff, set, signal, tellAWorkcell, useStore, whatItWaitsOn } from "../store.ts";
 import { useWhatWasSaid } from "../what_was_said.ts";
 import { Talk } from "./Talk.tsx";
+import { ButtonToAddPictures, PicturesShown, usePicturesToGive } from "./PicturesToGive.tsx";
 import {
   Button, CapabilityColumns, Credentials, DiffStat, DiffView, Empty, Facts, Field, GATE_SAYS, GateChip, Icon, PROFILE_LABEL, Panel, PostureBlock, Seal, StateMark, Sure, WhoSelect,
   aboutChoices, ago, bytes, count, dayAndClock, inTime, legsOfCell, scopeName, shortPath, useStickToBottom, useTick, whoSays,
@@ -69,7 +70,8 @@ function Activity({ cell }: { cell: Cell }) {
   const [text, setText] = useState("");
   const box = useStickToBottom<HTMLDivElement>([log.list.length, live?.output.length]);
   const firstUser = log.list.findIndex((entry) => entry.role === "user");
-  const tell = async () => { const said = text.trim(); if (!said) return; setText(""); await signal({ type: "tell", cell: cell.id, text: said }); };
+  const give = usePicturesToGive();
+  const tell = async () => { const said = text.trim(); if (!said || give.sending) return; setText(""); const pictures = give.take(); await signal({ type: "tell", cell: cell.id, text: said, ...(pictures.length ? { pictures: pictures.map((one) => one.id) } : {}) }); };
   const heardGoesAtOnce = useStore((s) => s.whatIsHeardForAnAgent) === "goes at once";
   return (
     <div className="activity">
@@ -89,8 +91,10 @@ function Activity({ cell }: { cell: Cell }) {
       </div>
       {cell.state !== "killed" && (
         <form className="activity-tell" onSubmit={(e) => { e.preventDefault(); void tell(); }}>
-          <input className="input" placeholder={isLive(cell) ? "Tell the agent something. It reads the message before its next step." : "Tell the agent something. Then the agent continues."} value={text} onChange={(e) => setText(e.target.value)} />
-          <Button kind="primary" icon="tell" disabled={!text.trim()} onClick={() => void tell()}>Tell</Button>
+          <PicturesShown pictures={give.pictures} give={give} sending={give.sending} />
+          <input className="input" onPaste={give.onPaste} onDrop={give.onDrop} onDragOver={give.onDragOver} placeholder={isLive(cell) ? "Tell the agent something. It reads the message before its next step." : "Tell the agent something. Then the agent continues."} value={text} onChange={(e) => setText(e.target.value)} />
+          <ButtonToAddPictures give={give} />
+          <Button kind="primary" icon="tell" disabled={!text.trim() || give.sending} onClick={() => void tell()}>Tell</Button>
           <Talk title={heardGoesAtOnce ? "Speak to this agent. The agent gets the text as the Demiurge heard it" : "Speak to this agent. The text goes into the box. Push Enter or Tell to send it"}
             onHeard={(heard) => { if (heardGoesAtOnce) void tellAWorkcell(cell.id, heard, "voice", log.list.length); else setText((had) => (had.trim() ? `${had.trimEnd()} ${heard}` : heard)); }} />
         </form>

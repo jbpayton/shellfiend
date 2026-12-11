@@ -12,6 +12,8 @@ export interface ConsoleEntry {
   /** Where it came from: typed, spoken, or a control somewhere in the cockpit that would widen access. */
   source: "typed" | "voice" | "control";
   heard: string;
+  /** The pictures that the user gave with the sentence. `url` shows one in this browser. */
+  pictures?: { id: string; name: string; url?: string }[];
   status: "compiling" | "proposed" | "applied" | "dismissed" | "failed" | "earlier";
   proposals: Proposal[];
   /** Which proposals the user has ticked to apply. */
@@ -66,6 +68,8 @@ export interface AppState {
 }
 export interface ToldAndNotYetRead {
   id: number; text: string; at: string; spoken: boolean; problem?: string;
+  /** The names of the pictures that went with it. */
+  pictures?: string[];
   /** How long the conversation was when this was told: it is looked for among what came after. */
   after: number;
 }
@@ -218,7 +222,8 @@ export function onLive(cellId: string, listener: LiveListener): () => void {
   return () => { liveListeners.get(cellId)?.delete(listener); };
 }
 /** What went from a workcell to its model or to the web, as it occurs. The map shows it. The server does not keep it. */
-export interface Traffic { cell_id: string; kind: "model" | "web"; model?: string; tokens?: number; host?: string }
+/** `part`: the request is from a part of the Demiurge and not a turn of the agent. `cell_id` is "" when it is for no agent. */
+export interface Traffic { cell_id: string; kind: "model" | "web"; model?: string; tokens?: number; host?: string; part?: string }
 const trafficListeners = new Set<(traffic: Traffic) => void>();
 export function onTraffic(listener: (traffic: Traffic) => void): () => void {
   trafficListeners.add(listener);
@@ -276,8 +281,8 @@ function connect(): void {
     if (data.kind === "event") takeEvents([data.event], true);
     else if (data.kind === "change") refreshSoon();
     else if (data.kind === "requests_in_line" && Array.isArray(data.line)) set({ requestsInLine: data.line });
-    else if (data.kind === "live" && data.cell_id && data.channel === "traffic") {
-      for (const listener of trafficListeners) listener({ cell_id: data.cell_id, ...data.data });
+    else if (data.kind === "live" && (data.cell_id || data.data?.part) && data.channel === "traffic") {
+      for (const listener of trafficListeners) listener({ cell_id: data.cell_id ?? "", ...data.data });
     } else if (data.kind === "live" && data.cell_id) {
       if (data.channel === "shell.started" && typeof data.data?.command === "string") set((s) => ({ doing: { ...s.doing, [data.cell_id]: data.data.command } }));
       for (const listener of liveListeners.get(data.cell_id) ?? []) listener(data.channel, data.data);
@@ -460,15 +465,15 @@ export function workcellsThatNeedYou(): string[] {
  * Say something to one workcell's agent. It goes as it is: no model reads it first and nothing is proposed, because a
  * message to an agent moves no boundary. A running agent reads it before its next step; an ended one picks its work back up.
  */
-export async function tellAWorkcell(cellId: string, text: string, source: "typed" | "voice", saidSoFar = 0): Promise<boolean> {
+export async function tellAWorkcell(cellId: string, text: string, source: "typed" | "voice", saidSoFar = 0, pictures: { id: string; name: string }[] = []): Promise<boolean> {
   const said = text.trim();
   if (!said) return false;
-  const told: ToldAndNotYetRead = { id: counter++, text: said, at: new Date().toISOString(), spoken: source === "voice", after: saidSoFar };
+  const told: ToldAndNotYetRead = { id: counter++, text: said, ...(pictures.length ? { pictures: pictures.map((one) => one.name) } : {}), at: new Date().toISOString(), spoken: source === "voice", after: saidSoFar };
   const change = (how: (list: ToldAndNotYetRead[]) => ToldAndNotYetRead[]) => set((s) => ({ toldAndNotYetRead: { ...s.toldAndNotYetRead, [cellId]: how(s.toldAndNotYetRead[cellId] ?? []) } }));
   change((list) => [...list.slice(-9), told]);
   const failed = (problem: string) => { change((list) => list.map((one) => (one.id === told.id ? { ...one, problem } : one))); toast("bad", problem); return false; };
   try {
-    const { results } = await post<{ results: ApplyResult[] }>("/api/signals/apply", { signals: [{ type: "tell", cell: cellId, text: said }], source: source === "voice" ? "voice" : "console" });
+    const { results } = await post<{ results: ApplyResult[] }>("/api/signals/apply", { signals: [{ type: "tell", cell: cellId, text: said, ...(pictures.length ? { pictures: pictures.map((one) => one.id) } : {}) }], source: source === "voice" ? "voice" : "console" });
     const result = results[0];
     if (!result.ok) return failed(result.error);
     // You have dealt with what it had for you.
@@ -508,7 +513,7 @@ async function loadTheConversationWithTheDemiurge(): Promise<void> {
   try {
     const turns = await get<TurnWithTheDemiurge[]>("/api/demiurge/conversation");
     if (state.console.length || !turns.length) return;
-    set({ console: turns.slice(-12).map((turn): ConsoleEntry => ({ ...entry("typed", turn.heard), at: turn.at, status: "earlier", reply: turn.reply, turn: turn.id, said_then: { proposed: turn.says, applied: turn.applied } })) });
+    set({ console: turns.slice(-12).map((turn): ConsoleEntry => ({ ...entry("typed", turn.heard), ...(turn.pictures?.length ? { pictures: turn.pictures } : {}), at: turn.at, status: "earlier", reply: turn.reply, turn: turn.id, said_then: { proposed: turn.says, applied: turn.applied } })) });
   } catch { /* the conversation starts empty */ }
 }
 
@@ -529,14 +534,15 @@ export function theProposalThatWaits(): ConsoleEntry | undefined {
  * Say something to the Demiurge. It answers in words, with proposed signals, or with both. Nothing is applied here,
  * with one exception: "yes" applies the proposal that waits, as the button does, and "no" dismisses it.
  */
-export async function compile(text: string, source: "typed" | "voice"): Promise<void> {
+export async function compile(text: string, source: "typed" | "voice", pictures: { id: string; name: string; url?: string }[] = []): Promise<void> {
   const waits = theProposalThatWaits(), said = text.trim();
-  if (waits && /[a-z]/i.test(said) && YES.test(said)) return confirm(waits.id);
-  if (waits && NO.test(said)) return dismiss(waits.id);
-  const made = entry(source, text);
+  // A sentence with a picture is not a yes or a no to what waits.
+  if (waits && !pictures.length && /[a-z]/i.test(said) && YES.test(said)) return confirm(waits.id);
+  if (waits && !pictures.length && NO.test(said)) return dismiss(waits.id);
+  const made: ConsoleEntry = { ...entry(source, text), ...(pictures.length ? { pictures } : {}) };
   set((s) => ({ console: [...s.console.slice(-30), made], dockOpen: true }));
   try {
-    const compiled = await post<Compiled>("/api/signals/compile", { text, repo_path: state.repoPath || undefined, waits: waits?.turn });
+    const compiled = await post<Compiled>("/api/signals/compile", { text, repo_path: state.repoPath || undefined, waits: waits?.turn, ...(pictures.length ? { pictures: pictures.map((one) => one.id) } : {}) });
     patch(made.id, { status: "proposed", proposals: compiled.proposals, chosen: compiled.proposals.map((p) => !p.error), unclear: compiled.unclear, reply: compiled.reply ?? compiled.unclear ?? "", turn: compiled.turn });
     // The model took the sentence for the user's yes or no. If the user answered the proposal with a button in the meantime, nothing more is done.
     if (waits && compiled.answer_to_what_waits && state.console.find((one) => one.id === waits.id)?.status === "proposed") {

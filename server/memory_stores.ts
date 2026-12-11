@@ -29,7 +29,7 @@ import { onLive } from "./live.ts";
 import { registerCapability, requireString } from "./broker.ts";
 import { checkScope, createScope, listScopes, removeScope, scopeInWords, USER_SCOPE, type Writer } from "./memory.ts";
 import { MEMORY_STORES_DIR, askTheMemoryService, associativeMemoryIsAvailable } from "./the_service_for_associative_memory.ts";
-import { endpointsToSelect, modelsForANewStore } from "./the_models_of_a_memory_store.ts";
+import { endpointsThatAStoreAsked, endpointsToSelect, modelsForANewStore } from "./the_models_of_a_memory_store.ts";
 import type { Cell, GateLevel, MemoryStore, MemoryStoreAttachment } from "./types.ts";
 
 const run = promisify(execFile);
@@ -68,6 +68,8 @@ export interface MemoryStoreView {
   can_capture: boolean; can_inject: boolean; can_be_removed: boolean;
   /** For an associative store: the time of day of its daily consolidation pass, or "" when no pass starts by itself. */
   consolidates_at?: string;
+  /** For an associative store: the model endpoints that it asked since the Demiurge started. */
+  asks_models?: string[];
   attached: { cell_id: string; cell_name: string; state: Cell["state"]; tools: MemoryStoreAttachment["tools"]; captures: boolean; injects: boolean }[];
 }
 
@@ -102,7 +104,7 @@ function viewOfStore(store: MemoryStore): MemoryStoreView {
   return { id: store.id, kind: store.kind, kind_name: KIND_NAME[store.kind], name: store.name,
     in_words: associative ? "Keeps what was said and done. Finds the lines that relate to a question." : `The markdown files in ${store.folder}.`,
     created_at: store.created_at, created_by: store.created_by, folder: store.folder, holds: lastKnown.get(store.id) ?? store.holds ?? "",
-    can_capture: associative, can_inject: associative, can_be_removed: true, attached, ...(associative ? { consolidates_at: consolidatesAt(store) ?? "" } : {}) };
+    can_capture: associative, can_inject: associative, can_be_removed: true, attached, ...(associative ? { consolidates_at: consolidatesAt(store) ?? "", asks_models: endpointsThatAStoreAsked(store.id) } : {}) };
 }
 
 export function listMemoryStores(): MemoryStoreView[] {
@@ -861,4 +863,36 @@ export async function linesFromItsStores(cell: Cell, message: string): Promise<s
     }
   }
   return parts.join("\n\n");
+}
+
+// ---- pictures ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Keep a picture that an agent looked at in each associative store that records the work of that agent: the file, and
+ * what the model said about it as lines that a search finds. A store that cannot keep it does not stop the agent.
+ * Returns the names of the stores that keep it.
+ */
+export async function keepAPictureInTheStoresOf(cell: Cell, picture: { name: string; type: string; bytes: Buffer }, asked: string, said: string, lookedBy: string): Promise<string[]> {
+  const kept: string[] = [];
+  for (const a of attachmentsOf(cell)) {
+    const store = memoryStores.get(a.store);
+    if (!a.captures || !store || store.kind !== "associative") continue;
+    try {
+      await askTheMemoryService("keep_picture", { store: store.id, session_id: cell.id, agent_name: cell.name, name: picture.name.slice(0, 200), mime: picture.type, data: picture.bytes.toString("base64"), asked, description: said, looked_by: lookedBy }, 120);
+      kept.push(store.name);
+      checkpointSoon(store.id, cell, { other: `a picture that ${cell.name} looked at` });
+    } catch (error) {
+      emit("memory_store.picture_not_kept", `The memory store "${store.name}" did not keep the picture ${picture.name.slice(0, 80)}: ${String((error as Error).message).slice(0, 200)}`, { machine_id: cell.machine_id, cell_id: cell.id }, { store: store.id });
+    }
+  }
+  if (kept.length) emit("memory_store.picture_kept", `The picture ${picture.name.slice(0, 80)} that ${cell.name} looked at is kept in ${kept.map((name) => `"${name}"`).join(", ")}`, { machine_id: cell.machine_id, cell_id: cell.id }, { stores: kept });
+  return kept;
+}
+
+/** The file of one picture that an associative store keeps, or null. `file` is the name that the list of pictures gives. */
+export function pictureOfStore(storeId: string, file: string): { path: string; type: string } | null {
+  const store = memoryStores.get(storeId), found = /^[0-9a-f]{16}\.(png|jpg|gif|webp)$/.exec(file);
+  if (!store || store.kind !== "associative" || !found) return null;
+  const path = join(MEMORY_STORES_DIR, store.id, "plugin-data", "sophia", "images", file);
+  return existsSync(path) ? { path, type: found[1] === "jpg" ? "image/jpeg" : `image/${found[1]}` } : null;
 }

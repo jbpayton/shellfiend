@@ -4,7 +4,8 @@
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { basename, resolve } from "node:path";
-import { get, put } from "./store.ts";
+import { emit, get, put } from "./store.ts";
+import { aboutPicturesFromTheUser, picturesFromTheUser, putPicturesInTheWorkcell } from "./pictures_from_the_user.ts";
 import { cells, credentials, machines, models, tokenLimitWhenNoneIsGiven, DEFAULT_MAX_WORKCELLS_STOOD_UP } from "./registry.ts";
 import { allCapabilities, capability } from "./broker.ts";
 import { capabilityMap, posture, PROFILE_TEXT } from "./policy.ts";
@@ -65,6 +66,8 @@ export interface SpawnRequest {
   /** One goal for `count` workcells (several attempts at the same thing), or one goal per workcell. */
   goal?: string; count?: number; goals?: string[];
   names?: string[]; model?: string;
+  /** The ids of pictures that the user gave for this work. They go into each workcell. */
+  pictures?: string[];
   /** "shared_machine": one new machine for all of them. "machine_each": a machine per workcell. Or the id of a running machine. */
   placement?: string;
   network?: NetworkProfile | Partial<NetworkShape>;
@@ -287,11 +290,15 @@ export async function spawn(request: SpawnRequest): Promise<{ cells: ReturnType<
     if (settled.new_store.attachment) settled.memory.stores = [...(settled.memory.stores ?? []), { ...settled.new_store.attachment, store: made.id }];
   }
   const created: Cell[] = [];
-  for (const [n, goal] of settled.goals.entries()) {
+  const pictures = picturesFromTheUser(request.pictures);
+  for (const [n, goalAsGiven] of settled.goals.entries()) {
     const machine = shared ?? await newMachine();
+    const goal = pictures.length ? `${goalAsGiven}\n\n${aboutPicturesFromTheUser(pictures, "for this work")}` : goalAsGiven;
     const cell = await createCell({ machine_id: machine.id, goal, name: settled.names[n], repo_path: settled.repo, more_repo_paths: settled.more_repos, model: settled.model, credentials: settled.credentials, limits: settled.limits, capabilities: settled.capabilities, exactly_these_capabilities: true,
       who_decides: settled.who_decides, group: settled.group, persona: settled.persona, skills: settled.skills, stays: settled.stays, open_repositories: settled.open_repositories, memory: settled.memory });
     created.push(cell);
+    // A picture that did not get there does not stop the work: the agent finds no file and says so.
+    try { await putPicturesInTheWorkcell(cell, pictures); } catch (error) { emit("picture.not_given", String((error as Error).message).slice(0, 300), { machine_id: cell.machine_id, cell_id: cell.id }, {}); }
     if (settled.start) startAgent(cell.id);
   }
   return { cells: created.map(publicCell) };

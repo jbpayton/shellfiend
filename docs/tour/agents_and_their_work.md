@@ -167,6 +167,17 @@ of them. The engine is a part of Shellfiend and needs nothing but Python and num
   and a model that can see answers it in words. In a run on a local model, an agent that drew a star chart found two
   labels that touched this way, moved them, and looked again. The picture goes to the model in a request of its own
   and never into the agent's conversation, so words hidden in a picture can bend a description and nothing more.
+- **You can hand over a picture.** The paperclip beside the text box takes a sketch, a screenshot or a photo of a
+  whiteboard, and so do paste and drop. Given to the Demiurge with a sentence, the picture goes to its model with
+  your words, and the agent it starts gets the picture as a file in its workcell. Given to an agent, it lands in the
+  workcell and the message says where. In a run on a local model, the Demiurge read a sketch of a traffic board,
+  said which ship was late, and the agent it started built the page from the sketch.
+- **A memory keeps the pictures too.** When an agent with an associative memory looks at a picture, the store keeps
+  the file and what the model said about it. A search finds the picture by those words, and the Pictures tab of the
+  store shows each one with every look at it.
+
+![The Pictures tab of a memory store: a sketch of a traffic board, and what the model said about it.](../pictures/a_memory_store_keeps_a_picture.png)
+
 - **The files of a workcell** come with a file manager and a shell, which you open from the card of the workcell,
   from its machine or from the map. Markdown and HTML files show as pages.
 - **Machines have names** made of three random words, such as `grey-beryl-astrolabe`, so that "Remove the machine

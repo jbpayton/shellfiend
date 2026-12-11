@@ -9,6 +9,7 @@ import { useWhatWasSaid } from "../what_was_said.ts";
 import { Button, DiffStat, Icon, Seal, StateMark, ago, clock, legsOfCell, useStickToBottom, useTick } from "../bits.tsx";
 import { CellSignals, TestsMark, activityOf, isEnded, isLive, tokensOfLimit } from "./Grid.tsx";
 import { Talk } from "./Talk.tsx";
+import { ButtonToAddPictures, PicturesShown, usePicturesToGive } from "./PicturesToGive.tsx";
 
 /** A message the control plane or another workcell put into the conversation says so in its first words. */
 const NOT_FROM_THE_USER = /^\[from ([^,\]]+)[^\]]*\]\s*/;
@@ -94,7 +95,7 @@ export function DockForOneWorkcell({ cell, snapshot }: { cell: Cell; snapshot: S
   useEffect(() => { if (window.matchMedia("(pointer: fine)").matches) input.current?.focus(); setText(""); }, [cell.id]);
   // What was told is shown at once, marked as not read, until it turns up in the agent's conversation.
   useEffect(() => {
-    const read = told.filter((one) => !one.problem && said.list.some((entry, index) => index >= one.after && entry.role === "user" && (entry.content ?? "").trim() === one.text));
+    const read = told.filter((one) => !one.problem && said.list.some((entry, index) => index >= one.after && entry.role === "user" && ((entry.content ?? "").trim() === one.text || (!!one.pictures && (entry.content ?? "").trim().startsWith(`${one.text}\n\n[The user gave you `)))));
     if (read.length) noLongerWaitingToBeRead(cell.id, read.map((one) => one.id));
   }, [said.list, told, cell.id]);
 
@@ -102,11 +103,12 @@ export function DockForOneWorkcell({ cell, snapshot }: { cell: Cell; snapshot: S
   const others = workcellsThatNeedYou().filter((id) => id !== cell.id);
   const activity = activityOf(cell, doing);
   const killed = cell.state === "killed";
-  const tell = (words: string, source: "typed" | "voice") => void tellAWorkcell(cell.id, words, source, said.list.length);
+  const give = usePicturesToGive();
+  const tell = (words: string, source: "typed" | "voice") => void tellAWorkcell(cell.id, words, source, said.list.length, give.take());
   // Heard while speech waits: it joins what is in the box, and the box is where the keys go, so Enter sends it.
   const intoTheBox = (heard: string) => { setText((had) => (had.trim() ? `${had.trimEnd()} ${heard}` : heard)); input.current?.focus(); };
   useEffect(() => { if (heardElsewhere?.cell === cell.id) { intoTheBox(heardElsewhere.text); set({ heardForTheBox: null }); } }, [heardElsewhere, cell.id]);
-  const send = () => { const words = text.trim(); if (!words || killed) return; setText(""); tell(words, "typed"); };
+  const send = () => { const words = text.trim(); if (!words || killed || give.sending) return; setText(""); tell(words, "typed"); };
   const ended = cell.ended_at && isEnded(cell) ? `${cell.state} ${ago(cell.ended_at)}` : "";
 
   return (
@@ -151,6 +153,7 @@ export function DockForOneWorkcell({ cell, snapshot }: { cell: Cell; snapshot: S
             <div className="said-who">{one.spoken && <Icon name="mic" size={11} />}You{one.spoken ? ", as the Demiurge heard it" : ""}<time>{clock(one.at)}</time>
               <span className="grow" />{one.problem ? "did not go" : "not read yet"}</div>
             <div className="said-text">{one.text}</div>
+            {one.pictures && <PicturesShown pictures={one.pictures.map((name) => ({ id: name, name }))} />}
             {one.problem && (
               <div className="row tight">
                 <span className="result-bad grow">{one.problem}</span>
@@ -162,17 +165,19 @@ export function DockForOneWorkcell({ cell, snapshot }: { cell: Cell; snapshot: S
         ))}
       </div>
       <div className="console-input">
-        <textarea ref={input} value={text} disabled={killed} placeholder={killed ? "This agent was stopped" : `Say or type a message for ${cell.name}`} onChange={(e) => setText(e.target.value)}
+        <textarea ref={input} value={text} disabled={killed} placeholder={killed ? "This agent was stopped" : `Say or type a message for ${cell.name}`} onChange={(e) => setText(e.target.value)} onPaste={give.onPaste} onDrop={give.onDrop} onDragOver={give.onDragOver}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
+        <PicturesShown pictures={give.pictures} give={give} sending={give.sending} />
         <div className="row">
           {!killed && <Talk label="Speak" title={heardGoesAtOnce ? `Speak to ${cell.name}. The agent gets the text as the Demiurge heard it` : `Speak to ${cell.name}. The text goes into the box. Push Enter or Send to send it`}
             onHeard={(heard) => (heardGoesAtOnce ? tell(heard, "voice") : intoTheBox(heard))} />}
-          <Button kind="primary" small icon="tell" disabled={!text.trim() || killed} onClick={send}>Send</Button>
+          <Button kind="primary" small icon="tell" disabled={!text.trim() || killed || give.sending} onClick={send}>Send</Button>
+          {!killed && <ButtonToAddPictures give={give} />}
           <span className="grow" />
           <Button small disabled={!others.length} title={others.length ? "You saw this agent. Turn the dock to the next agent that needs you, the most urgent first." : "No other agent needs you"}
             onClick={() => goToTheNextThatNeedsYou()}>Next{others.length ? ` · ${others.length}` : ""}<Icon name="right" size={12} /></Button>
         </div>
-        <div className="console-hint">{whenItReadsIt(cell)}{killed ? "" : " Enter sends. "}
+        <div className="console-hint">{give.pictures.length ? "The picture becomes a file in its workcell, and the agent asks a model about it. " : ""}{whenItReadsIt(cell)}{killed ? "" : " Enter sends. "}
           {!killed && <button type="button" className="linkish heard-how" title={heardGoesAtOnce ? "What you say goes to the agent immediately, as the Demiurge heard it, with any errors. Push to make the text go into the box first." : "What you say goes into the box as text. It goes to the agent when you push Enter or Send. Push to make it go immediately."}
             onClick={() => setWhatIsHeardForAnAgent(heardGoesAtOnce ? "waits in the box" : "goes at once")}>{heardGoesAtOnce ? "Speech goes as heard" : "Speech waits in the box"}</button>}</div>
       </div>

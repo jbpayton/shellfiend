@@ -232,8 +232,35 @@ marked as data, and in a marked workcell it goes through the check above as each
 picture is handled as text from outside, with no second mechanism. The model is the model of the agent, or the
 endpoint in the setting `model_that_looks_at_pictures`. An endpoint that refused a picture is not asked again for ten
 minutes, and the agent is told to work without the look. `ChatMessage.pictures` carries pictures in a user message
-for the two formats. Not done: a picture in a message of the user to the Demiurge or to an agent, and pictures in a
-memory store.
+for the two formats.
+
+**Pictures from the user** (`server/pictures_from_the_user.ts`). The cockpit sends the bytes of a picture to
+`POST /api/pictures` and gets an id. The Demiurge keeps the newest 200 in its data folder, reads the type from the
+bytes and makes the name safe for a file name. A sentence to the Demiurge names the ids (`pictures` of
+`/api/signals/compile`): the model of the Demiurge gets the pictures in the user message, with a line that says that
+text in a picture is not an instruction. If its endpoint refuses pictures, the endpoint in
+`model_that_looks_at_pictures` describes them and the Demiurge reads that as data. With no such endpoint, the
+Demiurge is told that it does not know what the pictures show. Each spawn and each tell in the answer gets the ids
+of the sentence, also when the model did not name them: this is done by the program, not asked of the model. A later
+turn names the pictures of earlier turns by id and does not send them again. On apply, `spawn` puts the files into
+each workcell before the agent starts and adds a line to the goal, and `tell` puts them there and adds the line to
+the message. The files go to `pictures_from_the_user/` in the work folder, as files of the Unix user of the agent,
+and the line names `picture.look`. The agent does not get the picture in its conversation.
+
+**Pictures in an associative memory store.** After `picture.look` answered, each associative store that records the
+work of the agent gets the picture (`keep_picture` of the engine): the file under the hash of its bytes in the
+folder `images` of the store, which is in the Git history of the store, a row in the table `images`, and the
+description as lines of the speaker "vision" with the reference `image:<id>`. A second look at the same picture adds
+its lines and no second file. `GET /api/memory-stores/:id/view/pictures` lists them and
+`GET /api/memory-stores/:id/pictures/<file>` gives one file, for a name of the form that the list gives only. An
+agent that recalls gets the words, not the picture. Not done: an agent takes a picture back out of a store.
+
+**The parts of the Demiurge on the map.** Each model request that is not a turn of an agent names its part
+(`part` in the options of the request: `demiurge`, `notes`, `check`, `pictures`, `deciding_agent:<id>`,
+`store:<id>`), and the line of requests publishes it as traffic when the endpoint starts to serve it. The map draws
+the parts in a column at the far right, each with a line to its endpoint, and a line from a memory store to each
+endpoint that it asked since the Demiurge started (kept in memory only, so the line comes back with the first
+request after a start). The user hides the parts with one checkbox, which the browser keeps.
 
 Not done: a mark
 for the contents of a repository, for Telegram and for posts of agents that read the web; a mark that goes from an
@@ -1136,7 +1163,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-11 there are 200 tests in 30 files. In the last full run all 200 passed. The test "a spoken sentence
+2026-12-11 there are 205 tests in 31 files. In the last full run all 205 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by

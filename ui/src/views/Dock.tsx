@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Cell, PostureLevel, Proposal, RequestInLine, Signal, Snapshot } from "../api.ts";
 import { choose, compile, confirm, dismiss, go, goToTheNextThatNeedsYou, selectCell, set, setDock, setSpeakApprovals, heardForAWorkcell, useStore, workcellsThatNeedYou, type ConsoleEntry } from "../store.ts";
+import { ButtonToAddPictures, PicturesShown, usePicturesToGive } from "./PicturesToGive.tsx";
 import { DockForOneWorkcell } from "./DockForOneWorkcell.tsx";
 import { Talk } from "./Talk.tsx";
 import { PluginsInTheDock } from "./Plugins.tsx";
@@ -123,7 +124,7 @@ function Entry({ entry, snapshot }: { entry: ConsoleEntry; snapshot: Snapshot })
     <div className={`entry status-${entry.status}`}>
       <div className="entry-heard">
         <Icon name={entry.source === "voice" ? "mic" : entry.source === "control" ? "shield" : "right"} size={13} />
-        <p>{entry.heard}</p>
+        <div className="entry-heard-words"><p>{entry.heard}</p>{entry.pictures && <PicturesShown pictures={entry.pictures} />}</div>
         <time>{clock(entry.at)}</time>
       </div>
       {entry.status === "compiling" && <div className="entry-body"><WhereMySentenceIs /></div>}
@@ -170,7 +171,8 @@ export function Dock() {
   const pending = snapshot?.approvals.pending ?? [];
   const questions = snapshot?.questions ?? [];
   const waiting = pending.length + questions.length;
-  const send = () => { const said = text.trim(); if (!said) return; setText(""); void compile(said, "typed"); };
+  const give = usePicturesToGive();
+  const send = () => { const said = text.trim(); if (!said || give.sending) return; setText(""); void compile(said, "typed", give.take()); };
   const speak = useStore((s) => s.speakApprovals);
   const selected = useStore((s) => s.selectedCell);
   const cell = snapshot?.cells.find((one) => one.id === selected && !one.extension_id);
@@ -237,12 +239,14 @@ export function Dock() {
           {snapshot && entries.map((entry) => <Entry key={entry.id} entry={entry} snapshot={snapshot} />)}
         </div>
         <div className="console-input">
-          <textarea ref={input} value={text} placeholder="Talk to the Demiurge" onChange={(e) => setText(e.target.value)}
+          <textarea ref={input} value={text} placeholder="Talk to the Demiurge" onChange={(e) => setText(e.target.value)} onPaste={give.onPaste} onDrop={give.onDrop} onDragOver={give.onDragOver}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
+          <PicturesShown pictures={give.pictures} give={give} sending={give.sending} />
           <div className="row">
-            <Button kind="primary" small disabled={!text.trim()} onClick={send}>Send</Button>
-            <Talk onHeard={(heard) => void compile(heard, "voice")} />
-            <span className="console-hint grow">Enter sends.</span>
+            <Button kind="primary" small disabled={!text.trim() || give.sending} onClick={send}>Send</Button>
+            <Talk onHeard={(heard) => void compile(heard, "voice", give.take())} />
+            <ButtonToAddPictures give={give} />
+            <span className="console-hint grow">{give.pictures.length && !text.trim() ? "Write or say a sentence about the picture." : "Enter sends."}</span>
           </div>
         </div>
       </div>

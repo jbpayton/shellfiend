@@ -28,13 +28,14 @@ import { allCapabilities, capability, sendsDataOut } from "./broker.ts";
 import { capabilityMap, posture, PROFILE_TEXT } from "./policy.ts";
 import { cellDiff, findWorkspace, createMachine, defaultCapabilities, defaultNetwork, destroyMachine, machineStats, writeCellEnvironment } from "./machines.ts";
 import { askBeforeSendsAfterUntrustedData, sendsNeedApprovalAfterUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
-import { endpointThatLooksAtPictures, setEndpointThatLooksAtPictures } from "./an_agent_looks_at_a_picture.ts";
+import { MOST_BYTES_OF_A_PICTURE, endpointThatLooksAtPictures, setEndpointThatLooksAtPictures } from "./an_agent_looks_at_a_picture.ts";
 import { endpointThatChecksUntrustedData, howUntrustedDataIsChecked, setHowUntrustedDataIsChecked } from "./a_check_of_untrusted_data_with_a_model.ts";
 import { planSpawn, publicCell, repoInfo, spawn } from "./spawn.ts";
 import { standingUpSummary } from "./workcells_standing_up_workcells.ts";
 import { answerQuestion, closeQuestion, questionsForTheCockpit } from "./a_workcell_asks_for_the_user.ts";
 import { attentionNow, inQuietHours, markSeen, setWaysToBeTold, tellATestAlert, waysToBeTold, FORMATS_OF_A_POST, TELL_IN_WORDS, URGENCIES, URGENCY_IN_WORDS, type Urgency } from "./workcells_that_need_attention.ts";
 import { isRunning, kill, startAgent } from "./agent/loop.ts";
+import { keepAPictureFromTheUser } from "./pictures_from_the_user.ts";
 import { applySignal, appliedFromATurn, compileSignal, conversationWithTheDemiurge, describeSignal, forgetTheConversationWithTheDemiurge, loosens, removeMachineAndThoseThatUseIt, SIGNALS, type Signal } from "./signals.ts";
 import { onLineOfRequests, requestsInLine } from "./agent/providers.ts";
 import { testCommandsOfRepositories } from "./the_test_command_of_a_repository.ts";
@@ -57,7 +58,7 @@ import {
 } from "./the_cockpit_on_other_devices.ts";
 import {
   attachStore, changeOfStore, consolidateStore, createMemoryStore, setConsolidatesAt, detachStore, detailsOfStore, kindsOfStore, listMemoryStores, putStoreBack, readFileOfStore, removeMemoryStore, renameMemoryStore,
-  searchFilesOfStore, settingsOfStore, useToolOfStore, visualizerOfStore, writeFileOfStore,
+  pictureOfStore, searchFilesOfStore, settingsOfStore, useToolOfStore, visualizerOfStore, writeFileOfStore,
 } from "./memory_stores.ts";
 import { fileOfTheView } from "./the_service_for_associative_memory.ts";
 import { GATE_LEVELS, type Cell, type GateLevel, type Machine, type NetworkProfile, type NetworkShape } from "./types.ts";
@@ -277,7 +278,7 @@ const routes: Route[] = [
     return { results, report, ...(follow_up ? { follow_up } : {}) };
   }],
   ["POST", /^\/api\/signals\/describe$/, ({ body }) => ({ says: describeSignal(body.signal), loosens: loosens(body.signal) })],
-  ["POST", /^\/api\/signals\/compile$/, ({ body }) => { need(typeof body.text === "string" && body.text.trim(), "there is no text to read"); return compileSignal(body.text.trim().slice(0, 2000), typeof body.repo_path === "string" && body.repo_path ? body.repo_path : undefined, typeof body.waits === "string" ? body.waits : undefined); }],
+  ["POST", /^\/api\/signals\/compile$/, ({ body }) => { need(typeof body.text === "string" && body.text.trim(), "there is no text to read"); return compileSignal(body.text.trim().slice(0, 2000), typeof body.repo_path === "string" && body.repo_path ? body.repo_path : undefined, typeof body.waits === "string" ? body.waits : undefined, undefined, body.pictures); }],
   ["POST", /^\/api\/library\/personas$/, ({ body }) => { const saved = savePersona(body); announceChange("library", saved.id); return saved; }],
   ["DELETE", /^\/api\/library\/personas\/([\w-]+)$/, ({ params }) => { const removed = removePersona(params[0]); announceChange("library", params[0]); return removed; }],
   ["GET", /^\/api\/library\/skills\/([\w-]+)$/, ({ params }) => ({ ...findSkill(params[0]), text: textOfSkill(params[0]) })],
@@ -633,6 +634,20 @@ export function startApi(): Promise<{ url: string; token: string }> {
       const refused = admit(door, request, url);
       if (refused) throw new Refusal(refused.includes("token") ? 401 : 403, refused);
       if (request.method === "POST" && url.pathname === "/api/voice/transcribe") { send(200, await transcribe(request)); return; }
+      // The bytes of one picture that a memory store keeps.
+      const kept = request.method === "GET" ? /^\/api\/memory-stores\/([^/]+)\/pictures\/([\w.]+)$/.exec(url.pathname) : null;
+      if (kept) {
+        const picture = pictureOfStore(decodeURIComponent(kept[1]), kept[2]);
+        if (!picture) throw new Refusal(404, "this memory store has no such picture");
+        response.writeHead(200, { "Content-Type": picture.type, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" });
+        createReadStream(picture.path).pipe(response);
+        return;
+      }
+      // A picture that the user gives: the bytes are the body. The answer has the id that a sentence then names.
+      if (request.method === "POST" && url.pathname === "/api/pictures") {
+        try { send(200, keepAPictureFromTheUser(await readBody(request, MOST_BYTES_OF_A_PICTURE + 1024), url.searchParams.get("name") ?? "")); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); }
+        return;
+      }
       if (request.method === "POST" && url.pathname === "/api/voice/speak") {
         const spoken = await speak(request);
         response.writeHead(200, { "Content-Type": spoken.type, "Content-Length": String(spoken.audio.length), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });

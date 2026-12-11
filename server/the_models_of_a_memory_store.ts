@@ -4,8 +4,9 @@
 // own: each call comes here, and goes to a model endpoint that the user configured, with its key and in its line of
 // requests. Which endpoint does which work is in the settings of the store. A new store gets the endpoint that the
 // Demiurge itself uses.
+import { publish } from "./live.ts";
 import { chat, embeddingsFrom, firstTokenFrom, modelsAtTheServerOf, requestsInLine } from "./agent/providers.ts";
-import { memoryStores, models } from "./registry.ts";
+import { announceChange, memoryStores, models } from "./registry.ts";
 import { get } from "./store.ts";
 import { associativeMemoryIsAvailable, theEngineAsksModelsWith } from "./the_service_for_associative_memory.ts";
 import type { ModelConfig } from "./types.ts";
@@ -39,22 +40,33 @@ async function noted<T>(work: string, endpoint: ModelConfig, call: () => Promise
   catch (error) { lastFailure.set(`${work} ${endpoint.id}`, String((error as Error).message).slice(0, 200)); throw error; }
 }
 
+/** The endpoints that each store asked since the Demiurge started. The map draws a line from the store to each. */
+const asked = new Map<string, Set<string>>();
+export const endpointsThatAStoreAsked = (storeId: string): string[] => [...(asked.get(storeId) ?? [])];
+/** The part of the Demiurge that a call of this store is, for the map. */
+function partOf(storeId: unknown, endpoint: ModelConfig): string {
+  const id = String(storeId ?? "");
+  if (!asked.get(id)?.has(endpoint.id)) { asked.set(id, new Set([...(asked.get(id) ?? []), endpoint.id])); if (memoryStores.get(id)) announceChange("memory_store", id); }
+  return `store:${id}`;
+}
+
 theEngineAsksModelsWith(async (kind, about) => {
   const who = `the memory store "${nameOf(about.store)}"`;
   if (kind === "embed") {
     const endpoint = endpointForEmbeddings(about.endpoint);
     const name = String(about.model || "") || (await embeddingsModelAt(endpoint));
     if (!name) throw new Error(`The server of the model endpoint "${endpoint.id}" has no embeddings model. Select a different endpoint in the settings of the store.`);
+    publish("traffic", { kind: "model", model: endpoint.id, part: partOf(about.store, endpoint) });
     return noted("embed", endpoint, () => embeddingsFrom(endpoint, name, (about.input as unknown[]).map(String)));
   }
   if (kind === "choose") {
     const endpoint = endpointFor(about.endpoint);
-    return noted("decider", endpoint, () => firstTokenFrom(endpoint, String(about.prompt ?? ""), Number(about.top_logprobs) || 10, { who: `${who}, to select lines` }));
+    return noted("decider", endpoint, () => firstTokenFrom(endpoint, String(about.prompt ?? ""), Number(about.top_logprobs) || 10, { who: `${who}, to select lines`, part: partOf(about.store, endpoint) }));
   }
   if (kind === "write") {
     const endpoint = endpointFor(about.endpoint);
     const answer = await noted("sleep", endpoint, () => chat(endpoint, [...(about.system ? [{ role: "system" as const, content: String(about.system) }] : []), { role: "user" as const, content: String(about.prompt ?? "") }], [],
-      { max_tokens: Math.max(256, Number(about.max_tokens) || 1024), temperature: Number(about.temperature) || 0, who: `${who}, consolidation` }));
+      { max_tokens: Math.max(256, Number(about.max_tokens) || 1024), temperature: Number(about.temperature) || 0, who: `${who}, consolidation`, part: partOf(about.store, endpoint) }));
     return String(answer.message.content ?? "");
   }
   if (kind === "health") return healthOfTheModels(String(about.store ?? ""));

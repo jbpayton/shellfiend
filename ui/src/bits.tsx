@@ -69,6 +69,7 @@ const PATHS: Record<string, string> = {
   right: "M7 4l6 6-6 6", left: "M13 4l-6 6 6 6", down: "M4 7l6 6 6-6", up: "M4 13l6-6 6 6", branch: "M6 3v14M6 13c0-4 8-2 8-7M14 3v3",
   bell: "M5 14V9a5 5 0 0110 0v5l1.5 2h-13zM8.5 17.5a1.5 1.5 0 003 0", refresh: "M16 10a6 6 0 11-2-4.5M16 3v3h-3", compare: "M8 3v14M12 3v14M3 6h5M12 14h5",
   rewind: "M9 5L4 10l5 5M4 10h7a5 5 0 015 5", test: "M8 3v5l-4 8h12l-4-8V3M7 3h6", speaker: "M3 8v4h3l4 3V5L6 8zM13 7a4 4 0 010 6M15 5a7 7 0 010 10",
+  clip: "M15.5 9.5l-5.6 5.6a3.2 3.2 0 01-4.5-4.5l6-6a2.1 2.1 0 013 3l-5.9 5.9a1 1 0 01-1.5-1.5l5.2-5.2",
   menu: "M3 5h14M3 10h14M3 15h14", sidebar: "M3 4h14v12H3zM12 4v12", dot: "M10 9a1 1 0 100 2 1 1 0 000-2z", upload: "M10 14V4M6 8l4-4 4 4M4 17h12", lock: "M5 9h10v8H5zM7 9V6a3 3 0 016 0v3",
 };
 export function Icon({ name, size = 14 }: { name: string; size?: number }) {

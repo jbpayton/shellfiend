@@ -3,6 +3,7 @@
 // them works, so what differs between endpoints (the path, the header for the key, a parameter name) is handled here.
 import { Agent, fetch } from "undici";
 import { credentials } from "../registry.ts";
+import { publish } from "../live.ts";
 import type { ModelConfig } from "../types.ts";
 
 // A command that the model wrote and that is not valid JSON stays in the conversation, but an endpoint refuses a
@@ -49,6 +50,11 @@ export interface ChatOptions {
   cell_id?: string;
   /** The user waits for this request, so it goes before the requests of agents. */
   first?: boolean;
+  /**
+   * The part of the Demiurge that asks, when the request is not a turn of an agent: "demiurge", "notes", "check",
+   * "pictures", "deciding_agent:<id>" or "store:<id>". The map shows the request on the line of that part.
+   */
+  part?: string;
 }
 
 export async function chat(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions = {}): Promise<ChatResult> {
@@ -135,6 +141,7 @@ async function inLine<T>(model: ModelConfig, options: ChatOptions, run: () => Pr
     });
     lineChanged();
     try { options.on_waited?.(Date.now() - Date.parse(one.since)); } catch { /* the count of the caller is its own matter */ }
+    if (options.part) publish("traffic", { kind: "model", model: model.id, part: options.part }, options.cell_id);
     return await run();
   } finally {
     line.splice(line.indexOf(one), 1);
@@ -218,7 +225,8 @@ async function post(model: ModelConfig, body: unknown, signal?: AbortSignal): Pr
     }
     last = new ModelCallError(`The model endpoint "${model.id}" refused the request with status ${response.status}: ${text.slice(0, 500)}`, response.status, text);
     // A reply of the model that the endpoint cannot read is not a fault of the endpoint: the loop of the agent decides.
-    if ((response.status < 500 && response.status !== 429) || /parse tool call|tool call arguments/i.test(text)) break;
+    // An endpoint that does not take pictures says so with each try (llama-server with the status 500).
+    if ((response.status < 500 && response.status !== 429) || /parse tool call|tool call arguments|(image|vision|multimodal)[^.]{0,40}not supported|mmproj/i.test(text)) break;
   }
   throw last;
 }

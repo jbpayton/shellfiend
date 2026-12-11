@@ -105,7 +105,7 @@ DEFAULTS: Dict[str, Any] = {
     "full_capture_contexts": ["primary"],
     "echo_threshold": 0.5,
     "ground_check": True,             # flag agent replies that assert facts about the user out of nowhere
-    "keep_images": True,              # copy images the Demiurge cached (it deletes them after a day) into the store's store
+    "keep_images": True,              # keep a copy of each picture that an agent looked at in the folder of the store
     # timeouts (seconds)
     "embed_timeout": 5.0,
     "embed_max_chars": 3000,          # longer inputs are embedded from their start (embedding servers cap context;
@@ -243,8 +243,7 @@ FIELDS: List[Tuple[str, str, Dict[str, Any]]] = [
      {"when": _ADVANCED}),
     ("inject_thoughts", "The agent's own kept thoughts can be injected before a reply, labelled as its thoughts",
      {"when": _ADVANCED, "choices": ["on", "off"], "default": "on"}),
-    ("keep_images", "Keep a copy of each image you send (the Demiurge deletes its own after a day), so it can be looked at "
-                    "again later", {"when": _ADVANCED, "choices": ["on", "off"], "default": "on"}),
+    ("keep_images", "Keep a copy of each picture that an agent looked at, with what the model said about it", {"when": _ADVANCED, "choices": ["on", "off"], "default": "on"}),
     ("window_sentences", "Sentences per raw-record window", {"when": _ADVANCED}),
     ("window_chars", "Characters per raw-record window", {"when": _ADVANCED}),
     ("code_block_chars", "Long code blocks become one window truncated to this many characters",

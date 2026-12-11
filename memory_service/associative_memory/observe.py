@@ -519,6 +519,30 @@ def entity(path: str | Path, cfg: Dict[str, Any], key: str) -> Optional[Dict[str
             "page_built": view["built_night"] if view else None}
 
 
+# ---------------------------------------------------------------- pictures
+def pictures(path: str | Path, limit: int = 200) -> Dict[str, Any]:
+    """The pictures that the store keeps, the newest first, each with what a model said about it at each look."""
+    with reader(path) as c:
+        try:
+            rows = c.execute("""SELECT id, file, mime, bytes, source, first_said, session_id, caption, caption_by FROM images
+                                WHERE file IS NOT NULL ORDER BY first_said DESC LIMIT ?""", (limit,)).fetchall()
+        except sqlite3.OperationalError:            # a store from before pictures were kept
+            return {"pictures": []}
+        out = []
+        for r in rows:
+            # One look at a picture is kept as several lines with one time. Here they are one text again.
+            looks: List[Dict[str, Any]] = []
+            for w in c.execute("SELECT said, text FROM windows WHERE ref=? ORDER BY said, rowid", (f"image:{r['id']}",)).fetchall():
+                if looks and looks[-1]["at"] == w["said"]:
+                    looks[-1]["text"] += " " + w["text"]
+                else:
+                    looks.append({"at": w["said"], "text": w["text"]})
+            out.append({"id": r["id"], "file": r["file"], "mime": r["mime"], "bytes": r["bytes"], "name": r["source"],
+                        "kept_at": r["first_said"], "session_id": r["session_id"], "description": r["caption"],
+                        "described_by": r["caption_by"], "looks": looks})
+    return {"pictures": out}
+
+
 # ------------------------------------------------------------------ recall
 def recall_list(path: str | Path, cfg: Dict[str, Any], limit: int = 60, before: Optional[float] = None) -> Dict[str, Any]:
     with reader(path) as c:

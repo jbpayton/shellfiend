@@ -10,7 +10,7 @@
 //
 // <route> is what follows "#/", e.g. "workcells" or "workcell/wc_123/boundary".
 // Steps, separated by ";":  click=<css or text=...> | type=<css>=<text> | clickinframe=<css or text=...> | typeinframe=<css>=<text> | keys=<text> | press=<key> | wait=<ms> | waitfor=<css> | hover=<css>
-//                           scroll=<css>=<px> | wheel=<css>=<px> | drag=<css>=<fx>,<fy>,<dx>,<dy> | clickat=<css>=<fx>,<fy> | select=<css>=<value> | go=<route> | shot=<file.png> (a picture in the middle)
+//                           scroll=<css>=<px> | wheel=<css>=<px> | drag=<css>=<fx>,<fy>,<dx>,<dy> | clickat=<css>=<fx>,<fy> | select=<css>=<value> | file=<css of a file input>=<path> | go=<route> | shot=<file.png> (a picture in the middle)
 // The control plane is found through SHELLFIEND_PORT (default 8666) and SHELLFIEND_DATA_DIR (for the session token).
 // Console errors and failed requests of the page are printed, so a run is also a check that the page is clean.
 import { chromium } from "playwright-core";
@@ -106,6 +106,7 @@ for (const step of steps.split(";").map((s) => s.trim()).filter(Boolean)) {
   else if (verb === "wait") await page.waitForTimeout(Number(value));
   else if (verb === "go") { await page.evaluate((to) => { window.location.hash = "/" + to; }, value); await page.waitForTimeout(700); }
   else if (verb === "shot") await page.screenshot({ path: value, fullPage: full });
+  else if (verb === "file") { const cut = value.lastIndexOf("="); await page.locator(value.slice(0, cut)).first().setInputFiles(value.slice(cut + 1)); }
   else if (verb === "select") { const cut = value.lastIndexOf("="); await page.locator(value.slice(0, cut)).first().selectOption(value.slice(cut + 1)); }
   else if (verb === "scroll") { const cut = value.lastIndexOf("="); const selector = value.slice(0, cut), amount = value.slice(cut + 1); await page.$eval(selector, (element, by) => { element.scrollTop += by; }, Number(amount)); }
   else if (verb === "waitfor") await page.waitForSelector(value, { timeout: 180000 });

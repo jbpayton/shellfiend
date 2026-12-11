@@ -5,6 +5,7 @@
 //   then     the channels
 //   middle   the agents, each in its workcell with its helpers
 //   right    what the agents use: model endpoints, memory stores, credentials, repositories, machines, the web
+//   far right the parts of the Demiurge that ask a model themselves, when the user shows them
 // An agent is not in a machine: it uses one. Thus a machine is on the right, with a line from each agent that uses it.
 // The Demiurge is the ground of the map, not a thing on it: every line goes through it.
 // Traffic is drawn outside React: a dot travels along a line and the line stays bright for some seconds.
@@ -17,8 +18,8 @@ import { Empty, Icon, PROFILE_LABEL, StateMark, count, inTime, rests } from "../
 
 // ---- the layout: a pure function from the records to things and lines with coordinates ---------------------------------
 
-export type KindOfThing = "you" | "gateway" | "time" | "channel" | "machine" | "agent" | "model" | "store" | "credential" | "repository" | "web";
-export type KindOfLine = "you" | "gateway" | "time" | "channel" | "helper" | "made" | "model" | "store" | "credential" | "repository" | "machine" | "web";
+export type KindOfThing = "you" | "gateway" | "time" | "channel" | "machine" | "agent" | "model" | "store" | "credential" | "repository" | "web" | "part";
+export type KindOfLine = "you" | "gateway" | "time" | "channel" | "helper" | "made" | "model" | "store" | "credential" | "repository" | "machine" | "web" | "part";
 export interface Thing {
   id: string; kind: KindOfThing; x: number; y: number; w: number; h: number;
   /** Where its lines meet it, from the top of the canvas. */
@@ -81,6 +82,11 @@ function across(x1: number, y1: number, x2: number, y2: number): string {
   const reach = Math.max(28, Math.abs(x2 - x1) * 0.5) * (x2 >= x1 ? 1 : -1);
   return `M${round(x1)} ${round(y1)}C${round(x1 + reach)} ${round(y1)} ${round(x2 - reach)} ${round(y2)} ${round(x2)} ${round(y2)}`;
 }
+/** The line between two things in one column, with a bow at their right. */
+function bowAtRight(a: Box, b: Box): string {
+  const reach = bowReach(a, b), ax = a.x + a.w, bx = b.x + b.w;
+  return `M${round(ax)} ${round(a.cy)}C${round(ax + reach)} ${round(a.cy)} ${round(bx + reach)} ${round(b.cy)} ${round(bx)} ${round(b.cy)}`;
+}
 const bowReach = (a: Box, b: Box): number => 14 + Math.min(30, Math.abs(b.cy - a.cy) * 0.1);
 /** The line between the edges of two things. Two things in one column get a bow at their left. */
 function join(a: Box, b: Box): string {
@@ -118,8 +124,30 @@ function place(items: { want: number; h: number }[], gap: number, top: number): 
   return tops;
 }
 
-export function layout(snapshot: Snapshot, options: { showStopped: boolean; /** The width that there is for the map. */ width?: number }): Layout {
-  const { xLeft: X_LEFT, leftW: LEFT_W, xChannels: X_CHANNELS, channelW: CHANNEL_W, xMachines: X_MACHINES, machineW: MACHINE_W, xAgents: X_AGENTS, agentW: AGENT_W, xResources: X_RESOURCES, resourceW: RESOURCE_W, width } = columns(options.width || USUAL);
+/**
+ * The parts of the Demiurge that ask a model themselves. `endpoint` is the model endpoint that a part asks, or ""
+ * when it asks the model of the agent that it works for.
+ */
+export interface PartThatUsesAModel { id: string; name: string; above: string; endpoint: string; does: string; page: string[] }
+export function partsThatUseAModel(snapshot: Snapshot): PartThatUsesAModel[] {
+  const settings = snapshot.settings, check = snapshot.check_of_untrusted_data, parts: PartThatUsesAModel[] = [];
+  parts.push({ id: "demiurge", name: "Reads what you say", above: "Demiurge", endpoint: settings.signal_model, does: "It makes proposed signals from what you type or say.", page: ["broker", "models"] });
+  if ((snapshot.memory_of_the_demiurge ?? []).some((store) => store.writes))
+    parts.push({ id: "notes", name: "Keeps notes", above: "Demiurge", endpoint: settings.signal_model, does: "It writes notes from what you say to the Demiurge, for later conversations.", page: ["broker", "models"] });
+  for (const agent of snapshot.deciding_agents)
+    parts.push({ id: `deciding_agent:${agent.id}`, name: agent.name, above: "Deciding agent", endpoint: agent.model, does: "It approves or refuses the requests that your rules give to it.", page: ["broker", "deciding"] });
+  if (check && check.level !== "off")
+    parts.push({ id: "check", name: "Checks untrusted data", above: "Demiurge", endpoint: check.model, does: "After a workcell read untrusted data, it reads each output for text that tries to give orders to an AI.", page: ["broker", "deciding"] });
+  if (snapshot.model_that_looks_at_pictures !== undefined)
+    parts.push({ id: "pictures", name: "Looks at pictures", above: "Demiurge", endpoint: snapshot.model_that_looks_at_pictures, does: "It answers the question of an agent about a picture, in text.", page: ["broker", "models"] });
+  return parts;
+}
+const PART_SPACE = 64, PART_W = 168, PART_H = 36;
+
+export function layout(snapshot: Snapshot, options: { showStopped: boolean; /** The width that there is for the map. */ width?: number; /** Show the parts of the Demiurge that ask a model. */ showParts?: boolean }): Layout {
+  const forParts = options.showParts ? PART_SPACE + PART_W : 0;
+  const { xLeft: X_LEFT, leftW: LEFT_W, xChannels: X_CHANNELS, channelW: CHANNEL_W, xMachines: X_MACHINES, machineW: MACHINE_W, xAgents: X_AGENTS, agentW: AGENT_W, xResources: X_RESOURCES, resourceW: RESOURCE_W, width: widthOfColumns } = columns((options.width || USUAL) - forParts);
+  const width = widthOfColumns + forParts;
   const things: Thing[] = [], byId = new Map<string, Thing>(), lines: Line[] = [], tied = new Set<string>();
   const workcells: Layout["workcells"] = [], labels: Layout["labels"] = [];
   const add = (thing: Thing): Thing => { things.push(thing); byId.set(thing.id, thing); return thing; };
@@ -313,6 +341,30 @@ export function layout(snapshot: Snapshot, options: { showStopped: boolean; /** 
     bottom = Math.max(bottom, top + block.h);
   });
 
+  // ---- the far right: the parts of the Demiurge that ask a model, each near its endpoint
+  if (options.showParts) {
+    const modelThings = snapshot.models.map((model) => byId.get(`model:${model.id}`)).filter(isThing);
+    const middleOfModels = modelThings.length ? mean(modelThings.map((one) => one.cy)) : TOP;
+    const X_PARTS = X_RESOURCES + RESOURCE_W + PART_SPACE;
+    const parts = partsThatUseAModel(snapshot).map((part) => ({ part, to: byId.get(`model:${part.endpoint}`) })).map((one) => ({ ...one, want: one.to ? one.to.cy : middleOfModels, h: PART_H }))
+      .sort((a, b) => a.want - b.want);
+    // The label is above the first part.
+    const tops = place(parts, 6, TOP + LABEL);
+    if (parts.length) labels.push({ x: X_PARTS, y: tops[0] - LABEL, text: "Parts of the Demiurge" });
+    parts.forEach(({ part, to }, index) => {
+      const top = tops[index];
+      const thing = add({ id: `part:${part.id}`, kind: "part", x: X_PARTS, y: top, w: PART_W, h: PART_H, cy: top + PART_H / 2, name: part.name, above: part.above, record: part.id,
+        words: part.above === "Deciding agent" ? `the deciding agent ${part.name}` : `the part of the Demiurge that ${part.name.charAt(0).toLowerCase()}${part.name.slice(1)}`, page: part.page });
+      if (to) tie("part", thing, to);
+      bottom = Math.max(bottom, top + PART_H);
+    });
+    // A memory store that asks a model is a part too: a line from the store to each endpoint that it asked.
+    for (const store of snapshot.memory_stores?.stores ?? []) for (const endpoint of store.asks_models ?? []) {
+      const from = byId.get(`store:${store.id}`), to = byId.get(`model:${endpoint}`);
+      if (from && to) tie("part", from, to, { d: bowAtRight(from, to) });
+    }
+  }
+
   const between: Layout["between"] = new Map();
   for (const line of lines) {
     between.set(`${line.from}|${line.to}`, { id: line.id, d: line.d, reverse: false });
@@ -347,6 +399,11 @@ function storesFor(snapshot: Snapshot, cellId: string, capability: string): stri
 /** What went to a model or to the web, as dots: one stage after the other. */
 function legsOfTraffic(traffic: Traffic, snapshot: Snapshot): Leg[][] {
   const cell = snapshot.cells.find((one) => one.id === traffic.cell_id);
+  if (traffic.kind === "model" && traffic.part) {
+    // A part of the Demiurge asks: from the agent that it works for (if there is one) to the part, then to the model and back.
+    const part = traffic.part.startsWith("store:") ? traffic.part : `part:${traffic.part}`, model = `model:${traffic.model ?? ""}`;
+    return [...(cell ? [[{ a: `agent:${cell.id}`, b: part, kind: "model" as const }]] : []), [{ a: part, b: model, kind: "model" }], [{ a: model, b: part, kind: "model" }]];
+  }
   if (traffic.kind === "model") {
     const agent = `agent:${traffic.cell_id}`, model = `model:${traffic.model ?? cell?.model ?? ""}`;
     return [[{ a: agent, b: model, kind: "model" }], [{ a: model, b: agent, kind: "model" }]];
@@ -391,7 +448,10 @@ function pathFor(map: Layout, a: string, b: string): { key: string; d: string; r
   const line = map.between.get(`${a}|${b}`);
   if (line) return { key: line.id, d: line.d, reverse: line.reverse };
   const from = map.byId.get(a), to = map.byId.get(b);
-  return from && to && from !== to ? { key: `~${a}|${b}`, d: join(from, to), reverse: false } : null;
+  if (!from || !to || from === to) return null;
+  // A memory store and a model endpoint are in one column, with the lines of the agents at their left.
+  const d = (from.kind === "store" && to.kind === "model") || (from.kind === "model" && to.kind === "store") ? bowAtRight(from, to) : join(from, to);
+  return { key: `~${a}|${b}`, d, reverse: false };
 }
 
 interface Run {
@@ -405,9 +465,9 @@ const SVG = "http://www.w3.org/2000/svg";
  * A dot travels along the line, then the line fades. With "prefers-reduced-motion" the line lights and no dot moves.
  * Nothing is drawn while the tab is hidden.
  */
-function useTraffic(map: Layout | null, snapshot: Snapshot | null, layer: RefObject<SVGGElement | null>): void {
-  const latest = useRef({ map, snapshot });
-  latest.current = { map, snapshot };
+function useTraffic(map: Layout | null, snapshot: Snapshot | null, layer: RefObject<SVGGElement | null>, showParts: boolean): void {
+  const latest = useRef({ map, snapshot, showParts });
+  latest.current = { map, snapshot, showParts };
   const runs = useRef<Run[]>([]);
   useEffect(() => {
     let frame = 0;
@@ -487,7 +547,7 @@ function useTraffic(map: Layout | null, snapshot: Snapshot | null, layer: RefObj
       }
       if (runs.current.length && !frame) frame = window.requestAnimationFrame(tick);
     };
-    const stopTraffic = onTraffic((traffic) => { const { snapshot: records } = latest.current; if (records) play(legsOfTraffic(traffic, records)); });
+    const stopTraffic = onTraffic((traffic) => { const { snapshot: records, showParts: parts } = latest.current; if (records && (parts || !traffic.part)) play(legsOfTraffic(traffic, records)); });
     const stopEvents = onEvent((event) => {
       const { snapshot: records } = latest.current;
       // Only what occurs while the page is open. The events that the cockpit gets when it catches up are history.
@@ -578,6 +638,10 @@ function factsOf(thing: Thing, snapshot: Snapshot): ReactNode[] {
     }
     case "repository":
       return [`workcells of: ${snapshot.cells.filter((cell) => !cell.in_workcell_of && repositoriesOf(cell).some((workspace) => workspace.repo_name === thing.record)).map((cell) => cell.name).join(", ")}`];
+    case "part": {
+      const part = partsThatUseAModel(snapshot).find((one) => one.id === thing.record);
+      return part ? [part.does, part.endpoint ? `model endpoint ${part.endpoint}` : "It uses the model of the agent that it works for.", "Each request is in the line of requests of its endpoint."] : [];
+    }
     case "web": return ["All web traffic of a machine goes through the proxy."];
     case "you": return ["You can post on each channel."];
   }
@@ -591,11 +655,17 @@ const SMALLEST = 0.3, SMALLEST_FIT = 0.6, LARGEST = 2.5, STEP = 1.25, IN_SIGHT =
 /** The view that the user set. It stays while the cockpit is open. Null: the map shows everything. */
 let keptView: View | null = null;
 
-const ICON: Partial<Record<KindOfThing, string>> = { time: "clock", machine: "server", channel: "chat", model: "terminal", store: "store", credential: "key", repository: "branch", web: "globe" };
+/** If the map shows the parts of the Demiurge that ask a model. The browser keeps what the user selected. */
+const PARTS_KEY = "shellfiend.map.parts_of_the_demiurge";
+const partsAreShown = (): boolean => { try { return localStorage.getItem(PARTS_KEY) !== "hidden"; } catch { return true; } };
+
+const ICON: Partial<Record<KindOfThing, string>> = { time: "clock", machine: "server", channel: "chat", model: "terminal", store: "store", credential: "key", repository: "branch", web: "globe", part: "shield" };
 
 export function MapView() {
   const snapshot = useStore((s) => s.snapshot);
   const [showStopped, setShowStopped] = useState(false);
+  const [showParts, setShowParts] = useState(partsAreShown);
+  const keepShowParts = (show: boolean): void => { setShowParts(show); try { localStorage.setItem(PARTS_KEY, show ? "shown" : "hidden"); } catch { /* it lasts as long as the page */ } };
   const [selected, setSelected] = useState<string[]>([]);
   const [over, setOver] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -611,9 +681,9 @@ export function MapView() {
     watch.observe(scroller);
     return () => watch.disconnect();
   }, [scroller]);
-  const map = useMemo(() => (snapshot ? layout(snapshot, { showStopped, width: room }) : null), [snapshot, showStopped, room]);
+  const map = useMemo(() => (snapshot ? layout(snapshot, { showStopped, showParts, width: room }) : null), [snapshot, showStopped, showParts, room]);
   const layer = useRef<SVGGElement | null>(null);
-  useTraffic(map, snapshot, layer);
+  useTraffic(map, snapshot, layer, showParts);
 
   // The pointer is over a thing: its lines and the things at their other ends stay bright.
   const lit = useMemo(() => {
@@ -785,6 +855,7 @@ export function MapView() {
         <h1>Map</h1>
         <span className="sub">The map shows what is there and what can talk to what. Each line on the map goes through the Demiurge, which records it. Select things on the map, then tell the Demiurge what to change.</span>
         <span className="grow" />
+        <label className="check" title="The Demiurge asks a model for some of its own work. Examples: it reads what you say, it decides a request, and it checks untrusted data."><input type="checkbox" checked={showParts} onChange={(event) => keepShowParts(event.target.checked)} />Show the parts of the Demiurge that use a model</label>
         <label className="check"><input type="checkbox" checked={showStopped} onChange={(event) => setShowStopped(event.target.checked)} />Show stopped agents</label>
       </div>
       <div className="map-legend">

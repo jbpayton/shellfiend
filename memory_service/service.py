@@ -344,6 +344,16 @@ def do_capture(r: Dict[str, Any]) -> Dict[str, Any]:
         return {"stored": s.capture_as(str(r.get("agent_name") or "")).process_messages(str(r["session_id"]), messages)}
 
 
+def do_keep_picture(r: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep a picture that an agent looked at, with what the model said about it."""
+    s = store(r["store"])
+    with s.gate.together():
+        return {"kept": s.capture_as(str(r.get("agent_name") or "")).keep_picture(
+            base64.b64decode(str(r.get("data") or "")), str(r.get("name") or "picture"), str(r.get("mime") or ""),
+            str(r.get("description") or ""), asked=str(r.get("asked") or ""), looked_by=str(r.get("looked_by") or ""),
+            session_id=str(r.get("session_id") or ""))}
+
+
 def do_prefetch(r: Dict[str, Any]) -> Dict[str, Any]:
     s = store(r["store"])
     with s.gate.together():

@@ -27,6 +27,11 @@ repositories, machines and the web. You and the channels are on the left. An age
 because it uses one, and a line shows which. A line lights up when something crosses it. You can pan and zoom the
 map, but it is not a flow editor and you cannot drag a line.
 
+The Demiurge asks a model for some of its own work, and those parts are on the map as well, at the far right: the
+part that reads what you say, each deciding agent, the check of untrusted data, the look at pictures, and the notes
+that the Demiurge keeps. Each has a line to the model endpoint that it asks, and the line lights up when it asks. A
+memory store that asks a model gets a line too. One checkbox above the map hides all of them.
+
 ![The map, with thirteen agents, three models, four repositories and five machines.](../pictures/the_map.png)
 
 *Two minutes into the run, the model is serving eight requests, and the lit line is `cryptverb` talking to GPT.*

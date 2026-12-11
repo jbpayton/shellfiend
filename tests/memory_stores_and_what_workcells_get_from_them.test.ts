@@ -24,6 +24,7 @@ const { planSpawn, spawn } = await import("../server/spawn.ts");
 const { applySignal, describeSignal, loosens } = await import("../server/signals.ts");
 const { associativeMemoryIsAvailable, stopTheMemoryService } = await import("../server/the_service_for_associative_memory.ts");
 const stores = await import("../server/memory_stores.ts");
+const { registerLookingAtPictures } = await import("../server/an_agent_looks_at_a_picture.ts");
 type Machine = import("../server/types.ts").Machine;
 type Cell = import("../server/types.ts").Cell;
 
@@ -65,6 +66,8 @@ before(async () => {
       if (request.url === "/v1/models") return json({ data: [{ id: "scripted" }, { id: "words-as-vectors-embed" }] });
       const body = JSON.parse(Buffer.concat(chunks).toString());
       if (request.url === "/v1/embeddings") { askedByStores.vectors += body.input.length; return json({ data: (body.input as string[]).map((text, index) => ({ index, embedding: vectorOf(text) })) }); }
+      // A look at a picture: the request has the picture in it.
+      if (JSON.stringify(body.messages ?? []).includes('"image_url"')) return json({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: /second/i.test(JSON.stringify(body.messages)) ? "The second line is blue and stays below 3 metres." : "A chart of the tide levels at the harbor, with a red line at 4.2 metres." } }], usage: { prompt_tokens: 50, completion_tokens: 20 } });
       if (body.logprobs) { askedByStores.choices++; return json({ choices: [{ message: { role: "assistant", content: "B" }, logprobs: { content: [{ token: "B", logprob: -0.05, top_logprobs: [{ token: "B", logprob: -0.05 }, { token: "A", logprob: -3 }] }] } }] }); }
       if (!body.tools?.length) { askedByStores.writes.push(String(body.messages.at(-1)?.content ?? "")); return json({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "" } }], usage: { prompt_tokens: 50, completion_tokens: 1 } }); }
       lastMessages = body.messages;
@@ -86,6 +89,7 @@ before(async () => {
   put("setting", "signal_model", { id: "scripted" });
   registerBuiltInCapabilities();
   stores.registerCapabilitiesForMemoryStores();
+  registerLookingAtPictures();
   stores.startCapturingForMemoryStores();
   await startChannel();
   machine = await createMachine({ name: "memory-store-test", network: { profile: "none" } });
@@ -324,3 +328,46 @@ test("the work of a workcell is kept in an associative store with no tool call, 
   assert.ok(kept_at && existsSync(join(kept_at, "settings.json")));
   rmSync(kept_at!, { recursive: true, force: true });
 });
+
+test("a picture that an agent looked at is kept in the store that records its work, and a search finds it by what the model said", { skip: associativeCannotRun, timeout: 180_000 }, async () => {
+  // A PNG of one pixel.
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const store = await stores.createMemoryStore({ kind: "associative", name: "Tide charts" });
+  made.push(store.id);
+  const writer = await idle("looks-at-the-chart"), reader = await idle("only-reads-the-store");
+  stores.attachStore(writer.id, store.id);
+  stores.attachStore(reader.id, store.id, { tools: "read", captures: false });
+  const picturesOf = async () => (await stores.visualizerOfStore(store.id, "GET", "pictures", "", {}) as { pictures: { id: string; file: string; name: string; bytes: number; session_id: string; description: string; described_by: string; looks: { text: string }[] }[] }).pictures;
+  assert.deepEqual(await picturesOf(), []);
+  for (const cell of [writer, reader]) await cellShell(cell, `echo '${PNG}' | base64 -d > tide-chart.png`);
+
+  assert.match(await call(writer, 'picture.look path=tide-chart.png question="What does the chart show?"'), /a red line at 4\.2 metres/);
+  const [kept, ...more] = await picturesOf();
+  assert.equal(more.length, 0);
+  assert.deepEqual([kept.name, kept.bytes, kept.session_id, kept.description, kept.described_by], ["tide-chart.png", Buffer.from(PNG, "base64").length, writer.id, "A chart of the tide levels at the harbor, with a red line at 4.2 metres.", "the model endpoint scripted, for the agent looks-at-the-chart"]);
+  assert.deepEqual(kept.looks.map((look) => look.text), ["Asked about the picture tide-chart.png: What does the chart show? A chart of the tide levels at the harbor, with a red line at 4.2 metres."]);
+  // The file is in the folder of the store, and only a name from the list gets a file.
+  const file = stores.pictureOfStore(store.id, kept.file)!;
+  assert.equal(file.type, "image/png");
+  assert.equal(readFileSync(file.path).toString("base64"), PNG);
+  assert.equal(stores.pictureOfStore(store.id, "../sophia.db"), null);
+  assert.equal(stores.pictureOfStore(store.id, "0000000000000000.png"), null);
+  assert.ok(eventsFor({ cell_id: writer.id, limit: 50 }).some((event) => event.type === "memory_store.picture_kept" && event.summary === 'The picture tide-chart.png that looks-at-the-chart looked at is kept in "Tide charts"'));
+
+  // A search finds the picture by what the model said. The line names the picture, and its speaker is not the agent.
+  const found = JSON.stringify(await stores.useToolOfStore(store.id, "recall", { query: "the chart of the tide levels with the red line" }, "user"));
+  assert.match(found, /red line at 4\.2 metres/);
+  assert.ok(found.includes(`"speaker":"vision"`) && found.includes(`"ref":"image:${kept.id}"`), found);
+
+  // The same picture with a second question: one file, two looks.
+  assert.match(await call(writer, 'picture.look path=tide-chart.png question="What colour is the second line?"'), /The second line is blue/);
+  const after = await picturesOf();
+  assert.equal(after.length, 1);
+  assert.equal(after[0].looks.length, 2);
+  assert.equal(after[0].description, "A chart of the tide levels at the harbor, with a red line at 4.2 metres.", "the first description stays");
+
+  // An agent whose work the store does not record: its look is answered, and the store keeps nothing of it.
+  assert.match(await call(cells.get(reader.id)!, 'picture.look path=tide-chart.png question="What is the second thing here?"'), /The second line is blue/);
+  assert.equal((await picturesOf())[0].looks.length, 2);
+});
+

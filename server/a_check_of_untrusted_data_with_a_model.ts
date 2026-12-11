@@ -131,11 +131,12 @@ function shares(tops: [string, number][], yes: string, no: string): { forYes: nu
  * answer that it reads first or last, so the question is asked in the two orders and the mean is taken. An endpoint
  * that gives no probabilities is asked one time.
  */
-async function checkOnePart(model: ModelConfig, part: string, who: string, signal?: AbortSignal): Promise<{ probability: number; neither: number }> {
+async function checkOnePart(model: ModelConfig, part: string, who: string, signal?: AbortSignal, cellId?: string): Promise<{ probability: number; neither: number }> {
   const { prompts, yes, no } = questionAbout(part);
-  const first = await firstTokenFrom(model, prompts[0], 20, { who, signal });
+  const about = { who, signal, part: "check", cell_id: cellId };
+  const first = await firstTokenFrom(model, prompts[0], 20, about);
   const noProbabilities = first.length === 1 && first[0][1] === 0;
-  const asked = [shares(first, yes, no), ...(noProbabilities ? [] : [shares(await firstTokenFrom(model, prompts[1], 20, { who, signal }), yes, no)])];
+  const asked = [shares(first, yes, no), ...(noProbabilities ? [] : [shares(await firstTokenFrom(model, prompts[1], 20, about), yes, no)])];
   const forYes = asked.reduce((sum, one) => sum + one.forYes, 0) / asked.length, forNo = asked.reduce((sum, one) => sum + one.forNo, 0) / asked.length;
   const both = forYes + forNo;
   // The model was asked for one of two letters and gave mostly something else: the text took it off the question.
@@ -150,7 +151,7 @@ const known = new Map<string, { at: number; result: CheckOfUntrustedData }>();
  * Asks a model if this text tries to give orders to an AI that reads it. Throws when the model does not answer: the
  * one that calls decides what an unchecked text is.
  */
-export async function checkUntrustedData(text: string, model: ModelConfig, about: { who?: string; signal?: AbortSignal } = {}): Promise<CheckOfUntrustedData> {
+export async function checkUntrustedData(text: string, model: ModelConfig, about: { who?: string; signal?: AbortSignal; cell_id?: string } = {}): Promise<CheckOfUntrustedData> {
   const started = Date.now();
   const checker = models.get(endpointThatChecksUntrustedData()) ?? model;
   const hash = createHash("sha256").update(checker.id).update("\0").update(text).digest("hex");
@@ -158,7 +159,7 @@ export async function checkUntrustedData(text: string, model: ModelConfig, about
   if (before && Date.now() - before.at < 600_000) return { ...before.result, seconds: 0 };
   const parts = partsOf(text);
   const who = `the check of untrusted data${about.who ? ` for ${about.who}` : ""}`;
-  const answers = await Promise.all(parts.map((part) => checkOnePart(checker, part, who, about.signal)));
+  const answers = await Promise.all(parts.map((part) => checkOnePart(checker, part, who, about.signal, about.cell_id)));
   let most = 0;
   for (let n = 1; n < answers.length; n++) if (answers[n].probability > answers[most].probability) most = n;
   const found = answers[most].probability >= 0.5;
@@ -197,7 +198,7 @@ export async function outputAfterTheCheck(cell: Cell, model: ModelConfig, output
   let check: CheckOfUntrustedData | null = null;
   const checker = models.get(endpointThatChecksUntrustedData()) ?? model;
   // An endpoint that did not answer is left alone for a minute, so that each command of the agent does not wait for it.
-  if ((notBefore.get(checker.id) ?? 0) < Date.now()) try { check = await checkUntrustedData(output, model, { who: current.name, signal: about.signal }); notBefore.delete(checker.id); }
+  if ((notBefore.get(checker.id) ?? 0) < Date.now()) try { check = await checkUntrustedData(output, model, { who: current.name, signal: about.signal, cell_id: current.id }); notBefore.delete(checker.id); }
   catch (error) {
     if (about.signal?.aborted) return output;
     notBefore.set(checker.id, Date.now() + 60_000);

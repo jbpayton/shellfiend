@@ -373,6 +373,14 @@ function ModelsTab({ snapshot }: { snapshot: Snapshot }) {
               {snapshot.models.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
             </select>
           </Field>
+          {snapshot.model_that_looks_at_pictures !== undefined && (
+            <Field label="Pictures" hint="An agent asks about a picture with the tool picture.look, and a model that takes pictures answers in text. If the model of an agent does not take pictures, select an endpoint that does.">
+              <select className="input" value={snapshot.model_that_looks_at_pictures} onChange={(e) => void change(() => post("/api/settings", { model_that_looks_at_pictures: e.target.value }), e.target.value ? `The endpoint ${e.target.value} now looks at pictures` : "The model of each agent now looks at its pictures")}>
+                <option value="">The model of the agent that asks</option>
+                {snapshot.models.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
+              </select>
+            </Field>
+          )}
         </div>
       </Panel>
       <MemoryOfTheDemiurge snapshot={snapshot} />
@@ -500,6 +508,42 @@ function GroupBlock({ group, snapshot }: { group: Group; snapshot: Snapshot }) {
   );
 }
 
+/** The scale of the check of untrusted data with a model: from no check to your look at each output. */
+function CheckWithAModel({ snapshot }: { snapshot: Snapshot }) {
+  const check = snapshot.check_of_untrusted_data;
+  // An older Demiurge does not have this check.
+  if (!check) return null;
+  const set = (values: { level?: string; model?: string }, done: string) => void change(() => post("/api/settings", { check_of_untrusted_data: values }), done);
+  const LEVELS: [typeof check.level, string, string, string][] = [
+    ["off", "No check", "No model reads the output. The mark on the workcell and the question before a send stay.", "Untrusted data is not checked with a model"],
+    ["warn", "Warn the agent", "If the model finds such text, the agent gets the output with a warning, and you get a line in the timeline. The work goes on.", "A model checks untrusted data, and the agent gets a warning with a find"],
+    ["hold", "Ask me about a find", "If the model finds such text, the output waits for your approval. The agent gets it with the warning after you approve.", "A model checks untrusted data, and a find waits for you"],
+    ["review", "Ask me about everything", "The output of each command that read from an untrusted source waits for your approval, with a find or not.", "All data from an untrusted source waits for you"],
+  ];
+  return (
+    <Panel title="A model checks untrusted data" aside={check.level === "off" ? <span className="chip wait">no check</span> : undefined}>
+      <div className="pad stack">
+        <div className="dim">After a workcell read untrusted data, a model reads the output of each command before the agent gets it. The model answers one question: is there text in it that tries to give orders to an AI? This check finds the common attempts. It does not find all of them, so the mark and the question before a send do not change. Select a higher step if you want to see more, and a lower step if it asks too frequently.</div>
+        <div className="choices four">
+          {LEVELS.map(([level, title, says, done]) => (
+            <button key={level} type="button" className={check.level === level ? "on" : ""} onClick={() => set({ level }, done)}><b>{title}</b><span>{says}</span></button>
+          ))}
+        </div>
+        {check.level !== "off" && (
+          <div className="row">
+            <span className="dim">The model that checks:</span>
+            <select className="input small" style={{ width: "auto" }} value={check.model} aria-label="The model that checks untrusted data" onChange={(e) => set({ model: e.target.value }, e.target.value ? `The endpoint ${e.target.value} checks untrusted data` : "The model of each agent checks the data for that agent")}>
+              <option value="">The model of the agent that gets the data</option>
+              {snapshot.models.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
+            </select>
+            <span className="dim small-text grow">The check is a request of its own. It has nothing of the conversation of the agent in it.</span>
+          </div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
 function DecidingTab({ snapshot }: { snapshot: Snapshot }) {
   const agents = [...snapshot.deciding_agents].sort((a, b) => Number(b.is_default) - Number(a.is_default) || a.created_at.localeCompare(b.created_at));
   const rules = Object.entries(snapshot.standing.who_decides);
@@ -531,6 +575,7 @@ function DecidingTab({ snapshot }: { snapshot: Snapshot }) {
           </div>
         </div>
       </Panel>
+      <CheckWithAModel snapshot={snapshot} />
       <Panel title="For every agent, now and later" aside={mode === "nobody" ? <span className="chip wait">nobody is asked</span> : undefined}>
         <div className="pad stack">
           <div className="choices">

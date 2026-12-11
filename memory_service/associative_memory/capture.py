@@ -527,6 +527,42 @@ class Capture:
                 for i, (w, wf) in enumerate(T.make_windows(text, cfg["window_sentences"], cfg["window_chars"],
                                                            cfg["code_block_chars"]))]
 
+    def keep_picture(self, data: bytes, name: str, mime: str, description: str, asked: str = "", looked_by: str = "",
+                     session_id: str = "", now: Optional[float] = None) -> Dict[str, Any]:
+        """A picture that an agent looked at, with what a model that can see said about it. The file goes into the
+        store's own folder, and the description becomes lines that recall finds, labelled as written by a model.
+        The same picture looked at again keeps one file and gets the lines of each look."""
+        now = now or time.time()
+        store = self.e.store
+        iid = hashlib.sha256(data).hexdigest()[:16]
+        suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}.get(mime, ".bin")
+        file = None
+        if self.e.cfg["keep_images"]:
+            folder = store.path.parent / "images"
+            folder.mkdir(parents=True, exist_ok=True)
+            file = iid + suffix
+            if not (folder / file).exists():
+                (folder / file).write_bytes(data)
+        said_about = T.redact(description)[0].strip()
+        store.x("""INSERT OR IGNORE INTO images(id,file,mime,bytes,source,first_said,session_id,ref)
+                   VALUES(?,?,?,?,?,?,?,?)""", (iid, file, mime, len(data), name, now, session_id, f"picture:{session_id}:{iid}"))
+        if said_about:
+            store.x("UPDATE images SET caption=?, caption_by=?, caption_at=? WHERE id=? AND caption IS NULL",
+                    (said_about, looked_by or "a model that takes pictures", now, iid))
+        sender = self.e.cfg["agent_name"]
+        ref = f"image:{iid}"
+        day = dt.datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+        hdr = f"[vision · {day} · image {iid[:8]} ({name}) from {sender}]"
+        text = (f"Asked about the picture {name}: {T.redact(asked)[0].strip()}\n" if asked.strip() else f"The picture {name}.\n") + said_about
+        cfg = self.e.cfg
+        ws = [{"id": sha(ref, sha(text), i), "ref": ref, "session_id": session_id, "speaker": "vision", "said": now, "text": w,
+               "index_text": f"{hdr} {w}", "flags": " ".join(sorted({"caption", "image", *wf.split()})), "stream": "caption",
+               "spans": _spans(w, now)}
+              for i, (w, wf) in enumerate(T.make_windows(text, cfg["window_sentences"], cfg["window_chars"],
+                                                         cfg["code_block_chars"]))] if said_about else []
+        self._persist(ws)
+        return {"id": iid, "file": file, "lines": len(ws)}
+
     # ------------------------------------------------------------- thoughts
     def think(self, content: str, about: str = "", session_id: str = "", now: Optional[float] = None) -> List[str]:
         """One of the agent's own thoughts: an idea, a question to come back to, a hunch. Stored as its thought:

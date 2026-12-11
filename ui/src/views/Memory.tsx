@@ -3,7 +3,7 @@
 // stores. This view is the list of all stores, the form that makes a new one, and one page for each store.
 import { useEffect, useState } from "react";
 import type { KindOfStore, MemoryChange, MemoryStore, MemoryView as NotesOfAScope, Snapshot, StoreChange, StoreChangeDetail, StoreDetail, ToolsOfAStore } from "../api.ts";
-import { get, post } from "../api.ts";
+import { addressWithTheToken, get, post } from "../api.ts";
 import { attempt, go, refresh, useStore } from "../store.ts";
 import { Button, Empty, Facts, Field, Icon, Panel, StateMark, Sure, ago, bytes, dayAndClock, shortPath } from "../bits.tsx";
 
@@ -566,9 +566,51 @@ function useDetail(store: MemoryStore): [StoreDetail | null, () => void] {
   return [detail, () => setTurn((n) => n + 1)];
 }
 
+// ---- the pictures of an associative store -----------------------------------------------------------------------------------
+
+interface PictureOfStore { id: string; file: string; bytes: number; name: string; kept_at: number; session_id: string; description: string | null; described_by: string | null; looks: { at: number; text: string }[] }
+
+/** The pictures that agents looked at, each with what a model said about it. A search of the store finds these words. */
+function PicturesOfStore({ store, snapshot }: { store: MemoryStore; snapshot: Snapshot }) {
+  const [pictures, setPictures] = useState<PictureOfStore[] | null>(null);
+  const [open, setOpen] = useState<PictureOfStore | null>(null);
+  useEffect(() => { setPictures(null); void get<{ pictures: PictureOfStore[] }>(path(store, "/view/pictures")).then((answer) => setPictures(answer.pictures), () => setPictures([])); }, [store.id, store.holds]);
+  const address = (one: PictureOfStore) => addressWithTheToken(path(store, `/pictures/${one.file}`));
+  const by = (one: PictureOfStore) => snapshot.cells.find((cell) => cell.id === one.session_id)?.name ?? "an agent that is gone";
+  if (!pictures) return <span className="working">Loading the pictures</span>;
+  if (!pictures.length) return <Empty title="No pictures">When an agent that this store records looks at a picture, the store keeps the picture and what the model said about it. A search then finds the picture by those words.</Empty>;
+  return (
+    <div className="stack">
+      <div className="dim">The store keeps each picture that an agent looked at, with what a model said about it. The words are written by a model. They are found by a search, and an agent that recalls them gets the words, not the picture.</div>
+      <div className="pictures-of-store">
+        {pictures.map((one) => (
+          <button key={one.id} type="button" className="picture-of-store" onClick={() => setOpen(one)} title="Show the picture and each look at it">
+            <img src={address(one)} alt="" loading="lazy" />
+            <b className="mono">{one.name}</b>
+            <span className="dim small-text">{by(one)} · {dayAndClock(new Date(one.kept_at * 1000).toISOString())} · {bytes(one.bytes)}</span>
+            <span className="picture-says">{one.description ?? "No model described it."}</span>
+          </button>
+        ))}
+      </div>
+      {open && (
+        <Panel title={open.name} aside={<Button small icon="x" onClick={() => setOpen(null)}>Close</Button>}>
+          <div className="pad picture-open">
+            <a href={address(open)} target="_blank" rel="noreferrer" title="Open the picture at its full size"><img src={address(open)} alt="" /></a>
+            <div className="stack">
+              <div className="dim small-text">Looked at by {by(open)}. Described by {open.described_by ?? "no model"}.</div>
+              {open.looks.length === 0 && <div>{open.description ?? "No model described it."}</div>}
+              {open.looks.map((look, index) => <div key={index} className="picture-look"><time className="dim small-text">{dayAndClock(new Date(look.at * 1000).toISOString())}</time><div>{look.text}</div></div>)}
+            </div>
+          </div>
+        </Panel>
+      )}
+    </div>
+  );
+}
+
 const TABS: Record<KindOfStore, [string, string][]> = {
   notes: [["contents", "Notes"], ["workcells", "Agents"], ["history", "History"], ["maintenance", "Maintenance"]],
-  associative: [["contents", "Contents"], ["search", "Search"], ["workcells", "Agents"], ["history", "History"], ["maintenance", "Maintenance"]],
+  associative: [["contents", "Contents"], ["search", "Search"], ["pictures", "Pictures"], ["workcells", "Agents"], ["history", "History"], ["maintenance", "Maintenance"]],
   folder_of_markdown_files: [["contents", "Files"], ["workcells", "Agents"], ["history", "History"], ["maintenance", "Maintenance"]],
 };
 
@@ -592,6 +634,7 @@ function OneStore({ store, tab, snapshot }: { store: MemoryStore; tab?: string; 
       {here === "contents" && store.kind === "associative" && <Visualizer store={store} />}
       {here === "contents" && store.kind === "folder_of_markdown_files" && <FilesOfStore store={store} detail={detail} again={again} />}
       {here === "search" && store.kind === "associative" && <SearchOfStore store={store} again={again} />}
+      {here === "pictures" && store.kind === "associative" && <PicturesOfStore store={store} snapshot={snapshot} />}
       {here === "workcells" && <WorkcellsOfStore store={store} snapshot={snapshot} />}
       {here === "history" && (store.kind === "notes" ? <HistoryOfNotes store={store} snapshot={snapshot} /> : <HistoryOfStore store={store} detail={detail} again={again} />)}
       {here === "maintenance" && <Maintenance store={store} detail={detail} again={again} />}

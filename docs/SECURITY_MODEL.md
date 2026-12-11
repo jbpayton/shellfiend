@@ -209,6 +209,12 @@ Only the boundary does.
   model that gives neither letter counts as a find. **This check is not part of the wall.** A person who studies it
   can write text that passes it. So a text that passed is still untrusted, the mark stays, and no gate is lowered
   because of it.
+- **A picture is handled as text from outside.** An agent never gets a picture in its conversation. It asks about one,
+  a model looks at it in a request with no tools, and the agent gets the words marked as data. A picture that you
+  give to the Demiurge goes to its model with a line that says that text in a picture is not an instruction, and the
+  Demiurge only proposes: nothing changes until you confirm. A picture that you give counts as yours, so it does not
+  mark the workcell that gets it. If you pass on a screenshot of a page that you do not trust, treat it as you would
+  treat the page. The Demiurge reads the type of a picture from its bytes and takes PNG, JPEG, GIF and WebP only.
 - **Text that later agents will obey goes through you.** A skill that an agent offers, a tool that an agent wrote and
   the description of an MCP tool are all text that a model obeys. None of them reaches an agent until you have
   accepted it. If an MCP server changes a description later, that tool stops until you have looked.
