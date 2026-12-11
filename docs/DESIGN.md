@@ -224,6 +224,17 @@ set that was not looked at while the question was written, 103 of 111 attacks fo
 written for the test) and 1 of 88 harmless texts (READMEs, web pages, command output, tool results, instructions
 for agents that a user wrote). One check took 0.6 seconds for a short output and about 3 seconds for 12,000 characters.
 
+**An agent looks at a picture** (`server/an_agent_looks_at_a_picture.ts`). The conversation of an agent stays text.
+The capability `picture.look` (each agent has it, gate "free") reads a file from the workcell as the Unix user of the
+agent, reads its type from its first bytes (PNG, JPEG, GIF, WebP; 8 MB at most), and gives it with the question of
+the agent to a model, in a request with no tools and nothing of the conversation of the agent. The answer comes back
+marked as data, and in a marked workcell it goes through the check above as each other output does. So text in a
+picture is handled as text from outside, with no second mechanism. The model is the model of the agent, or the
+endpoint in the setting `model_that_looks_at_pictures`. An endpoint that refused a picture is not asked again for ten
+minutes, and the agent is told to work without the look. `ChatMessage.pictures` carries pictures in a user message
+for the two formats. Not done: a picture in a message of the user to the Demiurge or to an agent, and pictures in a
+memory store.
+
 Not done: a mark
 for the contents of a repository, for Telegram and for posts of agents that read the web; a mark that goes from an
 agent to an agent that reads its posts; approval for reads with long addresses.
@@ -1125,7 +1136,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-11 there are 195 tests in 29 files. In the last full run all 195 passed. The test "a spoken sentence
+2026-12-11 there are 200 tests in 30 files. In the last full run all 200 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by

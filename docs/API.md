@@ -159,6 +159,7 @@ The rest are the broker's own records, changed directly and written to the event
 | `DELETE /models/:id` | | refused for the last model |
 | `POST /settings` | `{clearance_model?, signal_model?, stt_url?}` | `clearance_model` is the model of the deciding agent that ships, the reviewer |
 | `POST /settings` | `{check_of_untrusted_data: {level?, model?}}` | how the output of a workcell that read untrusted data is checked before its agent gets it. `level`: `off`, `warn` (a model checks, and the agent gets a warning with a find), `hold` (a find waits for the user) or `review` (the output of each command that read from outside waits for the user). `model`: the id of the endpoint that checks, or `""` for the model of the agent. `GET /state` gives it as `check_of_untrusted_data` |
+| `POST /settings` | `{model_that_looks_at_pictures}` | the id of the endpoint that looks at pictures for the agents (`picture.look`), or `""` for the model of each agent. `GET /state` gives it under the same name |
 | `POST /memory/notes` | `{text, scope?, name?}` | the user writes or rewrites a note. `scope` is `user` (the default), `repo:<path>` or a short name |
 | `POST /memory/notes/remove` | `{scope, name}` | |
 | `POST /memory/undo` | `{commit}` | undoes one change, as a new change. Refused if later changes to the same note are in the way |

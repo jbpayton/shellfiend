@@ -15,6 +15,7 @@ import { outputAfterTheCheck } from "../a_check_of_untrusted_data_with_a_model.t
 import { aboutItsPersonaAndSkills, putItsSkillsInItsMachine, rememberToldAboutPersonaAndSkills, skillsOfItWithChangedFiles, skillsPathOf, toldAboutPersonaAndSkills } from "../the_library_of_personas_and_skills.ts";
 import { PROFILE_TEXT } from "../policy.ts";
 import { aboutWebSearch } from "../web_search_through_a_search_provider.ts";
+import { aboutLookingAtPictures } from "../an_agent_looks_at_a_picture.ts";
 import { aboutToolsOfMcpServers } from "../tools_of_mcp_servers.ts";
 import { linesOfPluginsAfterShortening, linesOfPluginsFor, pluginsTellAgentsWith, pluginsSizeMessagesWith } from "../plugins.ts";
 import type { Cell, Machine, ModelConfig, Workspace } from "../types.ts";
@@ -94,6 +95,7 @@ function systemPrompt(cell: Cell, machine: Machine): string {
       : "Credentials: none. You hold no tokens, and none are needed for public reads.",
     "Browser: the `browser` command drives a headless browser of your own (`browser open <url>`, `browser text`, `browser click`, `browser screenshot`, `browser errors` for the JavaScript errors of the page; see `browser help`). Use it for pages that need JavaScript and to look at a dev server you started on localhost. For plain fetching, curl is quicker.",
     ...(aboutWebSearch(cell) ? [aboutWebSearch(cell)] : []),
+    aboutLookingAtPictures(),
     ...(aboutToolsOfMcpServers() ? [aboutToolsOfMcpServers()] : []),
     "Missing integrations: if you need to talk to a service that no capability covers, and doing it would need a credential or a kind of access you do not hold, write the integration yourself as an extension: `sf extension new <name>`, edit the files, `sf extension submit <name>`. It is tested and reviewed outside your machine and the user decides whether to install it. Writing one is cheap; do it rather than giving up, and say in your summary that it is waiting.",
     "Offering a skill: if you found out how to do a kind of work that agents will do again here (the steps, the traps, a script that helps), you can offer it as a skill: make a directory with a SKILL.md that starts with `---`, `name: <short-name>`, `description: <one line that says when to use it>`, `---`, then the instructions, and add the files it uses. Then `sf skill submit <directory>`. The user reads it and decides if later agents get it. Do this only when the user asked for it or the work plainly repeats.",

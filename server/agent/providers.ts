@@ -16,6 +16,8 @@ export interface ToolCall { id: string; name: string; arguments: Record<string, 
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
+  /** Pictures that go with a user message, for a model that takes pictures: the type (image/png) and the bytes in base64. */
+  pictures?: { type: string; base64: string }[];
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   /**
@@ -249,6 +251,7 @@ async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: To
           return { role: "assistant", content: m.content || null, tool_calls: m.tool_calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: readable(c) } })) };
         }
         if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
+        if (m.role === "user" && m.pictures?.length) return { role: "user", content: [{ type: "text", text: m.content }, ...m.pictures.map((one) => ({ type: "image_url", image_url: { url: `data:${one.type};base64,${one.base64}` } }))] };
         return { role: m.role, content: m.content };
       }),
     };
@@ -325,7 +328,7 @@ async function chatAnthropic(model: ModelConfig, messages: ChatMessage[], tools:
     };
     for (const m of messages) {
       if (m.role === "system") continue;
-      if (m.role === "user") add("user", { type: "text", text: m.content || " " });
+      if (m.role === "user") { for (const one of m.pictures ?? []) add("user", { type: "image", source: { type: "base64", media_type: one.type, data: one.base64 } }); add("user", { type: "text", text: m.content || " " }); }
       // All results of one assistant turn go in one user turn, before any text: consecutive user blocks are joined above.
       else if (m.role === "tool") add("user", { type: "tool_result", tool_use_id: m.tool_call_id, content: m.content });
       else if (m.blocks?.length && m.blocks_from === model.base_url) for (const block of m.blocks) add("assistant", block);

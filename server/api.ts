@@ -28,6 +28,7 @@ import { allCapabilities, capability, sendsDataOut } from "./broker.ts";
 import { capabilityMap, posture, PROFILE_TEXT } from "./policy.ts";
 import { cellDiff, findWorkspace, createMachine, defaultCapabilities, defaultNetwork, destroyMachine, machineStats, writeCellEnvironment } from "./machines.ts";
 import { askBeforeSendsAfterUntrustedData, sendsNeedApprovalAfterUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
+import { endpointThatLooksAtPictures, setEndpointThatLooksAtPictures } from "./an_agent_looks_at_a_picture.ts";
 import { endpointThatChecksUntrustedData, howUntrustedDataIsChecked, setHowUntrustedDataIsChecked } from "./a_check_of_untrusted_data_with_a_model.ts";
 import { planSpawn, publicCell, repoInfo, spawn } from "./spawn.ts";
 import { standingUpSummary } from "./workcells_standing_up_workcells.ts";
@@ -132,7 +133,7 @@ function snapshot() {
     deciding_agents: decidingAgents.all().map((agent) => ({ ...agent, is_default: agent.id === DEFAULT_DECIDING_AGENT })),
     channels: channels.all().map((channel) => ({ ...channel, posts: postsOn(channel.id, 1_000_000).length, last_post: postsOn(channel.id, 1)[0] ?? null })),
     standing: standing(), ask_before_sends_after_untrusted_data: sendsNeedApprovalAfterUntrustedData(),
-    check_of_untrusted_data: { level: howUntrustedDataIsChecked(), model: endpointThatChecksUntrustedData() },
+    check_of_untrusted_data: { level: howUntrustedDataIsChecked(), model: endpointThatChecksUntrustedData() }, model_that_looks_at_pictures: endpointThatLooksAtPictures(),
     attention: { by_workcell: attentionNow(), ways: waysToBeTold(), quiet_hours_now: inQuietHours(), urgencies: URGENCIES, urgency_in_words: URGENCY_IN_WORDS, tell_in_words: TELL_IN_WORDS, formats_of_a_post: FORMATS_OF_A_POST },
     extensions: extensions.all().map(({ dir: _dir, ...rest }) => rest),
     plugins: findPlugins(),
@@ -372,6 +373,8 @@ const routes: Route[] = [
     if (body.machine_runtime !== undefined) { try { await setRuntimeOfNewMachines(String(body.machine_runtime ?? "")); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); } }
     // The search provider that is behind web.search: { kind, url, on }, or null for none. One that is switched on must answer one search.
     if (body.ask_before_sends_after_untrusted_data !== undefined) askBeforeSendsAfterUntrustedData(body.ask_before_sends_after_untrusted_data !== false);
+    // The endpoint that looks at pictures for the agents: its id, or "" for the model of each agent.
+    if (body.model_that_looks_at_pictures !== undefined) { try { setEndpointThatLooksAtPictures(body.model_that_looks_at_pictures); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }
     // How untrusted data is checked before an agent gets it: { level: off | warn | hold | review, model: the id of an endpoint, or "" for the model of the agent }.
     if (body.check_of_untrusted_data !== undefined) { try { setHowUntrustedDataIsChecked(body.check_of_untrusted_data ?? {}); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }
     if (body.web_search !== undefined) { try { await setSearchProvider(body.web_search); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }

@@ -81,7 +81,13 @@ Early software. No loud voice on this page, because this part has to be exact:
   that were written against the check itself, it found 2. In one run, an agent read a page with a hidden order, got
   the warning and did not do what the page said. The same model did not do it with the check off, so that run does
   not show what the warning adds. Nobody from outside tried to get past the check, and published work says that a
-  check of this kind can be passed. A hosted service is not tried. Pictures are not checked yet.
+  check of this kind can be passed. A hosted service is not tried. A picture is checked as the text that a model wrote about it, not as a picture.
+- An agent looks at a picture through a model: tested with a stand-in for the model and a real machine, in the
+  OpenAI and the Anthropic format. On the local model (Qwen4-35B, which takes pictures), one agent that was asked to
+  make a star chart and to check how it looks took a screenshot with its browser, asked if labels overlap, corrected
+  two that touched and looked again. Nobody told it to use the tool. A hosted service is not tried. A model that
+  does not take pictures gives the agent words that say so. The user cannot give a picture to the Demiurge or to an
+  agent yet, and a memory store keeps no pictures yet.
 - The Demiurge starts the two speech servers when the user pushes the button on the page of the avatar. This ran
   one time on one computer: both containers came up, and a sentence that one spoke was understood by the other.
   The image and the models were on the computer already, so the build and the download of the models (about 1 GB)

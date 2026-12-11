@@ -163,6 +163,10 @@ of them. The engine is a part of Shellfiend and needs nothing but Python and num
 - **Memory stores** come in two more kinds: notes that Git keeps, and a folder of markdown files such as your
   Obsidian vault. You attach a store to one agent or to many, as read only or as read and write.
 - **A browser for each agent,** which you can watch and drive on the browser wall.
+- **Agents can look at pictures.** An agent that made a page takes a screenshot and asks "do the labels overlap?",
+  and a model that can see answers it in words. In a run on a local model, an agent that drew a star chart found two
+  labels that touched this way, moved them, and looked again. The picture goes to the model in a request of its own
+  and never into the agent's conversation, so words hidden in a picture can bend a description and nothing more.
 - **The files of a workcell** come with a file manager and a shell, which you open from the card of the workcell,
   from its machine or from the map. Markdown and HTML files show as pages.
 - **Machines have names** made of three random words, such as `grey-beryl-astrolabe`, so that "Remove the machine
