@@ -215,6 +215,12 @@ Only the boundary does.
   Demiurge only proposes: nothing changes until you confirm. A picture that you give counts as yours, so it does not
   mark the workcell that gets it. If you pass on a screenshot of a page that you do not trust, treat it as you would
   treat the page. The Demiurge reads the type of a picture from its bytes and takes PNG, JPEG, GIF and WebP only.
+- **A repository is added by you.** An agent does not put a repository on your list. When you add one from a web
+  address, the Demiurge fetches it from this computer, not through the proxy of a machine, and runs nothing from it:
+  a clone brings no hooks, submodules are not fetched, and only a public https address is taken. The files of a
+  stranger are then on your disk, as they are after a `git clone` of your own. What an agent built comes out of its
+  workcell as Git objects only. An agent can ask for a new, empty repository for its work, and that request waits
+  for you unless you set its gate lower.
 - **Text that later agents will obey goes through you.** A skill that an agent offers, a tool that an agent wrote and
   the description of an MCP tool are all text that a model obeys. None of them reaches an agent until you have
   accepted it. If an MCP server changes a description later, that tool stops until you have looked.

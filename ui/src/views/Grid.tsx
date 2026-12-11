@@ -372,8 +372,8 @@ export function GridView() {
       </div>
       <NeedsYou cells={shown} attention={snapshot.attention} />
       {cells.length === 0 && (
-        <div className="panel"><Empty title="No agents yet">{repoPath ? "Spawn one or more agents on the open repository. As an alternative, tell the signal console what you want." : "Open a repository. Then spawn agents on it."}
-          <div><Button kind="primary" onClick={() => go(repoPath ? "spawn" : "repository")}>{repoPath ? "Spawn agents" : "Open a repository"}</Button></div></Empty></div>
+        <div className="panel"><Empty title="No agents yet">{repoPath ? "Spawn one or more agents on the repository that you selected. As an alternative, tell the Demiurge what you want." : "Add a repository, or tell the Demiurge what you want. An agent can also start in an empty folder."}
+          <div><Button kind="primary" onClick={() => go(repoPath ? "spawn" : "repository")}>{repoPath ? "Spawn agents" : "Repositories"}</Button></div></Empty></div>
       )}
       {persistent.length > 0 && (
         <section className="persistent-agents">

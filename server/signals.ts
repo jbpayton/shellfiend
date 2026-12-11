@@ -15,6 +15,7 @@ import { allCapabilities, capability as findCapability } from "./broker.ts";
 import { ownerOfTheWorkspace, helpersIn, DEFAULT_TOKENS_FOR_ONE_DAY, addRepository, checkpoint, destroyMachine, findWorkspace, forkCell, workspacesOf, landBranch, removeCell, rollback, writeCellEnvironment, withWhatStandingUpNeeds, ASK_THE_USER, DEFAULT_CAPABILITIES, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE } from "./machines.ts";
 import { answerQuestion, questions, questionsForTheCockpit } from "./a_workcell_asks_for_the_user.ts";
 import { setTestCommandOf, testCommandsOfRepositories } from "./the_test_command_of_a_repository.ts";
+import { addRepositoryFromAnAddress, addressOfARepository, anAgentWorksOn, folderForRepositories, makeRepository, placeForANewRepository, repositoriesInBrief, saveTheWorkOfAnAgentAsARepository } from "./the_repositories_of_the_user.ts";
 import { aNewAgentCanHaveAStoreOfItsOwn } from "./the_models_of_a_memory_store.ts";
 import { findTimeSignal, removeTimeSignal, scheduleFrom, scheduleInWords, setStays, setTimeSignal, timeSignals } from "./persistent_agents_and_time_signals.ts";
 import { giveTheForkWhatTheFirstKnew, isRunning, kill, noteForTheAgent, pause, resume, runTests, startAgent, tell } from "./agent/loop.ts";
@@ -128,6 +129,9 @@ export const SIGNALS: SignalDescription[] = [
   { type: "cancel_telegram_sign_up", target: "everything", arguments: { channel: "the name of the channel" }, what: "stop a sign-up for Telegram that waits for its code" },
   { type: "disconnect_telegram", target: "everything", arguments: { channel: "the name of the channel" }, what: "disconnect a channel from Telegram" },
   { type: "undo_memory_change", target: "everything", arguments: { commit: "id of the change, from the memory history" }, what: "undo one change an agent or the user made to durable memory" },
+  { type: "make_repository", target: "everything", arguments: { name: 'a short name: letters, digits and "-"' }, what: "make a new, empty Git repository on this computer, in the folder for repositories, and put it on the list of the repositories of the user" },
+  { type: "add_repository_from_address", target: "everything", arguments: { address: "the https address of a public Git repository", name: "optional: a different name for it on this computer" }, what: "fetch a repository from a web address into the folder for repositories and put it on the list. The Demiurge fetches it, not an agent" },
+  { type: "save_work_as_repository", target: "cell", arguments: { name: "optional: a name for the repository. With none, the name of the agent" }, what: "keep what an agent that began with no repository made as a new repository of the user. The work folder of the agent is a clone of it after that" },
   { type: "set_test_command", target: "everything", arguments: { repo_path: "the path of the repository on this computer", command: "the test command, or an empty text to take it away" }, what: "set the test command of a repository: when an agent finishes, the Demiurge runs this command in that repository and not the command that the agent chose" },
   { type: "remove_machine", target: "everything", arguments: { machine: 'the name of the machine, "unused" for each machine that no agent uses, or "all" for every machine' }, what: "remove a machine: stop the agents that use it, remove them and their workcells, and take the machine away. This is the only way to remove a machine" },
   { type: "set_network_profile", target: "machine", arguments: { profile: Object.keys(PROFILE_TEXT).join(" | ") }, what: "change what the machine can reach" },
@@ -420,6 +424,11 @@ function describeStanding(signal: Signal): string {
       if (!credentials.get(String(signal.credential ?? ""))) throw new Error(`there is no stored credential "${String(signal.credential ?? "")}". Store the token of the Telegram bot as a credential first, with the host api.telegram.org`);
       if (!/^-?\d+$/.test(String(signal.chat ?? "").trim())) throw new Error("give the id of the Telegram chat as a number");
       return `Connect #${channel.name} to the Telegram chat ${String(signal.chat).trim()} with the bot of the credential ${String(signal.credential)}. What a person writes in that chat goes to ${channel.cells.map((id) => cells.get(id)?.name).filter(Boolean).join(", ") || "the agents that you put on the channel"}, and each post on the channel goes to the chat. The Demiurge sends the requests, and no agent gets the token${String(signal.chat).trim().startsWith("-") ? ". This chat is a group, and it is connected with its id and with no code. So no person in it counts as the user: the agents see what the group writes, and the Demiurge answers nobody there. To have one person who counts as the user, connect the group with a code" : ""}`;
+    }
+    case "make_repository": { const { name, path } = placeForANewRepository(signal.name); return `Make a new, empty repository ${name} at ${path}`; }
+    case "add_repository_from_address": {
+      const found = addressOfARepository(signal.address), { name, path } = placeForANewRepository(String(signal.name ?? "").trim() || found.name);
+      return `Fetch the repository at ${found.address} to ${path} and put it on your list as ${name}. The Demiurge fetches it. Nothing in it is run`;
     }
     case "set_test_command": {
       const path = String(signal.repo_path ?? "").trim(), command = String(signal.command ?? "").trim();
@@ -729,6 +738,12 @@ export function describeSignal(signal: Signal): string {
       return list.length === 1 ? `Bring the branch of ${cell.name} into ${list[0].repo_path}`
         : `Bring the branches of ${cell.name} into its ${list.length} repositories, one after the other: ${list.map((one) => one.repo_path).join(", ")}. If one does not land, those after it are not tried`;
     }
+    case "save_work_as_repository": {
+      if (cell.in_workcell_of) throw new Error(`${cell.name} is a helper in the workcell of ${cells.get(cell.in_workcell_of)?.name ?? "a different agent"}. Save the work of that agent`);
+      if (cell.workspace) throw new Error(`the work folder of ${cell.name} is a clone of the repository ${cell.workspace.repo_name} already. Land its branch there`);
+      const { name, path } = placeForANewRepository(String(signal.name ?? "").trim() || cell.name);
+      return `Keep the work of ${cell.name} as the new repository ${name} at ${path}. What is not committed in its work folder is committed first`;
+    }
     case "add_repository": {
       if (cell.in_workcell_of) throw new Error(`${cell.name} is a helper in the workcell of ${cells.get(cell.in_workcell_of)?.name ?? "a different agent"}. Give the repository to that agent`);
       const path = String(signal.repo_path ?? "").trim();
@@ -771,7 +786,8 @@ async function applyToCell(cell: Cell, signal: Signal): Promise<unknown> {
       return "told";
     }
     case "answer_question": { const question = questions.openOf(cell.id); if (!question) throw new Error(`${cell.name} has no question that waits for an answer`); answerQuestion(question.id, signal.answer); return "answered"; }
-    case "add_repository": { const added = await addRepository(cell, signal.repo_path); return { repository: added.repo_name, folder: added.path, branch: added.branch }; }
+    case "save_work_as_repository": { const made = await saveTheWorkOfAnAgentAsARepository(cell, signal.name); return { repository: made.name, path: made.path }; }
+    case "add_repository": { const added = await addRepository(cell, signal.repo_path); anAgentWorksOn(added.repo_path); return { repository: added.repo_name, folder: added.path, branch: added.branch }; }
     case "checkpoint": case "rollback": case "land": case "fork":
       if (cell.in_workcell_of) throw new Error(`${cell.name} is a helper in the workcell of ${cells.get(cell.in_workcell_of)?.name ?? "a different agent"}, and the files are those of that workcell. Give this signal to ${cells.get(cell.in_workcell_of)?.name ?? "the agent that has that workcell"}.`);
       return applyToWorkspace(cell, signal);
@@ -958,6 +974,8 @@ function applyToStanding(signal: Signal): unknown {
     case "restore_channel": restoreChannel(findChannel(signal.channel).id); return "restored";
     case "post_on_channel": return postOnChannel(findChannel(signal.channel).id, { kind: "user", id: "user", name: "the user" }, String(signal.text ?? ""));
     case "connect_telegram": return connectTelegram(findChannel(signal.channel).id, signal.credential, signal.chat);
+    case "make_repository": return makeRepository(signal.name).then((made) => ({ repository: made.name, path: made.path }));
+    case "add_repository_from_address": return addRepositoryFromAnAddress(signal.address, signal.name).then((made) => ({ repository: made.name, path: made.path }));
     case "set_test_command": return setTestCommandOf(signal.repo_path, signal.command);
     case "remove_machine": return (async () => { const names: string[] = []; for (const machine of machinesAsked(signal.machine)) names.push(await removeMachineAndThoseThatUseIt(machine)); return names; })();
     case "start_telegram_sign_up": return startTelegramSignUp(findChannel(signal.channel).id, signal.credential);
@@ -1097,9 +1115,8 @@ export async function compileSignal(text: string, openRepo?: string, waits?: str
   const model = models.get(get<{ id: string }>("setting", "signal_model")?.id || "local") ?? models.all()[0];
   if (!model) throw new Error("no model is configured to read signals");
   const live = cells.all().filter((c) => !c.extension_id && onRunningMachine(c));
-  const recent = get<{ value: string[] }>("setting", "recent_repos")?.value ?? [];
   const context = [
-    `Repository open in the UI: ${openRepo || "none"}`, `Other repositories used before: ${recent.filter((path) => path !== openRepo).join(", ") || "none"}`,
+    `Repository open in the UI: ${openRepo || "none"}`, `The repositories of the user: ${repositoriesInBrief().map((one) => `${one.name} (${one.path})`).join(", ") || "none"}`, `New repositories go into the folder ${folderForRepositories()}`,
     `Models: ${models.all().map((m) => `${m.id} (${theEndpointIsTheUsersOwn(m) ? "the user's own endpoint: tokens cost no money, and an agent gets no limit of tokens unless the user gives one" : `a service that costs money: an agent and its helpers together get ${DEFAULT_TOKENS_FOR_A_MODEL_THAT_COSTS_MONEY} tokens unless the user gives a limit`})`).join("; ")}`,
     "Agents:", ...live.map((c) => `- ${c.name} (id ${c.id}, ${c.state}, machine ${machines.get(c.machine_id)?.name} with the network profile ${machines.get(c.machine_id)?.network.profile}${c.credentials.length ? `, credentials ${c.credentials.join(", ")}` : ""}${c.group ? `, group ${c.group}` : ""}${c.stood_up_by ? `, stood up by ${cells.get(c.stood_up_by)?.name ?? "a workcell that is gone"}` : ""}${c.in_workcell_of ? `, a helper in the workcell of ${cells.get(c.in_workcell_of)?.name ?? "an agent that is gone"}` : ""}, ${c.usage.prompt_tokens + c.usage.completion_tokens} tokens used; limits: ${c.limits.max_minutes} minutes, ${c.limits.max_tokens} tokens${c.limits.max_tokens_with_helpers ? `, ${c.limits.max_tokens_with_helpers} tokens with its helpers` : ""}): ${c.goal.slice(0, 160)}${c.result ? ` | its result: ${String(c.result).slice(0, 240)}` : c.status_line ? ` | it says: ${c.status_line.slice(0, 160)}` : ""}`),
     `Channels: ${channels.all().map((channel) => channel.archived_at ? `${channel.name} (archived)` : `${channel.name} (agents: ${channel.cells.map((id) => cells.get(id)?.name).filter(Boolean).join(", ") || "none"}${channel.gateways.length ? "; connected to Telegram" : ""}${forAgentsNotOnIt(channel) === "join_freely" ? "; agents join it with nobody asked" : forAgentsNotOnIt(channel) === "do_not_see_it" ? "; agents that are not on it do not see it" : ""})`).join("; ") || "none"}`,
@@ -1155,6 +1172,8 @@ For a file that an agent made: a path in a machine ("/home/cell-…/work/page.ht
 For agents standing up agents: "let <agent> spin up helpers", "it may start its own workcells", "let it delegate" mean set_standing_up_workcells. where is "in_its_workcell" when the user does not say where, or says helpers, sub-agents, a team, in the same workcell or on the same files; "beside_it" when the user says a separate workcell on the same or shared machine; "on_their_own_machines" when the user says on another, separate or its own machine; "both" for separate workcells with no machine named; "all" when the user says any way it likes. With no agent named, and words like "all new agents" or "by default", leave cell out. In a spawn, the same wish is the argument may_stand_up_workcells with one of those words, and a number the user gives for how many ("at most three") is limits.max_workcells_stood_up in the same spawn.
 
 For several agents at once: a group is a set of agents the user named. "Put <agent> in the group <name>" is set_group; "call these the <name> group" is one set_group per agent. A signal for a whole group has group set to the group's name and no cell. "<agent> and its helpers", "<agent> and everything it spawned", "<agent> and the agents it stood up" is that cell with with_those_it_stood_up set to true. Only pause, resume, kill, tell, set_capability_gate and set_who_decides can be given to a group or to an agent with the ones it stood up; never set group or with_those_it_stood_up on anything else, and never unless the user said so.
+
+For repositories: the user has a list of repositories, in the state below, and names one by its name ("an agent on tide-engine"): give its path as repo_path. "Make a repository called <name>", "I need a new repo for <something>" is make_repository; when the user also wants agents on it, the spawn comes after it in the same answer, with repo_path set to the folder for new repositories, a "/" and the name. "Add <web address>", "pull down <owner>/<name> from GitHub", "get me the repository at <address>" is add_repository_from_address (for GitHub, the address is https://github.com/<owner>/<name>); an agent that is to work on it is a spawn after it, in the same way. "Keep what <agent> made as a repository", "save the work of <agent> as a repo" is save_work_as_repository, for an agent that began with no repository. An agent clones a repository from the web into its own workcell by itself when its network lets it: that needs no signal, and that clone is not on the list. An agent that needs a new repository for its own work asks for one itself with repository.make: the request waits for the user as an approval, and after a yes the repository is made and the agent has it.
 
 For tests: "the test command of <repository> is <command>", "always run <command> for the tests in <repository>", "test tide-clock with <command>" is set_test_command with the path of that repository (the repository that is open in the UI when none is named) and the command as the user gave it. "Take away the test command of <repository>" is the same with an empty command. This is different from run_tests, which runs a command one time in the workcell of one agent.
 For a question of an agent: when an agent in the list of questions waits for an answer and the user gives that answer ("tell coder: use the blue one", "answer coder: yes", or only the answer when one question waits), it is answer_question for that agent with the answer in the words of the user, and not tell. When more than one question waits and the user does not say which agent, ask.

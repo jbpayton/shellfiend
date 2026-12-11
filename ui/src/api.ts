@@ -259,6 +259,12 @@ export interface RepoInfo {
   path: string; name: string; branch: string; head: { commit: string; subject: string; date: string } | null; uncommitted: number; remotes: string[];
   branches: { name: string; commit: string; subject: string; date: string; from_workcell: boolean }[]; cells: string[];
 }
+/** One repository on the list of the user, with a look into it and the agents that work on it. */
+export interface RepositoryInTheList {
+  id: string; path: string; name: string; added_at: string; how: "from_a_folder" | "made" | "from_an_address" | "from_the_work_of_an_agent"; address?: string; agent?: string;
+  missing?: boolean; branch: string; head: { commit: string; subject: string; date: string } | null; uncommitted: number; branches: number; branches_from_agents: number;
+  agents: { id: string; name: string; state: CellState }[]; in_the_folder_for_repositories: boolean;
+}
 export interface Signal { type: string; [argument: string]: any }
 export interface SpawnPlan {
   request: Signal; workcells: { goal: string; name: string }[]; repo: string | null; /** The other repositories of each workcell. */ more_repos?: string[]; model: string; machines: string; shared: boolean;

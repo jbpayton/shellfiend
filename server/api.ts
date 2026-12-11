@@ -36,6 +36,7 @@ import { answerQuestion, closeQuestion, questionsForTheCockpit } from "./a_workc
 import { attentionNow, inQuietHours, markSeen, setWaysToBeTold, tellATestAlert, waysToBeTold, FORMATS_OF_A_POST, TELL_IN_WORDS, URGENCIES, URGENCY_IN_WORDS, type Urgency } from "./workcells_that_need_attention.ts";
 import { isRunning, kill, startAgent } from "./agent/loop.ts";
 import { keepAPictureFromTheUser } from "./pictures_from_the_user.ts";
+import { addRepositoryFromAFolder, addRepositoryFromAnAddress, listRepositories, makeRepository, setFolderForRepositories, takeOffTheList } from "./the_repositories_of_the_user.ts";
 import { applySignal, appliedFromATurn, compileSignal, conversationWithTheDemiurge, describeSignal, describeWithPicturesOffered, forgetTheConversationWithTheDemiurge, loosens, removeMachineAndThoseThatUseIt, SIGNALS, type Signal } from "./signals.ts";
 import { onLineOfRequests, requestsInLine } from "./agent/providers.ts";
 import { testCommandsOfRepositories } from "./the_test_command_of_a_repository.ts";
@@ -203,6 +204,10 @@ const routes: Route[] = [
   })],
 
   ["GET", /^\/api\/repo$/, ({ query }) => repoInfo(query.get("path") || "")],
+  ["GET", /^\/api\/repositories$/, () => listRepositories()],
+  // One of: {path} for a repository on this computer, {name} for a new one, {address, name?} for one from the web.
+  ["POST", /^\/api\/repositories$/, ({ body }) => body.address ? addRepositoryFromAnAddress(body.address, body.name) : body.path ? addRepositoryFromAFolder(body.path) : makeRepository(body.name)],
+  ["POST", /^\/api\/repositories\/(repo_[0-9a-f]{12})\/take-off-the-list$/, ({ params }) => takeOffTheList(params[0])],
   ["GET", /^\/api\/directories$/, ({ query }) => listDirectories(query.get("path") || "")],
   ["POST", /^\/api\/spawn\/plan$/, ({ body }) => planSpawn(body)],
   ["POST", /^\/api\/spawn$/, async ({ body }) => (await applySignal({ ...body, type: "spawn" }, body.source || "button")).result],
@@ -375,6 +380,7 @@ const routes: Route[] = [
     // The search provider that is behind web.search: { kind, url, on }, or null for none. One that is switched on must answer one search.
     if (body.ask_before_sends_after_untrusted_data !== undefined) askBeforeSendsAfterUntrustedData(body.ask_before_sends_after_untrusted_data !== false);
     // The endpoint that looks at pictures for the agents: its id, or "" for the model of each agent.
+    if (body.folder_for_repositories !== undefined) { try { setFolderForRepositories(body.folder_for_repositories); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }
     if (body.model_that_looks_at_pictures !== undefined) { try { setEndpointThatLooksAtPictures(body.model_that_looks_at_pictures); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }
     // How untrusted data is checked before an agent gets it: { level: off | warn | hold | review, model: the id of an endpoint, or "" for the model of the agent }.
     if (body.check_of_untrusted_data !== undefined) { try { setHowUntrustedDataIsChecked(body.check_of_untrusted_data ?? {}); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }

@@ -10,6 +10,25 @@ A workcell takes as many repositories as the work needs. Say "spawn an agent tha
 deadreckoner" and one workcell gets a clone of each, on branches of its own. You can hand an agent one more
 repository while it works, and an agent can ask for one too, which you approve or refuse.
 
+**Your repositories are on one page.** Each one shows how it came, what its head is, which agents work on it and
+how many branches came back from agents. One of them is where new agents start unless you name a different one, and
+looking at a second repository does not change that. There are four ways to add one, by a button or by a sentence
+to the Demiurge:
+
+- **From a folder** on your computer. The repository stays where it is.
+- **Make a new one.** "Make a repository called tide-engine and put three agents on it" gets an empty repository
+  with a first commit, and the agents on it.
+- **From a web address.** "Add github.com/someone/project" fetches a public repository. The Demiurge fetches it, and
+  nothing in it is run.
+- **From the work of an agent.** An agent that began in an empty folder and built something has a "Save as a
+  repository" button on its Diff tab. After that its work folder is a clone of the new repository.
+
+Agents do not add repositories to your list. An agent with web access can clone what it likes into its own workcell
+for its own use, with nobody asked. The one thing it can ask for is a new, empty repository for its work, for
+example a team lead whose helpers need one place to build in. That request waits for your yes unless you set its
+gate lower. In a run on a local model, a lead with two helpers was told that its work needed a repository of its
+own. It found the tool, asked with two sentences of reasons, and built in the repository after the yes.
+
 Git cannot land two repositories as one step, so each repository has its own diff and lands by itself. "Land all"
 lands them in order and stops at the first that fails. Checkpoints, rollbacks and forks cover the whole workcell.
 

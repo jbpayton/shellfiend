@@ -65,9 +65,9 @@ function Rail({ here, open }: { here: string; open: boolean }) {
   return (
     <nav className={`rail ${open ? "open" : ""}`}>
       <Wordmark />
-      <button type="button" className="rail-repo" onClick={() => go("repository")} title={repoPath || "Open a repository"}>
-        <b>{repo?.name ?? (repoPath ? repoPath.split("/").pop() : "No repository open")}</b>
-        <span className={repoPath ? "path" : ""}>{repoPath ? shortPath(repoPath) : "Open one to spawn on it"}</span>
+      <button type="button" className="rail-repo" onClick={() => go("repository")} title={repoPath ? `A new agent starts on ${repoPath} unless you name a different repository. Push to see all repositories.` : "No repository is selected for new agents. Push to see all repositories."}>
+        <b>{repo?.name ?? (repoPath ? repoPath.split("/").pop() : "No repository selected")}</b>
+        <span>{repoPath ? "New agents start on it" : "Select one for new agents"}</span>
       </button>
       <div className="nav">
         <div className="nav-group">Work</div>
@@ -75,7 +75,7 @@ function Rail({ here, open }: { here: string; open: boolean }) {
         <NavLink here={here} to="map" icon="map">Map</NavLink>
         <NavLink here={here} to="channels" icon="chat" tally={<span className="count">{snapshot?.channels?.filter((channel) => !channel.archived_at).length || ""}</span>}>Channels</NavLink>
         <NavLink here={here} to="spawn" icon="plus">Spawn</NavLink>
-        <NavLink here={here} to="repository" icon="branch">Repository</NavLink>
+        <NavLink here={here} to="repository" icon="branch">Repositories</NavLink>
         <NavLink here={here} to="browsers" icon="globe" tally={<span className="count">{cells.filter((cell) => cell.browser).length || ""}</span>}>Browser wall</NavLink>
         <div className="nav-group">Boundary</div>
         <NavLink here={here} to="approvals" icon="bell" tally={pending ? <span className="count wait">{pending}</span> : undefined}>Approvals</NavLink>

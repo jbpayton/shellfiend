@@ -65,6 +65,22 @@ function Said({ entry, first }: { entry: TranscriptEntry; first: boolean }) {
   );
 }
 
+/** An agent that began with no repository: the user keeps what it made as a new repository. */
+function SaveAsARepository({ cell }: { cell: Cell }) {
+  const [name, setName] = useState(cell.name);
+  const [busy, setBusy] = useState(false);
+  if (cell.in_workcell_of) return <Empty title="No repository">This helper works in the workcell of a different agent, and that workcell has no repository.</Empty>;
+  const save = async () => { setBusy(true); await signal({ type: "save_work_as_repository", cell: cell.id, name: name.trim() }); setBusy(false); };
+  return (
+    <Empty title="No repository">This agent began in an empty folder, so there is no diff. You can keep what it made as a new repository. After that, its work folder is a clone of that repository, and more work shows here as a diff.
+      <form className="row" style={{ justifyContent: "center" }} onSubmit={(e) => { e.preventDefault(); if (name.trim() && !busy) void save(); }}>
+        <input className="input mono" style={{ width: 260 }} value={name} spellCheck={false} aria-label="Name of the new repository" onChange={(e) => setName(e.target.value)} />
+        <button type="submit" className="button button-primary" disabled={!name.trim() || busy}>{busy ? "Saving" : "Save as a repository"}</button>
+      </form>
+    </Empty>
+  );
+}
+
 function Activity({ cell }: { cell: Cell }) {
   const { live, ...log } = useWhatWasSaid(cell);
   const [text, setText] = useState("");
@@ -121,7 +137,7 @@ function DiffTab({ cell }: { cell: Cell }) {
     get<Diff>(`/api/cells/${cell.id}/diff${query ? `?${query}` : ""}`).then((found) => { if (current) setRead({ path, diff: found }); }, (problem) => { if (current) setRead({ path, error: String(problem.message ?? problem) }); });
     return () => { current = false; };
   }, [cell.id, path, query, round, cell.usage.turns, cell.state]);
-  if (!workspace) return <Empty title="No repository">This workcell has no repository. There is nothing to compare.</Empty>;
+  if (!workspace) return <SaveAsARepository cell={cell} />;
   const several = repositories.length > 1;
   const mine = read?.path === path ? read : null, diff = mine?.diff;
   // An event from before a workcell could hold several repositories has no `repo`: it is about the first repository.

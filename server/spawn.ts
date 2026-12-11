@@ -5,6 +5,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { basename, resolve } from "node:path";
 import { emit, get, put } from "./store.ts";
+import { anAgentWorksOn } from "./the_repositories_of_the_user.ts";
 import { aboutPicturesFromTheUser, picturesFromTheUser, putPicturesInTheWorkcell } from "./pictures_from_the_user.ts";
 import { cells, credentials, machines, models, tokenLimitWhenNoneIsGiven, DEFAULT_MAX_WORKCELLS_STOOD_UP } from "./registry.ts";
 import { allCapabilities, capability } from "./broker.ts";
@@ -282,6 +283,7 @@ export async function spawn(request: SpawnRequest): Promise<{ cells: ReturnType<
     const recent = get<{ value: string[] }>("setting", "recent_repos")?.value ?? [];
     put("setting", "recent_repos", { value: [settled.repo, ...recent.filter((path) => path !== settled.repo)].slice(0, 12) });
   }
+  for (const path of [settled.repo, ...(settled.more_repos ?? [])]) if (path) anAgentWorksOn(path);
   const newMachine = () => createMachine({ network: settled.network, cells_have_root: settled.cells_have_root, limits: settled.machine_limits });
   const shared = settled.existing ?? (settled.placement === "machine_each" ? undefined : await newMachine());
   // A new memory store is made one time, before the workcells, and attached to each of them.

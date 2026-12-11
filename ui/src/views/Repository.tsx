@@ -1,12 +1,13 @@
-// The repository cockpit: the open repository, its branches, and the workcells working on it next to each other.
-// Pick two and their diffs are shown side by side.
+// The page of one repository: its branches, and the agents that work on it next to each other. Select two agents and
+// their diffs are shown side by side. Which repository the page shows does not change the one that new agents start on.
 import { useEffect, useMemo, useState } from "react";
-import type { Approval, Cell, Diff, DiffSummary, EventRecord } from "../api.ts";
+import type { Approval, Cell, Diff, DiffSummary, EventRecord, RepoInfo } from "../api.ts";
 import { get, repositoriesOf, repositoryQuery, workspaceFor } from "../api.ts";
 import { diffOfRepository, go, openRepo, say, signal, useStore } from "../store.ts";
 import { Button, DiffStat, DiffView, Empty, Icon, Level, Panel, Seal, StateMark, Sure, ago, dayAndClock, legsOfCell, useTick } from "../bits.tsx";
 import { TestsMark, tokensOfLimit } from "./Grid.tsx";
 import { OpenRepositoryView, RepoFacts } from "./OpenRepository.tsx";
+import { RepositoriesView, howItCame, useRepositories } from "./Repositories.tsx";
 
 const DRAFT = "github.pr.create_draft";
 
@@ -163,17 +164,38 @@ function TestCommand({ repoPath, now }: { repoPath: string; now: string }) {
 }
 
 export function RepositoryView({ sub }: { sub?: string }) {
+  if (sub === "open") return <OpenRepositoryView />;
+  if (!sub) return <RepositoriesView />;
+  return <OneRepository id={sub} />;
+}
+
+function OneRepository({ id }: { id: string }) {
   useTick(20000);
-  const repo = useStore((s) => s.repo);
-  const repoPath = useStore((s) => s.repoPath);
+  const { list, problem: listProblem } = useRepositories();
+  const listed = list?.find((one) => one.id === id);
+  const repoPath = listed?.path ?? "";
+  const forNewAgents = useStore((s) => s.repoPath);
+  const head = useStore((s) => s.snapshot?.cells.length ?? 0);
+  const [repo, setRepo] = useState<RepoInfo | null>(null);
+  const [problem, setProblem] = useState("");
+  const [turn, setTurn] = useState(0);
+  useEffect(() => {
+    if (!repoPath) return;
+    let current = true;
+    get<RepoInfo>(`/api/repo?path=${encodeURIComponent(repoPath)}`).then((found) => { if (current) { setRepo(found); setProblem(""); } }, (error) => { if (current) setProblem(say(error)); });
+    return () => { current = false; };
+  }, [repoPath, turn, head, listed?.head?.commit, listed?.branches]);
   const snapshot = useStore((s) => s.snapshot);
   const events = useStore((s) => s.events);
   const diffs = useStore((s) => s.diffs);
   const diffsOfMore = useStore((s) => s.diffsOfMore);
   const [picks, setPicks] = useState<string[]>([]);
   const [facts, setFacts] = useState(false);
-  if (sub === "open" || !repoPath || !repo) return <OpenRepositoryView />;
-  if (!snapshot) return <div className="view"><span className="working">Loading the records</span></div>;
+  const back = <button type="button" className="button button-ghost icon-only" aria-label="All repositories" title="All repositories" onClick={() => go("repository")}><Icon name="left" size={15} /></button>;
+  if (list && !listed) return <div className="view"><div className="view-head">{back}<h1>Repository</h1></div><div className="panel"><Empty title="Not on the list">This repository is not on your list of repositories.</Empty></div></div>;
+  if (problem || listProblem) return <div className="view"><div className="view-head">{back}<h1>{listed?.name ?? "Repository"}</h1></div><div className="note bad">{problem || listProblem}</div></div>;
+  if (!snapshot || !repo || !listed || repo.path !== repoPath) return <div className="view"><span className="working">Reading the repository</span></div>;
+  const forNew = forNewAgents === repoPath;
 
   const cells = snapshot.cells.filter((cell) => !cell.extension_id && !!workspaceFor(cell, repoPath)).sort((x, y) => x.created_at.localeCompare(y.created_at));
   const approvals = [...snapshot.approvals.pending, ...snapshot.approvals.recent];
@@ -186,17 +208,19 @@ export function RepositoryView({ sub }: { sub?: string }) {
   return (
     <div className="view">
       <div className="view-head">
-        <h1>Repository</h1>
-        <span className="sub"><span className="mono">{repo.name}</span> · on <span className="mono">{repo.branch}</span>{repo.uncommitted > 0 && <span className="wait-text"> · {repo.uncommitted} uncommitted</span>}</span>
+        {back}
+        <h1>{repo.name}</h1>
+        <span className="sub">on <span className="mono">{repo.branch}</span>{repo.uncommitted > 0 && <span className="wait-text"> · {repo.uncommitted} uncommitted</span>} · {howItCame(listed)}</span>
         <span className="grow" />
-        <Button icon="refresh" kind="ghost" onClick={() => void openRepo(repoPath)} title="Read the repository again">Reread</Button>
-        <Button icon="folder" onClick={() => go("repository", "open")}>Open another</Button>
-        <Button kind="primary" icon="plus" onClick={() => go("spawn")}>Spawn on it</Button>
+        {forNew ? <span className="chip run" title="A new agent starts on this repository unless you name a different one.">new agents start here</span>
+          : <Button onClick={() => void openRepo(repoPath)} title="A new agent starts on this repository unless you name a different one.">Use for new agents</Button>}
+        <Button icon="refresh" kind="ghost" onClick={() => setTurn((n) => n + 1)} title="Read the repository again">Reread</Button>
+        <Button kind="primary" icon="plus" onClick={() => { void openRepo(repoPath).then(() => go("spawn")); }}>Spawn on it</Button>
       </div>
       <div className="stack">
         <div className="columns narrow-left repo-top">
           <Panel title="This repository" aside={<button type="button" className="linkish" onClick={() => setFacts(!facts)}>{facts ? "less" : "all facts"}</button>}>
-            {facts ? <RepoFacts /> : (
+            {facts ? <RepoFacts repo={repo} /> : (
               <div className="repo-brief">
                 <div className="mono" title={repo.path}>{repo.path}</div>
                 <div>{repo.head ? <><span className="mono">{repo.head.commit.slice(0, 8)}</span> {repo.head.subject}</> : <span className="dim">no commit yet</span>}</div>
@@ -233,7 +257,7 @@ export function RepositoryView({ sub }: { sub?: string }) {
           <div className="eyebrow section-title">Agents on it · {cells.length}{cells.length > 1 && <span className="plain"> · select two to see their diffs side by side</span>}</div>
           {cells.length === 0 && (
             <div className="panel"><Empty title="No agent works on this repository">Spawn one or more agents. Each gets a workcell with its own clone and branch. This page shows them together so that you can compare them.
-              <div><Button kind="primary" onClick={() => go("spawn")}>Spawn agents</Button></div></Empty></div>
+              <div><Button kind="primary" onClick={() => { void openRepo(repoPath).then(() => go("spawn")); }}>Spawn agents</Button></div></Empty></div>
           )}
           <div className="attempts">
             {cells.map((cell) => (

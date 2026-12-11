@@ -595,6 +595,37 @@ export async function checkpoint(cell: Cell, label: string): Promise<{ commit: s
   return { commit, label, more };
 }
 
+/**
+ * Make a repository on the host from the work folder of an agent that began with no repository. What is not
+ * committed is committed first. The commits go through a bundle, which carries objects and refs only, so nothing from
+ * the workcell is run on the host. After that the work folder is a clone of the new repository as each other
+ * workspace is: it has a branch of its own, a diff against the commit that was saved, and its work can land.
+ */
+export async function saveTheWorkFolderAsARepository(cell: Cell, newRepository: string): Promise<Workspace> {
+  if (cell.in_workcell_of) throw new Error(`${cell.name} is a helper in the workcell of ${ownerOfTheWorkspace(cell).name}. Save the work of ${ownerOfTheWorkspace(cell).name}`);
+  if (cell.extension_id) throw new Error("the Unix user of an extension has no work folder");
+  if (cell.workspace) throw new Error(`the work folder of ${cell.name} is a clone of the repository ${cell.workspace.repo_name} already. Land its branch there`);
+  const machine = machineOf(cell);
+  if (machine.state !== "running") throw new Error(`the machine ${machine.name} is not running`);
+  const at = { cwd: `/home/${cell.unix_user}/work`, timeout_ms: 120_000 };
+  const committed = await cellShell(cell, "git add -A . && (git diff --cached --quiet || git commit -q -m 'Work saved as a repository') && git rev-parse HEAD", at);
+  const head = committed.output.trim().split("\n").pop() ?? "";
+  if (committed.code !== 0 || !/^[0-9a-f]{40}$/.test(head)) throw new Error(`the Demiurge could not commit the work of ${cell.name}: ${committed.output.slice(-300)}`);
+  await exportCommit(cell, head, "refs/heads/main");
+  await run("git", ["clone", "-q", "--branch", "main", landingRepo(cell), newRepository]);
+  await run("git", ["-C", newRepository, "remote", "remove", "origin"]);
+  const branch = `shellfiend/${cell.name}-${cell.id.slice(3, 7)}`;
+  const bound = await cellShell(cell, `git update-ref refs/shellfiend/base ${head} && git checkout -q -B ${shellQuote(branch)}`, at);
+  if (bound.code !== 0) throw new Error(`the repository is made, but the work folder of ${cell.name} could not be put on its branch: ${bound.output.slice(-300)}`);
+  const current = cells.get(cell.id) ?? cell;
+  current.workspace = { repo_path: newRepository, repo_name: basename(newRepository), base_commit: head, base_branch: "main", branch, path: at.cwd };
+  const scope = scopeOfRepository(newRepository);
+  if (!current.memory.reads.includes(scope)) current.memory.reads.push(scope);
+  if (!current.memory.writes.includes(scope)) current.memory.writes.push(scope);
+  cells.save(current);
+  return current.workspace;
+}
+
 /** The bare repository on the host that receives a workcell's commits. Only fetched into, never run from. */
 export function landingRepo(cell: Cell, workspace?: Workspace): string {
   const first = !workspace || folderOf(workspace) === "work";

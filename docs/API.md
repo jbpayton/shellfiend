@@ -42,7 +42,8 @@ address given in `GET /other-devices`.
 | `GET /state` → `groups`, `questions` | `groups`: `[{name, workcells, who_decides, capability_gates}]`. `questions`: the open ones, `[{id, cell_id, machine_id, question, asked_at, status, answer, ended_at, the_workcell_waits}]`; `the_workcell_waits` is whether its call is still waiting to read the answer |
 | `GET /events?cell=&machine=&type=&after=&limit=&search=` | events from the log, oldest first. `type` is a prefix (`net.`, `capability.`), `after` an event number, `limit` at most 1000 |
 | `GET /repo?path=` | facts about a repository on this computer: `path`, `name`, `branch`, `head`, `uncommitted` (a count), `remotes` (any credentials in them cut out), `branches` (each marked `from_workcell` if a workcell landed it), `cells` (workcells working on it) |
-| `GET /directories?path=` | the directories under a path, each marked if it is a repository (for the "open a repository" view) |
+| `GET /directories?path=` | the directories under a path, each marked if it is a repository (for the view that adds a repository from a folder) |
+| `GET /repositories` | the repositories of the user: `{folder, repositories: [{id, path, name, how, address?, agent?, missing?, branch, head, uncommitted, branches, branches_from_agents, agents, in_the_folder_for_repositories}]}`. `folder` is where new repositories go |
 | `GET /machines/:id/stats` | load of a running machine, with processor, memory and process count per Unix user, so per workcell |
 | `GET /cells/:id` | one workcell: `cell`, `machine`, `posture`, `capability_map`, `approvals`, `checkpoints`, `siblings`, `standing_up` (whether it may stand up workcells and where, the count and the workcell the count is kept on, who stood it up, and the workcells under it) |
 | `GET /cells/:id/diff` | `diff`, `stat`, `files`, `commits`, `truncated`. With `?summary=1` the patch text is left out |
@@ -60,6 +61,7 @@ what puts every change in the event log with who made it (`source`: `button`, `c
 | request | body | what it does |
 |---|---|---|
 | `POST /spawn/plan` | a spawn request | says what a spawn would create, and creates nothing |
+| `POST /repositories` | `{path}`, `{name}` or `{address, name?}` | adds a repository: one that is on this computer, a new empty one, or one that the Demiurge fetches from an https address. `POST /repositories/:id/take-off-the-list` takes one off the list and leaves its files. `POST /settings` with `{folder_for_repositories}` names the folder for new ones |
 | `POST /pictures?name=<file name>` | the bytes of a PNG, JPEG, GIF or WebP picture, 8 MB at most | keeps a picture that the user gives: `{id, name, type, bytes, at}`. A sentence or a signal then names the `id` |
 | `POST /signals/compile` | `{text, repo_path?, waits?, pictures?}` | one turn with the Demiurge: `{heard, turn, reply, proposals, seconds, answer_to_what_waits?, looked_at?}`; changes nothing. A proposal with `after_step` needs what that earlier step makes, and is checked when it is applied. `looked_at` says what the Demiurge looked up in the memory stores before it answered. `waits` is the id of the turn whose proposal the user did not answer yet; then `answer_to_what_waits` is `yes` or `no` when the sentence was the answer of the user to it, and the caller applies or dismisses that proposal |
 | `POST /signals/apply` | `{signals, turn?}` | applies confirmed signals; with `turn`, the Demiurge reads what was applied with the next sentence |

@@ -100,6 +100,13 @@ Early software. No loud voice on this page, because this part has to be exact:
   description, and its Pictures tab showed them. A search was tried in the test only. An agent that recalls gets the
   words and cannot take the picture back out of the store. The consolidation pass was not looked at with such lines
   in a store.
+- The list of repositories and the four ways to add one are tested with a real machine and a stand-in for the model.
+  In a test browser, a repository was made, one was fetched from GitHub, and the work of an agent was saved as one.
+  On the local model, the Demiurge proposed a new repository with an agent on it from one sentence, and an agent
+  with two helpers asked for a repository of its own and built in it after the yes. Each of these ran one time. A
+  fetch of a large repository, and of one that needs a login, was not tried: one that needs a login is refused.
+  Agents in different workcells on one repository do not see the commits of each other until you land and merge
+  them.
 - The parts of the Demiurge that ask a model are on the map. This was seen in a test browser: the boxes, their
   lines, and the line of the part that reads what you say lit while it asked. The line from a memory store to its
   model is drawn from what the store asked since the Demiurge started, so it is not there directly after a start.

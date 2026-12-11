@@ -220,9 +220,9 @@ export function SpawnView() {
               <div className="spawn-repo">
                 <Icon name="branch" size={14} />
                 {repo ? <span><b className="mono">{repo.name}</b> <span className="mono dim">{shortPath(repo.path)}</span> <span className="dim">on {repo.branch}</span></span>
-                  : <span className="dim">No repository is open. The workcells start with an empty home directory.</span>}
+                  : <span className="dim">No repository is selected. The workcells start with an empty home directory.</span>}
                 <span className="grow" />
-                <button type="button" className="linkish" onClick={() => go("repository", "open")}>{repo ? "another" : "open one"}</button>
+                <button type="button" className="linkish" onClick={() => go("repository")}>{repo ? "a different one" : "select one"}</button>
               </div>
               {repo && <label className="check"><input type="checkbox" checked={draft.useRepo} onChange={(e) => change({ useRepo: e.target.checked })} />Give each workcell its own clone of it, on its own branch</label>}
               {repo && repo.uncommitted > 0 && draft.useRepo && <div className="note warn">{repo.uncommitted} uncommitted change{repo.uncommitted === 1 ? "" : "s"} in your copy will not be in the clones. If the agents need them, commit them first.</div>}

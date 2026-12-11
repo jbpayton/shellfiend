@@ -258,6 +258,27 @@ its lines and no second file. `GET /api/memory-stores/:id/view/pictures` lists t
 `GET /api/memory-stores/:id/pictures/<file>` gives one file, for a name of the form that the list gives only. An
 agent that recalls gets the words, not the picture. Not done: an agent takes a picture back out of a store.
 
+**The repositories of the user** (`server/the_repositories_of_the_user.ts`). A record for each repository that the
+user added: its path, how it came (`from_a_folder`, `made`, `from_an_address`, `from_the_work_of_an_agent`), the
+address or the agent. `GET /api/repositories` gives the list with a look into each (branch, head, files that are not
+committed, branches from agents) and the agents on it. The repositories from before the list (the setting
+`recent_repos` and the workspaces of the agents) are put on it one time. A repository that an agent is started on
+goes on the list. The user takes one off the list, its files stay, and that is refused while an agent works on it.
+New repositories go into one folder (`~/shellfiend-repositories`, or the setting `folder_for_repositories`): a made
+one is `git init` with one empty commit, so that an agent can start on it. A fetched one is `git clone` by the
+Demiurge from an https address with no name and password in it, with no submodules, with no prompt for a password
+and with the file and ext transports off. A clone brings no hooks and no configuration of the other side. The work
+of an agent that began with no repository goes out as a bundle (objects and refs only) into a new repository, and
+the work folder of the agent then has a workspace record as each other clone has. The signals are `make_repository`,
+`add_repository_from_address` and `save_work_as_repository`, and the Demiurge gets the list with each sentence.
+Decisions of the user on 2026-12-11: a repository is something that the user adds, so an agent does not put one on
+the list. A clone that an agent makes in its workcell is its own working copy and needs no permission. The one
+request of an agent is `repository.make` (each agent has it, gate "approval"): a new, empty repository, which the
+workcell of the agent gets as one more clone. The repository that new agents start on is a choice of the cockpit
+(kept in the browser), and the page of a repository shows any repository of the list with no change to that choice.
+Not done: agents in different workcells that work on one repository do not see the commits of each other until the
+user lands and merges them. Helpers in one workcell share the files.
+
 **The parts of the Demiurge on the map.** Each model request that is not a turn of an agent names its part
 (`part` in the options of the request: `demiurge`, `notes`, `check`, `pictures`, `deciding_agent:<id>`,
 `store:<id>`), and the line of requests publishes it as traffic when the endpoint starts to serve it. The map draws
@@ -1166,7 +1187,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-11 there are 205 tests in 31 files. In the last full run all 205 passed. The test "a spoken sentence
+2026-12-11 there are 211 tests in 32 files. In the last full run all 211 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by
