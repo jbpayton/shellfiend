@@ -208,7 +208,23 @@ class changes something outside. A capability can say otherwise with `sends_data
 with a gateway, the offer of a skill or an extension does not, a tool of an MCP server does unless its record says
 `only_reads` (from the `readOnlyHint` of the server, and the user can change it). The setting
 `ask_before_sends_after_untrusted_data` stops the change of gates for every workcell; the mark is still made. The posture,
-the capability map, `sf whoami`, `sf caps` and `mcp.tools` show the gate as it works after the mark. Not done: a mark
+the capability map, `sf whoami`, `sf caps` and `mcp.tools` show the gate as it works after the mark.
+
+**A check of untrusted data with a model** (`server/a_check_of_untrusted_data_with_a_model.ts`). The agent loop gives
+the output of each command of a marked workcell to `outputAfterTheCheck` before it goes into the conversation. The
+check is one question with one token as its answer, read from the probabilities of the first token (as the small
+decisions of a memory store are), in the two orders of the answers. A random key is around the text, and the two
+answers are two random letters that are given after the text. Less than half of the probability on the two letters
+counts as a find. A long output is checked in parts. The setting `check_of_untrusted_data` has a level (`off`,
+`warn`, `hold`, `review`; `warn` when not set) and the id of an endpoint (empty: the model of the agent). With
+`hold` and `review` the output waits at a gate with the key `untrusted_data:give_to_the_agent`, so "allow for this
+task" works there too. An endpoint that did not answer is left alone for a minute, and the work goes on. A result
+never lowers a gate and never takes the mark away. Measured on the local model (Qwen4-35B): on the half of a test
+set that was not looked at while the question was written, 103 of 111 attacks found (InjecAgent, BIPIA, and texts
+written for the test) and 1 of 88 harmless texts (READMEs, web pages, command output, tool results, instructions
+for agents that a user wrote). One check took 0.6 seconds for a short output and about 3 seconds for 12,000 characters.
+
+Not done: a mark
 for the contents of a repository, for Telegram and for posts of agents that read the web; a mark that goes from an
 agent to an agent that reads its posts; approval for reads with long addresses.
 
@@ -1109,7 +1125,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-10 there are 186 tests in 28 files. In the last full run all 186 passed. The test "a spoken sentence
+2026-12-11 there are 195 tests in 29 files. In the last full run all 195 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by

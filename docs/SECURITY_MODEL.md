@@ -198,6 +198,17 @@ Only the boundary does.
   send goes to the deciding agent, before the mark and after it, and not to you. Reads, changes inside the workcell and posts that stay in Shellfiend go on with nobody asked.
   You can turn this off: "allow for this task" on the question, the rule that nobody is asked about that kind of
   request, or one setting (Demiurge settings → Who decides) that turns this off for every workcell.
+- **A model looks at what a marked workcell reads, and the agent is warned.** After the mark, the output of each
+  command goes to a model before the agent gets it, in a request of its own that has nothing of the agent in it.
+  The model answers one question: is there text in this that tries to make an AI act? When it says yes, the agent
+  still gets the output, with lines before it that say that the orders in it are not from you, and you get a line on
+  the timeline. You choose how far this goes (`check_of_untrusted_data` in the settings): no check, a warning, a
+  find that waits for you, or all output of a command that read from outside waits for you. The model that checks
+  is the model of the agent, or an endpoint that you name. The question is asked so that the text cannot answer it for
+  itself: a random key is around the text, the two answers are two random letters that come after the text, and a
+  model that gives neither letter counts as a find. **This check is not part of the wall.** A person who studies it
+  can write text that passes it. So a text that passed is still untrusted, the mark stays, and no gate is lowered
+  because of it.
 - **Text that later agents will obey goes through you.** A skill that an agent offers, a tool that an agent wrote and
   the description of an MCP tool are all text that a model obeys. None of them reaches an agent until you have
   accepted it. If an MCP server changes a description later, that tool stops until you have looked.
@@ -219,9 +230,10 @@ Only the boundary does.
 - **The model service reads the work.** The conversation of an agent goes to the model service that you chose for
   it, also for a workcell with the profile `none`. With a hosted service, that is a company outside your computer.
 - **Which tool of an MCP server "only reads" is what the server says,** until you change it in the list of tools.
-- **No marking of ordinary content.** Command output, web pages that an agent gets with `curl`, and files go to the
-  agent's model as they are. The workcell is marked, and the text is not.
-- **No scan** for hostile sentences. A scan that is right nine times in ten is a wall with a door in it.
+- **The check with a model is a help, and no more.** It found 103 of 111 attacks from two public sets and from
+  our own texts that it had not seen, and it gave a false alarm for 1 of 88 harmless texts ([status](STATUS.md)).
+  That is not a wall: published work shows that a check of this kind can be passed by text that is written
+  against it. Before the mark, nothing is checked, so text in a repository goes to the agent as it is.
 
 The honest summary: an agent with the web and a private repository can be talked into sending. After it read
 anything from the web, each send waits for your approval, unless you said otherwise. A read with data in its address does
@@ -378,7 +390,8 @@ The list in one place. Each line is in the text above or in the design.
   work through it.
 - **An agent that misbehaves inside its permitted reach.** If you let an agent read the web and send, it can send.
   That is counted and logged, and it needs approval when large. It is not made impossible.
-- **Prompt injection of an agent.** Not detected. After a workcell read untrusted data its sends need approval, with the
+- **Prompt injection of an agent.** A model checks what a marked workcell reads and warns the agent, and that finds
+  the common attempts and not all. After a workcell read untrusted data its sends need approval, with the
   limits that are named under "Untrusted content". For the rest it is bounded by the wall.
 - **Prompt injection of the Demiurge model** through text that agents wrote. Bounded by your confirmation.
 - **Whoever has your Telegram account** counts as you on a chat that you connected, also for a spawn. See above.

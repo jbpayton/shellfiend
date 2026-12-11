@@ -11,7 +11,7 @@ services, the line of requests, the lookups in the memory stores.
 npm test
 ```
 
-186 tests in 28 files. Some of the claims they prove:
+195 tests in 29 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -32,6 +32,7 @@ npm test
 | No machine can be pointed at the Demiurge, whatever its lists say (a test of the check, with no container) | `tests/the_cockpit_on_other_devices.test.ts` |
 | After a workcell read a web page, its next send to the web waits for you, and a read does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
 | A request that says no workcell gets no way around the mark or the count of bytes, and a GET that carries data is a send | `tests/a_workcell_that_read_untrusted_data.test.ts` |
+| After the mark, output with an order for an AI in it reaches the agent with a warning, or waits for you if you set that; the text cannot name the letters of the answer or the end of the data, and a result lowers no gate | `tests/a_check_of_untrusted_data_with_a_model.test.ts` |
 | The Demiurge and the agents read the memory stores a page at a time, and an agent sees only the stores that it was given | `tests/looking_into_memory_stores.test.ts` |
 | What an untrusted MCP server gives back reaches the agent marked as data; a tool that writes needs approval after that, a tool that only reads does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
 | The boundary applies to the browser in a workcell too | `tests/browser_in_a_workcell.test.ts` |

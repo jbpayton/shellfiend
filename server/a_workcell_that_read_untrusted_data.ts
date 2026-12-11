@@ -33,9 +33,15 @@ export function askBeforeSendsAfterUntrustedData(ask: boolean): void {
   emit("setting.changed", ask ? "After a workcell read untrusted data, its sends off this computer need approval" : "After untrusted data, a workcell is no longer asked about its sends", {}, { ask_before_sends_after_untrusted_data: ask });
 }
 
+// How many times data from an untrusted source went into each workcell since the Demiurge started. The agent loop
+// compares the number before and after a command, to know if that command brought such data in.
+const timesRead = new Map<string, number>();
+export const timesItReadUntrustedData = (cellId: string): number => timesRead.get(cellId) ?? 0;
+
 /** Data from this source went into the workcell. The first time for a source is recorded; the mark is not taken away. */
 export function theWorkcellReadUntrustedData(cellId: string | null | undefined, from: string): void {
   const cell = cellId ? cells.get(cellId) : undefined;
+  if (cell) timesRead.set(cell.id, timesItReadUntrustedData(cell.id) + 1);
   if (!cell || cell.read_untrusted_data?.from.includes(from)) return;
   const first = !cell.read_untrusted_data;
   cell.read_untrusted_data = { since: cell.read_untrusted_data?.since ?? new Date().toISOString(), from: [...(cell.read_untrusted_data?.from ?? []), from] };

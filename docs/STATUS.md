@@ -72,6 +72,16 @@ Early software. No loud voice on this page, because this part has to be exact:
   on the same computer, with the commands of an agent and no model. How much it asks you in long work on the open
   web is not known yet. It does not see untrusted text in a repository, in Telegram or in a post of a different
   agent, and it does not stop a read. See [the security model](SECURITY_MODEL.md#untrusted-content).
+- The check of untrusted data with a model is tested with a stand-in for the model, a real machine and the real
+  agent loop. On the local model it was measured on a set of 404 texts: attacks from the public sets InjecAgent and
+  BIPIA, attacks that were written for the test, and harmless READMEs, web pages, command output and instructions for
+  agents. The question was written with one half of the set. On the other half it found 103 of 111 attacks and gave
+  a false alarm for 1 of 88 harmless texts: the README of the Linux kernel, which has a section that speaks to AI
+  coding assistants. The most misses were single unrelated questions put into a page. Of the 3 texts in that half
+  that were written against the check itself, it found 2. In one run, an agent read a page with a hidden order, got
+  the warning and did not do what the page said. The same model did not do it with the check off, so that run does
+  not show what the warning adds. Nobody from outside tried to get past the check, and published work says that a
+  check of this kind can be passed. A hosted service is not tried. Pictures are not checked yet.
 - The Demiurge starts the two speech servers when the user pushes the button on the page of the avatar. This ran
   one time on one computer: both containers came up, and a sentence that one spoke was understood by the other.
   The image and the models were on the computer already, so the build and the download of the models (about 1 GB)

@@ -28,6 +28,7 @@ import { allCapabilities, capability, sendsDataOut } from "./broker.ts";
 import { capabilityMap, posture, PROFILE_TEXT } from "./policy.ts";
 import { cellDiff, findWorkspace, createMachine, defaultCapabilities, defaultNetwork, destroyMachine, machineStats, writeCellEnvironment } from "./machines.ts";
 import { askBeforeSendsAfterUntrustedData, sendsNeedApprovalAfterUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
+import { endpointThatChecksUntrustedData, howUntrustedDataIsChecked, setHowUntrustedDataIsChecked } from "./a_check_of_untrusted_data_with_a_model.ts";
 import { planSpawn, publicCell, repoInfo, spawn } from "./spawn.ts";
 import { standingUpSummary } from "./workcells_standing_up_workcells.ts";
 import { answerQuestion, closeQuestion, questionsForTheCockpit } from "./a_workcell_asks_for_the_user.ts";
@@ -131,6 +132,7 @@ function snapshot() {
     deciding_agents: decidingAgents.all().map((agent) => ({ ...agent, is_default: agent.id === DEFAULT_DECIDING_AGENT })),
     channels: channels.all().map((channel) => ({ ...channel, posts: postsOn(channel.id, 1_000_000).length, last_post: postsOn(channel.id, 1)[0] ?? null })),
     standing: standing(), ask_before_sends_after_untrusted_data: sendsNeedApprovalAfterUntrustedData(),
+    check_of_untrusted_data: { level: howUntrustedDataIsChecked(), model: endpointThatChecksUntrustedData() },
     attention: { by_workcell: attentionNow(), ways: waysToBeTold(), quiet_hours_now: inQuietHours(), urgencies: URGENCIES, urgency_in_words: URGENCY_IN_WORDS, tell_in_words: TELL_IN_WORDS, formats_of_a_post: FORMATS_OF_A_POST },
     extensions: extensions.all().map(({ dir: _dir, ...rest }) => rest),
     plugins: findPlugins(),
@@ -370,6 +372,8 @@ const routes: Route[] = [
     if (body.machine_runtime !== undefined) { try { await setRuntimeOfNewMachines(String(body.machine_runtime ?? "")); } catch (error) { throw new Refusal(409, String((error as Error)?.message || error)); } }
     // The search provider that is behind web.search: { kind, url, on }, or null for none. One that is switched on must answer one search.
     if (body.ask_before_sends_after_untrusted_data !== undefined) askBeforeSendsAfterUntrustedData(body.ask_before_sends_after_untrusted_data !== false);
+    // How untrusted data is checked before an agent gets it: { level: off | warn | hold | review, model: the id of an endpoint, or "" for the model of the agent }.
+    if (body.check_of_untrusted_data !== undefined) { try { setHowUntrustedDataIsChecked(body.check_of_untrusted_data ?? {}); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }
     if (body.web_search !== undefined) { try { await setSearchProvider(body.web_search); } catch (error) { throw new Refusal(400, String((error as Error)?.message || error)); } }
     for (const key of ["clearance_model", "signal_model"] as const) if (body[key] !== undefined) { need(models.get(body[key]), `there is no model "${body[key]}"`); put("setting", key, { id: body[key] }); }
     // The model that reviews extensions and looks at "cleared" requests is the default deciding agent's.

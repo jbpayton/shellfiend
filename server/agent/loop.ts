@@ -10,6 +10,8 @@ import { execIn } from "../docker.ts";
 import { testCommandOf } from "../the_test_command_of_a_repository.ts";
 import { REMOVE_COMPILED_PYTHON, aboutItsRepositories, workspacesOf, TELL_THE_USER, SET_A_TIME_SIGNAL, LIST_MY_TIME_SIGNALS, REMOVE_A_TIME_SIGNAL, cellShell, signalCellProcesses, checkpoint, envNameFor, mayStandUpWorkcells, ownerOfTheWorkspace, workFolderOf, helpersIn, ASK_THE_USER, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE } from "../machines.ts";
 import { abandonApprovals } from "../gates.ts";
+import { timesItReadUntrustedData } from "../a_workcell_that_read_untrusted_data.ts";
+import { outputAfterTheCheck } from "../a_check_of_untrusted_data_with_a_model.ts";
 import { aboutItsPersonaAndSkills, putItsSkillsInItsMachine, rememberToldAboutPersonaAndSkills, skillsOfItWithChangedFiles, skillsPathOf, toldAboutPersonaAndSkills } from "../the_library_of_personas_and_skills.ts";
 import { PROFILE_TEXT } from "../policy.ts";
 import { aboutWebSearch } from "../web_search_through_a_search_provider.ts";
@@ -662,7 +664,11 @@ async function loop(cellId: string, run: Run): Promise<void> {
         }
         const timeout = Math.max(1, Math.min(1800, Number(call.arguments.timeout_seconds) || 120));
         publish("shell.started", { command }, cellId);
+        const readsBefore = timesItReadUntrustedData(cellId);
         const ran = await runBash(cell, machine, run, command, timeout, outputChars(model));
+        if (run.abort.signal.aborted) return;
+        // Text from outside can have orders for an AI in it. A model looks at the output before the agent gets it.
+        ran.text = await outputAfterTheCheck(cell, model, ran.text, { command, brought_untrusted_data_in: timesItReadUntrustedData(cellId) > readsBefore, signal: run.abort.signal });
         if (run.abort.signal.aborted) return;
         emit("shell.command", `$ ${command.replace(/\s+/g, " ").slice(0, 160)}${command.length > 160 ? "…" : ""}  → exit ${ran.code}, ${ran.seconds.toFixed(1)}s`,
           { machine_id: machine.id, cell_id: cellId }, { command, code: ran.code, seconds: ran.seconds, timed_out: ran.timed_out, output_tail: ran.text.slice(-3000) });
