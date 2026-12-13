@@ -298,6 +298,19 @@ Buttons send signals directly. Typed and spoken instructions are compiled into s
 proposals, each with a sentence saying what it will do. Nothing compiled is applied until the user confirms it.
 Whether a signal widens access is decided by code (`loosens`), not by the model, and is recorded with the signal.
 
+The user can change the confirmation for one kind of action at a time (`server/what_the_demiurge_does_with_nobody_asked.ts`,
+2026-12-12). The signals are in thirteen kinds ("Start agents", "Talk to agents", "Change what agents can do"), and
+each kind is `asks` (the usual), `at_once` or `blocked`. When each step of an answer is of a kind set to `at_once`,
+`POST /signals/compile` gives `does_at_once`, and the cockpit applies the steps as after a yes. This is only for a
+sentence that the user said in the cockpit: a sentence from a channel and a report of the cockpit always ask. A
+step of a blocked kind comes back as a proposal with an error, and the model is told which kinds are blocked. The
+signal `set_what_the_demiurge_does` changes the table. It is in no kind, so it always asks, and a change to fewer
+questions is one that widens. On the screen the table is three columns (allowed, gated, denied) with one block for
+each kind, and the user drags a block to a different column. The seal of a workcell and the gates of a new workcell
+use the same columns: an entry of the capability map that has a gate of its own carries `change` (the signal that
+sets it, and the gate as it is set), and a drop sets `logged`, `approval`, or `denied` (`never` for a network gate).
+The other steps of a gate are in the entry when the user selects it.
+
 The user confirms with the button, or says so. While a proposal waits in the dock, a sentence of the user can be the
 answer to it. People do not say a bare "yes": they say "yeah, go ahead and do that". So the cockpit tells the model
 which proposal waits (`waits` in `POST /signals/compile`), and the model says if the sentence was a yes or a no to it
@@ -1187,7 +1200,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-11 there are 211 tests in 32 files. In the last full run all 211 passed. The test "a spoken sentence
+2026-12-12 there are 215 tests in 33 files. In the last full run all 215 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by

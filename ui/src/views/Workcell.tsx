@@ -805,7 +805,12 @@ function BoundaryTab({ cell, detail, snapshot }: { cell: Cell; detail: CellDetai
       {detail.approvals.filter((approval) => approval.status === "pending").map((approval) => <ApprovalCard key={approval.id} approval={approval} cell={cell} />)}
       <div>
         <div className="eyebrow seal-title">The seal: what this workcell can do, and what stops first</div>
-        <CapabilityColumns map={detail.capability_map} />
+        <CapabilityColumns map={detail.capability_map} levels={snapshot.vocabulary.gate_levels} onSet={(entry, gate) => {
+          const change = entry.change;
+          if (change?.signal === "set_capability_gate") void signal({ type: "set_capability_gate", cell: cell.id, capability: change.capability, gate });
+          else if (change) void signal({ type: "set_network_gate", machine: machine.id, which: change.which, gate });
+        }} />
+        <div className="dim small-text capmap-how">To change an entry that has a mark at its left, drag it to a different column. Select it to see its gate and the other steps of the gate. An entry with no mark is a fact of the machine, of a credential or of the memory.</div>
       </div>
       <div className="columns">
         <div className="stack">

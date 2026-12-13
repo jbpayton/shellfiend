@@ -1,7 +1,7 @@
 // The pieces every view shares: the posture seal, gate and state marks, the capability map, event rows, the diff view.
 import { SIGIL_CORE, SIGIL_PATHS } from "./themes.ts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { CapabilityMap, Cell, CellState, DecidingAgent, EventRecord, Gate, Leg, Posture, PostureLevel, Snapshot } from "./api.ts";
+import type { CapabilityMap, MapEntry, Cell, CellState, DecidingAgent, EventRecord, Gate, Leg, Posture, PostureLevel, Snapshot } from "./api.ts";
 
 // ---- words and numbers ------------------------------------------------------------------------------------------------
 
@@ -188,27 +188,94 @@ export function Credentials({ names }: { names: string[] }) {
     : <span className="creds none"><Icon name="key" size={12} />no credentials</span>;
 }
 
-export function CapabilityColumns({ map, compact = false }: { map: CapabilityMap; compact?: boolean }) {
-  const columns: [keyof CapabilityMap, string, string][] = [
-    ["allowed", "Allowed", "Occurs without a decision"], ["gated", "Gated", "Stops at a gate first"], ["denied", "Denied", "Cannot occur"],
-  ];
+export type ColumnOfThree = "allowed" | "gated" | "denied";
+/** One entry in the three columns. With `more`, you can move it: you drag it to a different column, or you select it and use what `more` shows. */
+export interface EntryInThreeColumns { key: string; label: string; chip?: ReactNode; detail?: string; note?: string; more?: (move: (to: ColumnOfThree) => void) => ReactNode }
+const THREE_COLUMNS: ColumnOfThree[] = ["allowed", "gated", "denied"];
+const COLUMN_TITLE: Record<ColumnOfThree, string> = { allowed: "Allowed", gated: "Gated", denied: "Denied" };
+
+/**
+ * Three columns: what occurs with no question, what stops for a decision first, and what cannot occur. An entry that
+ * you can change moves to a different column when you drop it there. It opens when you select it, and shows its
+ * other settings and a button for each column, for a screen that you touch.
+ */
+export function ThreeColumns({ entries, says, compact = false, onMove }: {
+  entries: Record<ColumnOfThree, EntryInThreeColumns[]>; says: Record<ColumnOfThree, string>; compact?: boolean; onMove?: (entry: EntryInThreeColumns, to: ColumnOfThree) => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [over, setOver] = useState<ColumnOfThree | null>(null);
+  const all = THREE_COLUMNS.flatMap((column) => entries[column].map((entry) => ({ entry, column })));
+  const drop = (to: ColumnOfThree) => {
+    const found = all.find((one) => one.entry.key === dragged);
+    setDragged(null); setOver(null);
+    if (found && found.column !== to) onMove?.(found.entry, to);
+  };
   return (
-    <div className={`capmap ${compact ? "compact" : ""}`}>
-      {columns.map(([key, title, says]) => (
-        <div key={key} className={`capmap-column capmap-${key}`}>
-          <div className="capmap-title"><span>{title}</span><b>{map[key].length}</b><em>{says}</em></div>
-          {map[key].length === 0 && <div className="capmap-empty">Nothing</div>}
-          {map[key].map((entry) => (
-            <div key={entry.label + entry.source} className="capmap-entry" title={compact ? entry.detail : undefined}>
-              <div className="capmap-line"><span className={/^[a-z_]+\.[a-z_.]+$/.test(entry.label) ? "mono" : ""}>{entry.label}</span><GateChip gate={entry.gate} /></div>
-              {!compact && <div className="capmap-detail">{entry.detail}</div>}
-              {!compact && (entry.decided_by || entry.rule_set) && <div className="capmap-decider">{entry.decided_by ? `decided by ${entry.decided_by}` : ""}{entry.decided_by && entry.rule_set ? " · " : ""}{entry.rule_set ?? ""}</div>}
-            </div>
-          ))}
+    <div className={`capmap ${compact ? "compact" : ""} ${dragged ? "dragging" : ""}`}>
+      {THREE_COLUMNS.map((column) => (
+        <div key={column} className={`capmap-column capmap-${column} ${over === column && dragged ? "over" : ""}`}
+          onDragOver={(e) => { if (dragged) { e.preventDefault(); setOver(column); } }} onDragLeave={() => setOver((now) => (now === column ? null : now))} onDrop={(e) => { e.preventDefault(); drop(column); }}>
+          <div className="capmap-title"><span>{COLUMN_TITLE[column]}</span><b>{entries[column].length}</b><em>{says[column]}</em></div>
+          {entries[column].length === 0 && <div className="capmap-empty">Nothing</div>}
+          {entries[column].map((entry) => {
+            const movable = !!entry.more && !!onMove, isOpen = movable && open === entry.key;
+            return (
+              <div key={entry.key} className={`capmap-entry ${movable ? "movable" : ""} ${isOpen ? "open" : ""}`} title={compact ? entry.detail : movable ? "Drag it to a different column, or select it to see its settings" : undefined}
+                draggable={movable} onDragStart={(e) => { e.dataTransfer.setData("text/plain", entry.label); e.dataTransfer.effectAllowed = "move"; setDragged(entry.key); }} onDragEnd={() => { setDragged(null); setOver(null); }}>
+                <div className="capmap-line" role={movable ? "button" : undefined} tabIndex={movable ? 0 : undefined} aria-expanded={movable ? isOpen : undefined}
+                  onClick={movable ? () => setOpen(isOpen ? null : entry.key) : undefined} onKeyDown={movable ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(isOpen ? null : entry.key); } } : undefined}>
+                  {movable && <i className="capmap-grip" aria-hidden="true" />}
+                  <span className={/^[a-z_]+\.[a-z_.]+$/.test(entry.label) ? "mono" : ""}>{entry.label}</span>{entry.chip}
+                </div>
+                {!compact && entry.detail && <div className="capmap-detail">{entry.detail}</div>}
+                {!compact && entry.note && <div className="capmap-decider">{entry.note}</div>}
+                {isOpen && (
+                  <div className="capmap-more">
+                    {entry.more!((to) => { if (to !== column) onMove!(entry, to); })}
+                    <div className="capmap-move"><span className="dim">Move to:</span>
+                      {THREE_COLUMNS.map((to) => <button key={to} type="button" className={`button small ${to === column ? "on" : ""}`} disabled={to === column} onClick={() => onMove!(entry, to)}>{COLUMN_TITLE[to]}</button>)}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       ))}
     </div>
   );
+}
+
+const SAYS_FOR_AN_AGENT: Record<ColumnOfThree, string> = { allowed: "Occurs without a decision", gated: "Stops at a gate first", denied: "Cannot occur" };
+/** The gate that an entry gets when you drop it in a column. The other gates are in the entry, when it is open. */
+const gateOfColumn = (entry: MapEntry, to: ColumnOfThree): string => to === "allowed" ? "logged" : to === "gated" ? "approval" : entry.change?.signal === "set_capability_gate" ? "denied" : "never";
+
+/**
+ * What a workcell can do, in three columns. With `onSet`, you can change each entry that has a gate of its own: `onSet`
+ * gets the entry and the new gate.
+ */
+export function CapabilityColumns({ map, compact = false, onSet, levels = [] }: { map: CapabilityMap; compact?: boolean; onSet?: (entry: MapEntry, gate: string) => void; levels?: string[] }) {
+  const byKey = new Map<string, MapEntry>();
+  const shown = (entry: MapEntry): EntryInThreeColumns => {
+    const key = entry.label + entry.source, change = entry.change;
+    byKey.set(key, entry);
+    return {
+      key, label: entry.label, chip: <GateChip gate={entry.gate} />, detail: entry.detail,
+      note: entry.decided_by || entry.rule_set ? `${entry.decided_by ? `decided by ${entry.decided_by}` : ""}${entry.decided_by && entry.rule_set ? " · " : ""}${entry.rule_set ?? ""}` : undefined,
+      more: onSet && change ? () => (
+        <label className="capmap-gate"><span className="dim">Its gate:</span>
+          <select className={`input small gate-select gate-${change.set}`} value={change.set} onChange={(e) => onSet(entry, e.target.value)}>
+            {levels.map((level) => <option key={level} value={level}>{level}: {GATE_SAYS[level]}</option>)}
+            {change.signal === "set_capability_gate" && <option value="denied">denied: {GATE_SAYS.denied}</option>}
+          </select>
+          {change.signal === "set_network_gate" && <span className="dim small-text">This gate is for each agent on this machine.</span>}
+        </label>
+      ) : undefined,
+    };
+  };
+  const entries = { allowed: map.allowed.map(shown), gated: map.gated.map(shown), denied: map.denied.map(shown) };
+  return <ThreeColumns entries={entries} says={SAYS_FOR_AN_AGENT} compact={compact} onMove={onSet ? (moved, to) => { const entry = byKey.get(moved.key); if (entry) onSet(entry, gateOfColumn(entry, to)); } : undefined} />;
 }
 
 // ---- controls ---------------------------------------------------------------------------------------------------------------

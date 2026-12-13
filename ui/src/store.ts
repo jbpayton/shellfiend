@@ -548,6 +548,8 @@ export async function compile(text: string, source: "typed" | "voice", pictures:
     if (waits && compiled.answer_to_what_waits && state.console.find((one) => one.id === waits.id)?.status === "proposed") {
       if (compiled.answer_to_what_waits === "yes") await confirm(waits.id); else dismiss(waits.id);
     }
+    // The user set each of these kinds of action to "the Demiurge does it at once": they are applied as after a yes, and the dock shows what was done.
+    if (compiled.does_at_once) await confirm(made.id);
   } catch (error) {
     patch(made.id, { status: "failed", error: say(error) });
   }

@@ -62,6 +62,7 @@ import {
   pictureOfStore, searchFilesOfStore, settingsOfStore, useToolOfStore, visualizerOfStore, writeFileOfStore,
 } from "./memory_stores.ts";
 import { fileOfTheView } from "./the_service_for_associative_memory.ts";
+import { whatTheDemiurgeDoes } from "./what_the_demiurge_does_with_nobody_asked.ts";
 import { GATE_LEVELS, type Cell, type GateLevel, type Machine, type NetworkProfile, type NetworkShape } from "./types.ts";
 
 const run = promisify(execFile);
@@ -140,6 +141,7 @@ function snapshot() {
     extensions: extensions.all().map(({ dir: _dir, ...rest }) => rest),
     plugins: findPlugins(),
     mcp_servers: mcpServersForTheCockpit(),
+    what_the_demiurge_does: whatTheDemiurgeDoes(),
     capabilities: allCapabilities().map((c) => ({ name: c.name, description: c.description, arguments: c.arguments, risk: c.risk, default_gate: c.default_gate, extension_id: c.extension_id ?? null })),
     settings: {
       clearance_model: decidingAgents.get(DEFAULT_DECIDING_AGENT)?.model || "local",
@@ -283,7 +285,7 @@ const routes: Route[] = [
     return { results, report, ...(follow_up ? { follow_up } : {}) };
   }],
   ["POST", /^\/api\/signals\/describe$/, ({ body }) => ({ says: describeWithPicturesOffered(body.signal, body.pictures_offered), loosens: loosens(body.signal) })],
-  ["POST", /^\/api\/signals\/compile$/, ({ body }) => { need(typeof body.text === "string" && body.text.trim(), "there is no text to read"); return compileSignal(body.text.trim().slice(0, 2000), typeof body.repo_path === "string" && body.repo_path ? body.repo_path : undefined, typeof body.waits === "string" ? body.waits : undefined, undefined, body.pictures); }],
+  ["POST", /^\/api\/signals\/compile$/, ({ body }) => { need(typeof body.text === "string" && body.text.trim(), "there is no text to read"); return compileSignal(body.text.trim().slice(0, 2000), typeof body.repo_path === "string" && body.repo_path ? body.repo_path : undefined, typeof body.waits === "string" ? body.waits : undefined, undefined, body.pictures, true); }],
   ["POST", /^\/api\/library\/personas$/, ({ body }) => { const saved = savePersona(body); announceChange("library", saved.id); return saved; }],
   ["DELETE", /^\/api\/library\/personas\/([\w-]+)$/, ({ params }) => { const removed = removePersona(params[0]); announceChange("library", params[0]); return removed; }],
   ["GET", /^\/api\/library\/skills\/([\w-]+)$/, ({ params }) => ({ ...findSkill(params[0]), text: textOfSkill(params[0]) })],

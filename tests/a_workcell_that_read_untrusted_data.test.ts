@@ -140,6 +140,13 @@ test("a workcell that read a web page is marked, and its next send to the web ne
   const map = capabilityMap(machines.get(reader.machine_id)!, cells.get(reader.id)!, capability);
   const small = map.gated.find((entry) => entry.label.startsWith("Send small requests"));
   assert.match(String(small?.detail), /Its gate is "logged"\. It needs approval now because this workcell read untrusted data/);
+  // The entry says which signal changes it and what its gate is set to, so that the user can move it in the columns.
+  assert.deepEqual(small?.change, { signal: "set_network_gate", which: "web_send_small", set: "logged" });
+  const status = [...map.allowed, ...map.gated].find((entry) => entry.label === "status.report");
+  assert.deepEqual(status?.change, { signal: "set_capability_gate", capability: "status.report", set: reader.capabilities["status.report"] });
+  const withAll = capabilityMap(machines.get(reader.machine_id)!, cells.get(reader.id)!, capability, ["status.report", "a.capability.that.it.does.not.have"]);
+  assert.deepEqual(withAll.denied.find((entry) => entry.label === "a.capability.that.it.does.not.have")?.change, { signal: "set_capability_gate", capability: "a.capability.that.it.does.not.have", set: "denied" });
+  assert.equal(map.denied.find((entry) => entry.label === "See a raw secret")?.change, undefined);
   assert.match((await cellShell(reader, "sf whoami")).output, /Send small requests[^\n]*\[approval, the user decides\]/);
 });
 

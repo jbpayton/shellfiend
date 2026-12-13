@@ -30,6 +30,7 @@ import { planSpawn, repositoryGrant, spawn, type SpawnRequest } from "./spawn.ts
 import { archiveChannel, forAgentsInWords, forAgentsNotOnIt, FOR_AGENTS_NOT_ON_IT, restoreChannel, setForAgentsNotOnIt, type ForAgentsNotOnIt, channelName, cancelTelegramSignUp, connectTelegram, startTelegramSignUp, disconnectGateways, findChannel, setDemiurgeOnChannel, joinChannel, leaveChannel, makeChannel, post as postOnChannel, removeChannel } from "./channels_for_agents_people_and_gateways.ts";
 import { channels } from "./registry.ts";
 import { GATE_LEVELS, type Cell, type GateLevel, type Machine, type NetworkProfile } from "./types.ts";
+import { HOW_IN_WORDS, HOW_THE_DEMIURGE_DOES_IT, KINDS_OF_ACTION, aboutWhatTheDemiurgeDoes, howAsked, howTheDemiurgeDoes, howTheDemiurgeDoesAKind, kindOfAction, kindOfASignal, setHowTheDemiurgeDoes } from "./what_the_demiurge_does_with_nobody_asked.ts";
 import { namesOfWays, setOneWay, setWaysToBeTold, waysToBeTold, TELL_IN_WORDS, type Tell } from "./workcells_that_need_attention.ts";
 
 export interface Signal {
@@ -132,6 +133,7 @@ export const SIGNALS: SignalDescription[] = [
   { type: "make_repository", target: "everything", arguments: { name: 'a short name: letters, digits and "-"' }, what: "make a new, empty Git repository on this computer, in the folder for repositories, and put it on the list of the repositories of the user" },
   { type: "add_repository_from_address", target: "everything", arguments: { address: "the https address of a public Git repository", name: "optional: a different name for it on this computer" }, what: "fetch a repository from a web address into the folder for repositories and put it on the list. The Demiurge fetches it, not an agent" },
   { type: "save_work_as_repository", target: "cell", arguments: { name: "optional: a name for the repository. With none, the name of the agent" }, what: "keep what an agent that began with no repository made as a new repository of the user. The work folder of the agent is a clone of it after that" },
+  { type: "set_what_the_demiurge_does", target: "everything", arguments: { kind: KINDS_OF_ACTION.map((kind) => kind.id).join(" | "), how: HOW_THE_DEMIURGE_DOES_IT.join(" | ") }, what: `change what you, the Demiurge, do with a kind of action when the user asks for it in the cockpit: at_once (you do it with no confirmation: "stop asking me before you start agents", "just do it when I tell you to message an agent"), asks (the user confirms first, the usual: "ask me again before you land work"), blocked (you do not do it: "never remove agents for me"). The kinds: ${KINDS_OF_ACTION.map((kind) => `${kind.id} (${kind.signals.join(", ")})`).join("; ")}. This signal itself always waits for the confirmation of the user` },
   { type: "set_test_command", target: "everything", arguments: { repo_path: "the path of the repository on this computer", command: "the test command, or an empty text to take it away" }, what: "set the test command of a repository: when an agent finishes, the Demiurge runs this command in that repository and not the command that the agent chose" },
   { type: "remove_machine", target: "everything", arguments: { machine: 'the name of the machine, "unused" for each machine that no agent uses, or "all" for every machine' }, what: "remove a machine: stop the agents that use it, remove them and their workcells, and take the machine away. This is the only way to remove a machine" },
   { type: "set_network_profile", target: "machine", arguments: { profile: Object.keys(PROFILE_TEXT).join(" | ") }, what: "change what the machine can reach" },
@@ -430,6 +432,10 @@ function describeStanding(signal: Signal): string {
       const found = addressOfARepository(signal.address), { name, path } = placeForANewRepository(String(signal.name ?? "").trim() || found.name);
       return `Fetch the repository at ${found.address} to ${path} and put it on your list as ${name}. The Demiurge fetches it. Nothing in it is run`;
     }
+    case "set_what_the_demiurge_does": {
+      const kind = kindOfAction(signal.kind), how = howAsked(signal.how);
+      return `For "${kind.name}", when you ask in the cockpit, the Demiurge ${HOW_IN_WORDS[how]} (so far, it ${HOW_IN_WORDS[howTheDemiurgeDoesAKind(kind)]})`;
+    }
     case "set_test_command": {
       const path = String(signal.repo_path ?? "").trim(), command = String(signal.command ?? "").trim();
       if (!path || !existsSync(path)) throw new Error(path ? `there is no ${path} on this computer` : "set_test_command needs the path of a repository on this computer");
@@ -526,6 +532,8 @@ export function loosens(signal: Signal): boolean {
         const table = whoDecidesTableOf(scopeOf(signal));
         return keysFor(String(signal.about), KNOWN).some((key) => table[key] === ME);
       }
+      // Fewer questions for the Demiurge, or an action that it could not do before.
+      case "set_what_the_demiurge_does": return HOW_THE_DEMIURGE_DOES_IT.indexOf(howAsked(signal.how)) < HOW_THE_DEMIURGE_DOES_IT.indexOf(howTheDemiurgeDoesAKind(kindOfAction(signal.kind)));
       case "set_default_capability_gate": return friction(String(signal.gate)) < friction(standing().capability_gates[String(signal.capability)] ?? DEFAULT_CAPABILITIES[String(signal.capability)] ?? "denied");
       // An agent that already decides something gets new instructions; one that decides nothing yet changes nothing.
       case "define_deciding_agent": { const id = agentId(signal.name); return Boolean(decidingAgents.get(id)) && agentInUse(id); }
@@ -976,6 +984,7 @@ function applyToStanding(signal: Signal): unknown {
     case "connect_telegram": return connectTelegram(findChannel(signal.channel).id, signal.credential, signal.chat);
     case "make_repository": return makeRepository(signal.name).then((made) => ({ repository: made.name, path: made.path }));
     case "add_repository_from_address": return addRepositoryFromAnAddress(signal.address, signal.name).then((made) => ({ repository: made.name, path: made.path }));
+    case "set_what_the_demiurge_does": return setHowTheDemiurgeDoes(kindOfAction(signal.kind), howAsked(signal.how));
     case "set_test_command": return setTestCommandOf(signal.repo_path, signal.command);
     case "remove_machine": return (async () => { const names: string[] = []; for (const machine of machinesAsked(signal.machine)) names.push(await removeMachineAndThoseThatUseIt(machine)); return names; })();
     case "start_telegram_sign_up": return startTelegramSignUp(findChannel(signal.channel).id, signal.credential);
@@ -1111,7 +1120,7 @@ async function lookedUp(asked: unknown[]): Promise<{ asked: string; found: strin
   }
   return out;
 }
-export async function compileSignal(text: string, openRepo?: string, waits?: string, shownAs?: string, pictureIds?: unknown): Promise<{ heard: string; turn: string; proposals: Proposal[]; reply: string; unclear: string; seconds: number; answer_to_what_waits?: "yes" | "no"; looked_at?: string[] }> {
+export async function compileSignal(text: string, openRepo?: string, waits?: string, shownAs?: string, pictureIds?: unknown, theUserSaidItInTheCockpit = false): Promise<{ heard: string; turn: string; proposals: Proposal[]; reply: string; unclear: string; seconds: number; /** Each step is of a kind that the user lets the Demiurge do with no question. The cockpit applies them at once. */ does_at_once?: boolean; answer_to_what_waits?: "yes" | "no"; looked_at?: string[] }> {
   const model = models.get(get<{ id: string }>("setting", "signal_model")?.id || "local") ?? models.all()[0];
   if (!model) throw new Error("no model is configured to read signals");
   const live = cells.all().filter((c) => !c.extension_id && onRunningMachine(c));
@@ -1140,6 +1149,7 @@ export async function compileSignal(text: string, openRepo?: string, waits?: str
     `Ways the user is alerted: ${namesOfWays().join(", ")}`,
     `Who decides, for every agent: ${Object.entries(standing().who_decides).map(([key, who]) => `${key} → ${who}`).join("; ") || "nothing set (the deciding agent reviewer looks at \"cleared\" requests, the user at \"approval\" requests)"}`,
     `Memory stores: ${listMemoryStores().length}. Their names and what they hold are not in this state: look them up (see "Looking things up")`,
+    ...aboutWhatTheDemiurgeDoes(),
   ].join("\n");
   // The question about a limit of tokens is in the instructions only when a model that costs money is there. With only
   // the user's own endpoint there is nothing to ask, and a small model takes "large work: return no spawn" for a rule of its own.
@@ -1272,6 +1282,7 @@ If the user wants it changed, wants something else, or asks a question, leave "a
     if (!raw || typeof raw !== "object" || typeof (raw as Signal).type !== "string") continue;
     const signal = raw as Signal;
     try {
+      if (howTheDemiurgeDoes(signal.type) === "blocked") throw new Error(`You blocked this kind of action for the Demiurge: "${kindOfASignal(signal.type)!.name}". You can change that in the settings of the Demiurge, on the tab "Who decides".`);
       // "No pushes" sometimes comes back as a denial of a capability that does not exist. Denying nothing changes
       // nothing, so it is left out and said, rather than failing the whole proposal. Anything else unknown still fails.
       const leftOut: string[] = [];
@@ -1312,8 +1323,10 @@ If the user wants it changed, wants something else, or asks a question, leave "a
   if (shownAs === undefined) keepWhatTheUserSaid(text, earlierSentencesForTheKeeper(conversationWithTheDemiurge().filter((one) => !one.not_from_the_user).map((one) => one.heard)));
   put("demiurge", "conversation", { turns: [...conversationWithTheDemiurge(), turn].slice(-TURNS_THE_DEMIURGE_KEEPS) });
   emit("demiurge.heard", `The user said to the Demiurge: "${text.slice(0, 160)}". It ${lookedAt.length ? `looked ${lookedAt.length === 1 ? "one time" : `${lookedAt.length} times`} into the memory stores and ` : ""}answered in ${seconds} s with ${proposals.length} proposed signal${proposals.length === 1 ? "" : "s"}${reply ? `: ${reply.slice(0, 200)}` : ""}`, {}, { heard: text, reply, seconds, proposed: turn.says, ...(lookedAt.length ? { looked_at: lookedAt } : {}) });
+  // Only a sentence that the user said in the cockpit, and only when each step is of a kind that the user set to "at once".
+  const doesAtOnce = theUserSaidItInTheCockpit && shownAs === undefined && proposals.length > 0 && proposals.every((one) => !one.error && howTheDemiurgeDoes(one.signal.type) === "at_once");
   // "unclear" is the reply when there is no signal: the name that older callers read.
-  return { heard: text, turn: turn.id, proposals, reply, unclear: proposals.length ? "" : reply, seconds, ...(lookedAt.length ? { looked_at: lookedAt } : {}), ...(answerToWhatWaits ? { answer_to_what_waits: answerToWhatWaits } : {}) };
+  return { heard: text, turn: turn.id, proposals, reply, ...(doesAtOnce ? { does_at_once: true } : {}), unclear: proposals.length ? "" : reply, seconds, ...(lookedAt.length ? { looked_at: lookedAt } : {}), ...(answerToWhatWaits ? { answer_to_what_waits: answerToWhatWaits } : {}) };
 }
 
 /** What the Demiurge is told about its persona. It is the last thing in its instructions. Empty with no persona. Text for a model. */

@@ -197,6 +197,8 @@ export interface MapEntry {
   decided_by?: string;
   /** Where the rule that names who decides was set: for this workcell, for a workcell above it, for its group, for every workcell. Absent when no rule did. */
   rule_set?: string;
+  /** For an entry that the user can change here: the signal that changes it, and the gate as it is set now ("denied": the workcell does not have it). Absent for an entry that is a fact of the machine, a credential or the memory. */
+  change?: { signal: "set_capability_gate"; capability: string; set: GateLevel | "denied" } | { signal: "set_network_gate"; which: "web_read" | "web_send_small" | "web_send_large"; set: GateLevel };
 }
 
 /** What this workcell can do, sorted by how it is gated. Computed from the live records. */
@@ -223,9 +225,9 @@ export function capabilityMap(machine: Machine, cell: Cell, capabilityInfo: (nam
   const scope = net.profile === "approved_domains" ? `approved domains (${net.approved_domains.join(", ") || "none listed"})`
     : net.profile === "package_registries_via_proxy" ? "package registries" : "the public web";
   if (webOpen) {
-    entries.push({ label: `Read from ${scope}`, gate: net.gates.web_read, detail: "The request goes through the proxy. The timeline records each request.", source: "network profile" });
-    entries.push(held(`Send small requests to ${scope}`, "web.send:", net.gates.web_send_small, `Each request can have a maximum of ${fmtBytes(net.large_send_bytes)}. Each workcell can send ${fmtBytes(net.upload_budget_bytes)} in total (${fmtBytes(cell.usage.upload_bytes)} used).`, "network profile", true));
-    entries.push(held(`Send large or over-budget requests to ${scope}`, "web.send:", net.gates.web_send_large, "These are uploads, long form posts, and all sends that go past the budget.", "network profile", true));
+    entries.push({ label: `Read from ${scope}`, gate: net.gates.web_read, detail: "The request goes through the proxy. The timeline records each request.", source: "network profile", change: { signal: "set_network_gate", which: "web_read", set: net.gates.web_read } });
+    entries.push({ ...held(`Send small requests to ${scope}`, "web.send:", net.gates.web_send_small, `Each request can have a maximum of ${fmtBytes(net.large_send_bytes)}. Each workcell can send ${fmtBytes(net.upload_budget_bytes)} in total (${fmtBytes(cell.usage.upload_bytes)} used).`, "network profile", true), change: { signal: "set_network_gate", which: "web_send_small", set: net.gates.web_send_small } });
+    entries.push({ ...held(`Send large or over-budget requests to ${scope}`, "web.send:", net.gates.web_send_large, "These are uploads, long form posts, and all sends that go past the budget.", "network profile", true), change: { signal: "set_network_gate", which: "web_send_large", set: net.gates.web_send_large } });
   } else {
     entries.push({ label: "Reach the internet", gate: "never", detail: PROFILE_TEXT[net.profile], source: "network profile" });
   }
@@ -250,7 +252,7 @@ export function capabilityMap(machine: Machine, cell: Cell, capabilityInfo: (nam
   entries.push({ label: "See a raw secret", gate: "never", detail: "Credentials stay in the Demiurge and the proxy.", source: "credential" });
   if (cell.workspace && cell.credentials.length === 0) entries.push({ label: "Push, merge or deploy on its own", gate: "never", detail: "No credential for a remote is in the workcell, and the workcell has no grant for one." + ("github.pr.create_draft" in cell.capabilities ? " The one write to the remote is a draft pull request. The Demiurge opens it." : ""), source: "credential" });
   for (const [name, gate] of Object.entries(cell.capabilities)) {
-    entries.push(held(name, `capability:${name}`, gate, capabilityInfo(name)?.description ?? "", "capability", sendsDataOut(name)));
+    entries.push({ ...held(name, `capability:${name}`, gate, capabilityInfo(name)?.description ?? "", "capability", sendsDataOut(name)), change: { signal: "set_capability_gate", capability: name, set: gate } });
   }
   entries.push({ label: "Read durable memory", gate: "memory.read" in cell.capabilities ? "free" : "never", detail: cell.memory.reads.length ? `It reads ${cell.memory.reads.map(scopeInWords).join(", and ")}.` : "It has no scope to read.", source: "memory" });
   entries.push({ label: "Rewrite the history of durable memory", gate: "never", detail: `It writes ${cell.memory.writes.map(scopeInWords).join(", and ") || "nothing"}. The Demiurge keeps each change as a commit outside the machine. You can undo each change.`, source: "memory" });
@@ -267,7 +269,7 @@ export function capabilityMap(machine: Machine, cell: Cell, capabilityInfo: (nam
     if (standsUpNone && name.startsWith("workcell.")) continue;
     // The tools of a memory store come with a store that is attached. Without the store there is nothing to grant.
     if (isAToolOfAMemoryStore(name)) continue;
-    if (!(name in cell.capabilities)) entries.push({ label: name, gate: "never", detail: `Not granted to this workcell. ${capabilityInfo(name)?.description ?? ""}`.trim(), source: "capability" });
+    if (!(name in cell.capabilities)) entries.push({ label: name, gate: "never", detail: `Not granted to this workcell. ${capabilityInfo(name)?.description ?? ""}`.trim(), source: "capability", change: { signal: "set_capability_gate", capability: name, set: "denied" } });
   }
   return {
     allowed: entries.filter((e) => e.gate === "free" || e.gate === "logged"),

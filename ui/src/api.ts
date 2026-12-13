@@ -205,7 +205,7 @@ export interface Snapshot {
   credentials: Credential[]; models: ModelConfig[]; memory: { scopes: MemoryScope[]; head: string }; memory_stores: { kinds: KindOfStoreInfo[]; stores: MemoryStore[] }; memory_of_the_demiurge?: StoreOfTheDemiurge[]; deciding_agents: DecidingAgent[]; standing: Standing;
   groups: Group[]; questions: Question[];
   /** The gates a workcell created now would start with, and each "who decides" key in use said in words. */
-  new_workcell_capabilities: Record<string, GateLevel>; who_decides_in_words: Record<string, string>; extensions: Extension[]; capabilities: CapabilityInfo[];
+  new_workcell_capabilities: Record<string, GateLevel>; who_decides_in_words: Record<string, string>; extensions: Extension[]; capabilities: CapabilityInfo[]; /** Absent with an older Demiurge. */ what_the_demiurge_does?: KindOfActionOfTheDemiurge[];
   /** The plugins that the Demiurge found in its folders, on or off. */
   plugins?: Plugin[];
   /** MCP servers that the user added. Each tool is a capability "mcp.<server>.<tool>" with the gate that is here. */
@@ -229,7 +229,11 @@ export interface Snapshot {
   attention: { by_workcell: Record<string, ReasonForAttention[]>; ways: WaysToBeTold; quiet_hours_now: boolean; urgencies: Urgency[]; urgency_in_words: Record<Urgency, string>; tell_in_words: Record<Tell, string>; formats_of_a_post: string[] };
   vocabulary: { gate_levels: GateLevel[]; network_profiles: Record<string, string>; signals: SignalInfo[] };
 }
-export interface MapEntry { label: string; gate: Gate; detail: string; source: string; decided_by?: string; /** Where the rule that names who decides was set, when it was not on the workcell itself. */ rule_set?: string }
+export interface MapEntry { label: string; gate: Gate; detail: string; source: string; decided_by?: string; /** Where the rule that names who decides was set, when it was not on the workcell itself. */ rule_set?: string;
+  /** For an entry that you can change in the columns: the signal that changes it, and the gate as it is set now. */
+  change?: { signal: "set_capability_gate"; capability: string; set: Gate | "denied" } | { signal: "set_network_gate"; which: string; set: Gate } }
+/** One kind of action of the Demiurge, the signals in it, and how the Demiurge does it when you ask in the cockpit. */
+export interface KindOfActionOfTheDemiurge { id: string; name: string; what: string; signals: string[]; how: "at_once" | "asks" | "blocked" }
 /** A rule on who decides that reaches a workcell from a workcell above it or from its group. */
 export interface RuleFromAbove { set_by: "line" | "group"; set_on: string; set_on_id: string | null; key: string; in_words: string; who: string }
 export interface CapabilityMap { allowed: MapEntry[]; gated: MapEntry[]; denied: MapEntry[] }
@@ -286,7 +290,7 @@ export interface SpawnPlan {
   no_own_memory?: string;
 }
 export interface Proposal { signal: Signal; says: string; loosens: boolean; error?: string; /** The pictures that the user gave with the sentence. Each goes with this spawn or tell only when its id is in `signal.pictures`. */ pictures_offered?: { id: string; name: string }[]; plan?: SpawnPlan; /** It needs what an earlier step makes, so it is checked when its turn comes. */ after_step?: number }
-export interface Compiled { heard: string; turn?: string; proposals: Proposal[]; reply?: string; unclear: string | null; seconds?: number; /** The sentence was the yes or the no of the user to the proposal that waited. */ answer_to_what_waits?: "yes" | "no" }
+export interface Compiled { heard: string; turn?: string; proposals: Proposal[]; reply?: string; unclear: string | null; seconds?: number; /** The sentence was the yes or the no of the user to the proposal that waited. */ answer_to_what_waits?: "yes" | "no"; /** You let the Demiurge do each of these steps with no question. */ does_at_once?: boolean }
 /** One request to a model endpoint: the one that the endpoint serves now (`served_since` is set), or one that waits in the line. */
 export interface RequestInLine { id: number; who: string; cell_id?: string; model: string; since: string; served_since: string | null; first: boolean }
 /** One sentence that the user said to the Demiurge at an earlier time, and what the Demiurge answered. */

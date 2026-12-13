@@ -264,7 +264,9 @@ of *signals* that it proposes. Before it answers it can look into the memory sto
 the whole of its power.
 
 - It runs no command. It has no shell, and no tool but the lookup in the memory stores.
-- It applies nothing. A proposal sits in the dock until you push "Apply it".
+- It applies nothing unless you say so. A proposal sits in the dock until you push "Apply it". You can change that
+  for one kind of action at a time (see "What the Demiurge does with no question" below), and each kind starts with
+  the question.
 - It can propose only signals of a fixed list. That list has no signal to turn on a plugin, add an MCP server, store
   a credential, permit a private address, set an alert command, or open the door for other devices. Those exist only
   as controls that you operate yourself.
@@ -285,6 +287,21 @@ the whole of its power.
 list (see the gaps below). The Demiurge model reaches the program only as proposals. Proposals reach the world only
 through you. A hostile sentence on a web page has to pass every one of those layers, and the last one is a person
 who reads a plan with the widening parts marked.
+
+**What the Demiurge does with no question.** The settings of the Demiurge have three columns for its own actions,
+the same three as for an agent: allowed, gated and denied. One block is one kind of action, for example "Start
+agents" or "Land work and change repositories". Each block starts in "gated": the proposal waits for you. If you
+move a block to "allowed", the cockpit applies such signals at once and shows you what was done. If you move it to
+"denied", the program refuses such a signal from the model. Three things hold whatever you set:
+
+- The signal that changes these columns always waits for your yes, and a move to fewer questions is marked as one
+  that widens access. The model cannot take its own questions away.
+- "Allowed" is only for a sentence that you say in the cockpit. A sentence from a channel always waits for a yes.
+- The buttons of the cockpit do not use these columns. A button is you, not the model.
+
+A block in "allowed" takes you out of the last layer for that kind of action: a signal of that kind is applied
+with no person who reads it first, also when it widens access. Move a block there only for actions where a wrong
+reading of your sentence costs little.
 
 **On a channel or on Telegram** the rule is tighter. There, "yes" applies a proposal, with no cockpit. So a proposal
 that is marked as widening access is refused on a channel and has to be confirmed in the cockpit. Posts of agents on

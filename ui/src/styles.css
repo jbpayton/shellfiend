@@ -293,6 +293,19 @@ select.input { width: auto; padding-right: 4px; }
 .capmap-detail { margin-top: 2px; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
 .capmap-decider { margin-top: 2px; color: var(--faint); font-size: 11.5px; }
 .capmap-empty { padding: 10px 12px; color: var(--faint); }
+.capmap-entry.movable { cursor: grab; }
+.capmap-entry.movable > .capmap-line { cursor: pointer; justify-content: flex-start; }
+.capmap-entry.movable > .capmap-line > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.capmap-entry.movable:hover, .capmap-entry.open { background: var(--raised); }
+.capmap-grip { flex: none; width: 6px; height: 14px; opacity: 0.55; background: radial-gradient(circle, var(--dim) 1px, transparent 1.4px) 0 0 / 3px 4px; }
+.capmap-column.over { background: var(--raised); box-shadow: inset 0 0 0 1px var(--accent); }
+.capmap.dragging .capmap-entry { pointer-events: none; }
+.capmap.dragging .capmap-entry.movable { pointer-events: auto; }
+.capmap-more { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line-2); }
+.capmap-gate { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.capmap-gate select { max-width: 100%; }
+.capmap-move { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.capmap-how { margin-top: 6px; }
 .capmap.compact .capmap-entry { padding: 4px 8px; font-size: 12px; } .capmap.compact .capmap-title { padding: 5px 8px; } .capmap.compact .capmap-title em { display: none; }
 
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); flex: none; }

@@ -6,7 +6,7 @@ import qrcode from "qrcode-generator";
 import type { Credential, DecidingAgent, GateLevel, Group, McpServer, ModelConfig, OtherDevicesWithLink, Snapshot, Tell, Urgency, WaysToBeTold } from "../api.ts";
 import { get, onThisComputer, post, remove } from "../api.ts";
 import { attempt, canSayAloud, go, notificationsAre, refresh, sayAloud, signal, soundFor, toast, useStore } from "../store.ts";
-import { Button, Empty, Field, GateChip, Panel, Sure, Tags, WhoSelect, aboutChoices, ago, count, dayAndClock, shortPath } from "../bits.tsx";
+import { Button, CapabilityColumns, Empty, Field, GateChip, Panel, Sure, Tags, ThreeColumns, WhoSelect, aboutChoices, ago, count, dayAndClock, shortPath, type ColumnOfThree, type EntryInThreeColumns } from "../bits.tsx";
 import { GateSelect } from "./Workcell.tsx";
 
 /** Do it, say so, and read the records again: not every one of these changes is announced on the stream. */
@@ -544,6 +544,42 @@ function CheckWithAModel({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
+/** What the Demiurge does when you ask it for something in the cockpit: at once, after your yes, or not at all. One block is one kind of action. */
+function WhatTheDemiurgeDoes({ snapshot }: { snapshot: Snapshot }) {
+  const kinds = snapshot.what_the_demiurge_does;
+  // An older Demiurge asks about everything.
+  if (!kinds) return null;
+  const COLUMN: Record<string, ColumnOfThree> = { at_once: "allowed", asks: "gated", blocked: "denied" };
+  const HOW: Record<ColumnOfThree, string> = { allowed: "at_once", gated: "asks", denied: "blocked" };
+  const entries: Record<ColumnOfThree, EntryInThreeColumns[]> = { allowed: [], gated: [], denied: [] };
+  for (const kind of kinds) entries[COLUMN[kind.how] ?? "gated"].push({ key: kind.id, label: kind.name, detail: kind.what, more: () => <div className="dim small-text">The signals in this block: <span className="mono">{kind.signals.join(", ")}</span></div> });
+  return (
+    <Panel title="What the Demiurge does when you ask it" aside={entries.allowed.length ? <span className="chip wait">{entries.allowed.length} with no question</span> : undefined}>
+      <div className="pad stack">
+        <div className="dim">You say a sentence to the Demiurge, and it makes the changes that you asked for. Usually it shows you each change first, and waits for your yes. Here you set that for each kind of action. Drag a block to a different column, or select it. You can also say it: “stop asking me before you start agents”.</div>
+        <ThreeColumns entries={entries} says={{ allowed: "It does it at once", gated: "It asks you first", denied: "It does not do it" }} onMove={(entry, to) => void signal({ type: "set_what_the_demiurge_does", kind: entry.key, how: HOW[to] })} />
+        <div className="dim small-text">“Allowed” is only for a sentence that you say in this cockpit. A sentence that comes from a channel always waits for a yes. A change of this table also always waits for your yes. The buttons of the cockpit do not use this table.</div>
+      </div>
+    </Panel>
+  );
+}
+
+/** The gates that the workcell of a new agent starts with, in the same three columns as the seal of a workcell. */
+function GatesOfANewWorkcell({ snapshot }: { snapshot: Snapshot }) {
+  const shown = snapshot.capabilities.map((capability) => {
+    const set = (snapshot.new_workcell_capabilities[capability.name] ?? "denied") as GateLevel | "denied";
+    return { label: capability.name, gate: (set === "denied" ? "never" : set) as GateLevel, source: "capability", detail: `${capability.description}${capability.name in snapshot.standing.capability_gates ? " You set this gate." : ""}`.trim(),
+      change: { signal: "set_capability_gate" as const, capability: capability.name, set } };
+  });
+  const map = { allowed: shown.filter((one) => one.gate === "free" || one.gate === "logged"), gated: shown.filter((one) => one.gate === "cleared" || one.gate === "approval"), denied: shown.filter((one) => one.gate === "never") };
+  return (
+    <>
+      <CapabilityColumns map={map} levels={snapshot.vocabulary.gate_levels} onSet={(entry, gate) => { if (entry.change?.signal === "set_capability_gate") void signal({ type: "set_default_capability_gate", capability: entry.change.capability, gate }); }} />
+      <div className="pad dim small-text">Drag a capability to a different column. Select it to see its gate and the other steps of the gate.</div>
+    </>
+  );
+}
+
 function DecidingTab({ snapshot }: { snapshot: Snapshot }) {
   const agents = [...snapshot.deciding_agents].sort((a, b) => Number(b.is_default) - Number(a.is_default) || a.created_at.localeCompare(b.created_at));
   const rules = Object.entries(snapshot.standing.who_decides);
@@ -576,6 +612,7 @@ function DecidingTab({ snapshot }: { snapshot: Snapshot }) {
         </div>
       </Panel>
       <CheckWithAModel snapshot={snapshot} />
+      <WhatTheDemiurgeDoes snapshot={snapshot} />
       <Panel title="For every agent, now and later" aside={mode === "nobody" ? <span className="chip wait">nobody is asked</span> : undefined}>
         <div className="pad stack">
           <div className="choices">
@@ -630,19 +667,7 @@ function DecidingTab({ snapshot }: { snapshot: Snapshot }) {
         </form>
       </Panel>
       <Panel title="The gates a new workcell starts with" aside={<span className="dim">Workcells that exist keep their gates. Change those gates on the workcell.</span>}>
-        <table className="table compact">
-          <thead><tr><th>Capability</th><th>Risk</th><th>Gate</th></tr></thead>
-          <tbody>
-            {snapshot.capabilities.map((capability) => (
-              <tr key={capability.name}>
-                <td><span className="mono">{capability.name}</span><div className="dim small-text">{capability.description}</div></td>
-                <td className="dim nowrap">{capability.risk.replace(/_/g, " ")}</td>
-                <td className="nowrap">{capability.name in snapshot.standing.capability_gates && <span className="faint small-text">set by you </span>}
-                  <GateSelect value={snapshot.new_workcell_capabilities[capability.name] ?? "denied"} levels={snapshot.vocabulary.gate_levels} withDenied onChange={(gate) => signal({ type: "set_default_capability_gate", capability: capability.name, gate })} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <GatesOfANewWorkcell snapshot={snapshot} />
       </Panel>
     </div>
   );

@@ -87,6 +87,12 @@ Early software. No loud voice on this page, because this part has to be exact:
   make a star chart and to check how it looks took a screenshot with its browser, asked if labels overlap, corrected
   two that touched and looked again. Nobody told it to use the tool. A hosted service is not tried. A model that
   does not take pictures gives the agent words that say so.
+- You move an entry between the three columns (allowed, gated, denied), for an agent, for new agents and for the
+  Demiurge: the table of the Demiurge is tested with a stand-in for the model. On the local model, with "Start
+  agents" in "allowed", one sentence started an agent with no question, and with "Stop and remove agents" in
+  "denied", the Demiurge said that it cannot remove an agent. A drag was done in a test browser with a mouse. A
+  drag with a finger does not work: on a screen that you touch, you select the entry and push "Move to". A
+  sentence from a channel was tried in the test only.
 - You give a picture to the Demiurge or to an agent: tested with stand-ins for the models and a real machine. On the
   local model, the Demiurge got a sketch of a page with a sentence, said what was in it, and proposed an agent. That
   agent got the sketch as a file, looked at it and built the page. This ran two times, through the API and one time

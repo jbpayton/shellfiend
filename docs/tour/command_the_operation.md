@@ -37,7 +37,9 @@ memory store that asks a model gets a line too. One checkbox above the map hides
 *Two minutes into the run, the model is serving eight requests, and the lit line is `cryptverb` talking to GPT.*
 
 What you can do is select things on the map and tell the Demiurge what to change about them. The proposal comes back
-to the dock for you to confirm.
+to the dock for you to confirm. If you get tired of saying yes to the same kind of thing, the settings of the
+Demiurge have three columns for its own actions: allowed, gated and denied. Drag "Start agents" into "allowed" and it
+starts them the moment you ask. Drag "Stop and remove agents" into "denied" and it will not do that for anyone.
 
 ![One agent selected on the map, and a change told in words.](../pictures/the_map_with_a_change_told_in_words.png)
 
