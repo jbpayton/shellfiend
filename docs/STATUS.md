@@ -90,7 +90,8 @@ Early software. No loud voice on this page, because this part has to be exact:
 - You move an entry between the three columns (allowed, gated, denied), for an agent, for new agents and for the
   Demiurge: the table of the Demiurge is tested with a stand-in for the model. On the local model, with "Start
   agents" in "allowed", one sentence started an agent with no question, and with "Stop and remove agents" in
-  "denied", the Demiurge said that it cannot remove an agent. A drag was done in a test browser with a mouse. A
+  "denied", the Demiurge said that it cannot remove an agent. A drag was done in a test browser with a mouse, of one
+  entry and of a group of three. A move in the columns is applied with no confirmation. A
   drag with a finger does not work: on a screen that you touch, you select the entry and push "Move to". A
   sentence from a channel was tried in the test only.
 - You give a picture to the Demiurge or to an agent: tested with stand-ins for the models and a real machine. On the

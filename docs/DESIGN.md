@@ -309,7 +309,10 @@ questions is one that widens. On the screen the table is three columns (allowed,
 each kind, and the user drags a block to a different column. The seal of a workcell and the gates of a new workcell
 use the same columns: an entry of the capability map that has a gate of its own carries `change` (the signal that
 sets it, and the gate as it is set), and a drop sets `logged`, `approval`, or `denied` (`never` for a network gate).
-The other steps of a gate are in the entry when the user selects it.
+The other steps of a gate are in the entry when the user selects it. A move in the columns is the decision of the
+user, so it is applied with no confirmation, also when it widens access. Entries of one subject are one block (the
+first part of the name of a capability, or the source of a fact), and a block moves all that is in it. A column with
+more than 12 entries starts with its blocks closed.
 
 The user confirms with the button, or says so. While a proposal waits in the dock, a sentence of the user can be the
 answer to it. People do not say a bare "yes": they say "yeah, go ahead and do that". So the cockpit tells the model

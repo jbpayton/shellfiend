@@ -597,12 +597,26 @@ export async function confirm(id: number): Promise<void> {
  * A control somewhere in the cockpit wants to send a signal. One that widens what an agent can do or reach goes to the
  * console and waits for a confirmation there; anything else is applied at once.
  */
+/**
+ * The changes of entries that the user moved to a different column, or whose gate the user selected. They are applied
+ * with no question, also when they widen access: the move is the decision of the user.
+ */
+export async function signalsOfAMove(sent: Signal[]): Promise<void> {
+  if (!sent.length) return;
+  try {
+    const { results } = await post<{ results: ApplyResult[] }>("/api/signals/apply", { signals: sent, source: "button" });
+    const failed = results.filter((result) => !result.ok), first = results[0];
+    if (failed.length) toast("bad", results.length === 1 ? (failed[0] as { error: string }).error : `${failed.length} of ${results.length} changes failed: ${(failed[0] as { error: string }).error}`);
+    else toast("ok", results.length === 1 && first.ok ? first.did : `${results.length} changes are applied`);
+  } catch (error) { toast("bad", say(error)); }
+}
+
 export async function signal(sent: Signal, done?: string): Promise<boolean> {
   try {
     const { says, loosens } = await post<{ says: string; loosens: boolean }>("/api/signals/describe", { signal: sent });
     if (loosens) {
       const made: ConsoleEntry = { ...entry("control", says), status: "proposed", proposals: [{ signal: sent, says, loosens }], chosen: [true] };
-      set((s) => ({ console: [...s.console.slice(-30), made], dockOpen: true }));
+      set((s) => ({ console: [...s.console.slice(-30), made], dockOpen: true, selectedCell: "" }));
       toast("note", "This signal widens access. Confirm it in the dock.");
       return false;
     }

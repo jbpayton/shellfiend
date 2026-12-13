@@ -71,6 +71,7 @@ const PATHS: Record<string, string> = {
   rewind: "M9 5L4 10l5 5M4 10h7a5 5 0 015 5", test: "M8 3v5l-4 8h12l-4-8V3M7 3h6", speaker: "M3 8v4h3l4 3V5L6 8zM13 7a4 4 0 010 6M15 5a7 7 0 010 10",
   clip: "M15.5 9.5l-5.6 5.6a3.2 3.2 0 01-4.5-4.5l6-6a2.1 2.1 0 013 3l-5.9 5.9a1 1 0 01-1.5-1.5l5.2-5.2",
   menu: "M3 5h14M3 10h14M3 15h14", sidebar: "M3 4h14v12H3zM12 4v12", dot: "M10 9a1 1 0 100 2 1 1 0 000-2z", upload: "M10 14V4M6 8l4-4 4 4M4 17h12", lock: "M5 9h10v8H5zM7 9V6a3 3 0 016 0v3",
+  "chevron-right": "M8 5l5 5-5 5", "chevron-down": "M5 8l5 5 5-5",
 };
 export function Icon({ name, size = 14 }: { name: string; size?: number }) {
   return (
@@ -189,60 +190,112 @@ export function Credentials({ names }: { names: string[] }) {
 }
 
 export type ColumnOfThree = "allowed" | "gated" | "denied";
-/** One entry in the three columns. With `more`, you can move it: you drag it to a different column, or you select it and use what `more` shows. */
-export interface EntryInThreeColumns { key: string; label: string; chip?: ReactNode; detail?: string; note?: string; more?: (move: (to: ColumnOfThree) => void) => ReactNode }
+/**
+ * One entry in the three columns. With `more`, you can move it: you drag it to a different column, or you select it and
+ * use what `more` shows. Entries with the same `group` in one column are one block that opens. You can move the block.
+ */
+export interface EntryInThreeColumns { key: string; label: string; group?: string; chip?: ReactNode; detail?: string; note?: string; more?: (move: (to: ColumnOfThree) => void) => ReactNode }
 const THREE_COLUMNS: ColumnOfThree[] = ["allowed", "gated", "denied"];
 const COLUMN_TITLE: Record<ColumnOfThree, string> = { allowed: "Allowed", gated: "Gated", denied: "Denied" };
+/** A column with more entries than this starts with its groups closed. */
+const ENTRIES_BEFORE_A_COLUMN_IS_LONG = 12;
 
 /**
  * Three columns: what occurs with no question, what stops for a decision first, and what cannot occur. An entry that
  * you can change moves to a different column when you drop it there. It opens when you select it, and shows its
- * other settings and a button for each column, for a screen that you touch.
+ * other settings and a button for each column, for a screen that you touch. Entries of one group are one block. In a
+ * long column the blocks start closed, and an entry that is not open shows two lines of its text.
  */
-export function ThreeColumns({ entries, says, compact = false, onMove }: {
+export function ThreeColumns({ entries, says, compact = false, onMove, onMoveSeveral }: {
   entries: Record<ColumnOfThree, EntryInThreeColumns[]>; says: Record<ColumnOfThree, string>; compact?: boolean; onMove?: (entry: EntryInThreeColumns, to: ColumnOfThree) => void;
+  /** For a group that moves. Without it, each entry of the group moves with `onMove`. */
+  onMoveSeveral?: (entries: EntryInThreeColumns[], to: ColumnOfThree) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [groupsSet, setGroupsSet] = useState<Record<string, boolean>>({});
   const [dragged, setDragged] = useState<string | null>(null);
   const [over, setOver] = useState<ColumnOfThree | null>(null);
   const all = THREE_COLUMNS.flatMap((column) => entries[column].map((entry) => ({ entry, column })));
+  const canMove = (entry: EntryInThreeColumns) => !!entry.more && !!onMove;
+  const groupKey = (column: ColumnOfThree, group: string) => `${column}\n${group}`;
+  const moveSeveral = (moved: EntryInThreeColumns[], to: ColumnOfThree) => { if (!moved.length) return; if (onMoveSeveral) onMoveSeveral(moved, to); else for (const entry of moved) onMove?.(entry, to); };
   const drop = (to: ColumnOfThree) => {
-    const found = all.find((one) => one.entry.key === dragged);
+    const was = dragged;
     setDragged(null); setOver(null);
+    if (!was) return;
+    if (was.startsWith("group\n")) {
+      const [, from, group] = was.split("\n");
+      if (from !== to) moveSeveral(entries[from as ColumnOfThree].filter((entry) => entry.group === group && canMove(entry)), to);
+      return;
+    }
+    const found = all.find((one) => one.entry.key === was);
     if (found && found.column !== to) onMove?.(found.entry, to);
+  };
+  const one = (entry: EntryInThreeColumns, column: ColumnOfThree, inGroup = false) => {
+    const movable = canMove(entry), isOpen = open === entry.key, toggle = () => setOpen(isOpen ? null : entry.key);
+    return (
+      <div key={entry.key} className={`capmap-entry ${movable ? "movable" : ""} ${isOpen ? "open" : ""} ${inGroup ? "in-group" : ""}`} title={compact ? entry.detail : movable ? "Drag it to a different column, or select it to see its settings" : "Select it to see all its text"}
+        draggable={movable} onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/plain", entry.label); e.dataTransfer.effectAllowed = "move"; setDragged(entry.key); }} onDragEnd={() => { setDragged(null); setOver(null); }}>
+        <div className="capmap-line" role="button" tabIndex={0} aria-expanded={isOpen} onClick={toggle} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }}>
+          {movable && <i className="capmap-grip" aria-hidden="true" />}
+          <span className={/^[a-z_]+\.[a-z_.-]+$/.test(entry.label) ? "mono" : ""}>{entry.label}</span>{entry.chip}
+        </div>
+        {!compact && entry.detail && <div className="capmap-detail">{entry.detail}</div>}
+        {!compact && entry.note && <div className="capmap-decider">{entry.note}</div>}
+        {isOpen && movable && (
+          <div className="capmap-more">
+            {entry.more!((to) => { if (to !== column) onMove!(entry, to); })}
+            <div className="capmap-move"><span className="dim">Move to:</span>
+              {THREE_COLUMNS.map((to) => <button key={to} type="button" className={`button small ${to === column ? "on" : ""}`} disabled={to === column} onClick={() => onMove!(entry, to)}>{COLUMN_TITLE[to]}</button>)}
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
   return (
     <div className={`capmap ${compact ? "compact" : ""} ${dragged ? "dragging" : ""}`}>
-      {THREE_COLUMNS.map((column) => (
-        <div key={column} className={`capmap-column capmap-${column} ${over === column && dragged ? "over" : ""}`}
-          onDragOver={(e) => { if (dragged) { e.preventDefault(); setOver(column); } }} onDragLeave={() => setOver((now) => (now === column ? null : now))} onDrop={(e) => { e.preventDefault(); drop(column); }}>
-          <div className="capmap-title"><span>{COLUMN_TITLE[column]}</span><b>{entries[column].length}</b><em>{says[column]}</em></div>
-          {entries[column].length === 0 && <div className="capmap-empty">Nothing</div>}
-          {entries[column].map((entry) => {
-            const movable = !!entry.more && !!onMove, isOpen = movable && open === entry.key;
-            return (
-              <div key={entry.key} className={`capmap-entry ${movable ? "movable" : ""} ${isOpen ? "open" : ""}`} title={compact ? entry.detail : movable ? "Drag it to a different column, or select it to see its settings" : undefined}
-                draggable={movable} onDragStart={(e) => { e.dataTransfer.setData("text/plain", entry.label); e.dataTransfer.effectAllowed = "move"; setDragged(entry.key); }} onDragEnd={() => { setDragged(null); setOver(null); }}>
-                <div className="capmap-line" role={movable ? "button" : undefined} tabIndex={movable ? 0 : undefined} aria-expanded={movable ? isOpen : undefined}
-                  onClick={movable ? () => setOpen(isOpen ? null : entry.key) : undefined} onKeyDown={movable ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(isOpen ? null : entry.key); } } : undefined}>
-                  {movable && <i className="capmap-grip" aria-hidden="true" />}
-                  <span className={/^[a-z_]+\.[a-z_.]+$/.test(entry.label) ? "mono" : ""}>{entry.label}</span>{entry.chip}
-                </div>
-                {!compact && entry.detail && <div className="capmap-detail">{entry.detail}</div>}
-                {!compact && entry.note && <div className="capmap-decider">{entry.note}</div>}
-                {isOpen && (
-                  <div className="capmap-more">
-                    {entry.more!((to) => { if (to !== column) onMove!(entry, to); })}
-                    <div className="capmap-move"><span className="dim">Move to:</span>
-                      {THREE_COLUMNS.map((to) => <button key={to} type="button" className={`button small ${to === column ? "on" : ""}`} disabled={to === column} onClick={() => onMove!(entry, to)}>{COLUMN_TITLE[to]}</button>)}
-                    </div>
+      {THREE_COLUMNS.map((column) => {
+        const inColumn = entries[column], long = inColumn.length > ENTRIES_BEFORE_A_COLUMN_IS_LONG;
+        // A group with one entry is shown as the entry. The blocks are in the sequence of their first entries.
+        const size = new Map<string, number>();
+        for (const entry of inColumn) if (entry.group) size.set(entry.group, (size.get(entry.group) ?? 0) + 1);
+        const blocks: ({ entry: EntryInThreeColumns } | { group: string; members: EntryInThreeColumns[] })[] = [];
+        for (const entry of inColumn) {
+          if (!entry.group || size.get(entry.group) === 1) { blocks.push({ entry }); continue; }
+          const there = blocks.find((block) => "group" in block && block.group === entry.group) as { members: EntryInThreeColumns[] } | undefined;
+          if (there) there.members.push(entry); else blocks.push({ group: entry.group, members: [entry] });
+        }
+        return (
+          <div key={column} className={`capmap-column capmap-${column} ${long ? "long" : ""} ${over === column && dragged ? "over" : ""}`}
+            onDragOver={(e) => { if (dragged) { e.preventDefault(); setOver(column); } }} onDragLeave={() => setOver((now) => (now === column ? null : now))} onDrop={(e) => { e.preventDefault(); drop(column); }}>
+            <div className="capmap-title"><span>{COLUMN_TITLE[column]}</span><b>{inColumn.length}</b><em>{says[column]}</em></div>
+            {inColumn.length === 0 && <div className="capmap-empty">Nothing</div>}
+            {blocks.map((block) => {
+              if ("entry" in block) return one(block.entry, column);
+              const key = groupKey(column, block.group), isOpen = groupsSet[key] ?? !long, toMove = block.members.filter(canMove);
+              const toggle = () => setGroupsSet((now) => ({ ...now, [key]: !isOpen }));
+              return (
+                <div key={key} className={`capmap-group ${isOpen ? "open" : ""}`}>
+                  <div className={`capmap-group-head ${toMove.length ? "movable" : ""}`} role="button" tabIndex={0} aria-expanded={isOpen} title={toMove.length ? "Drag it to a different column to move all that is in it, or select it to see what is in it" : "Select it to see what is in it"}
+                    draggable={toMove.length > 0} onDragStart={(e) => { e.dataTransfer.setData("text/plain", block.group); e.dataTransfer.effectAllowed = "move"; setDragged(`group\n${key}`); }} onDragEnd={() => { setDragged(null); setOver(null); }}
+                    onClick={toggle} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }}>
+                    {toMove.length > 0 && <i className="capmap-grip" aria-hidden="true" />}
+                    <span>{block.group}</span><b>{block.members.length}</b><Icon name={isOpen ? "chevron-down" : "chevron-right"} size={12} />
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      ))}
+                  {!isOpen && !compact && <div className="capmap-detail capmap-in-it">{block.members.map((entry) => entry.label).join(", ")}</div>}
+                  {isOpen && toMove.length > 1 && (
+                    <div className="capmap-move capmap-move-all"><span className="dim">Move all {toMove.length} to:</span>
+                      {THREE_COLUMNS.filter((to) => to !== column).map((to) => <button key={to} type="button" className="button small" onClick={() => moveSeveral(toMove, to)}>{COLUMN_TITLE[to]}</button>)}
+                    </div>
+                  )}
+                  {isOpen && block.members.map((entry) => one(entry, column, true))}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -251,21 +304,39 @@ const SAYS_FOR_AN_AGENT: Record<ColumnOfThree, string> = { allowed: "Occurs with
 /** The gate that an entry gets when you drop it in a column. The other gates are in the entry, when it is open. */
 const gateOfColumn = (entry: MapEntry, to: ColumnOfThree): string => to === "allowed" ? "logged" : to === "gated" ? "approval" : entry.change?.signal === "set_capability_gate" ? "denied" : "never";
 
+/** The names of the groups for capabilities, by the first part of the name of the capability. A first part that is not here is its own name. */
+const GROUP_OF_A_FIRST_PART: Record<string, string> = {
+  memory: "Memory", time_signal: "Time signals", user: "Talk to you", repository: "Repositories", workcell: "Other agents", work: "Work list", channel: "Channels",
+  github: "GitHub", extension: "Extensions and skills", skill: "Extensions and skills", status: "Reports to you", browser: "Reports to you", steps: "Its own record", picture: "Pictures", workspace: "Its files",
+};
+const GROUP_OF_A_SOURCE: Record<string, string> = {
+  machine: "The machine", workspace: "Its files", "network profile": "Network", "machine network": "Network", credential: "Credentials", memory: "Memory", "workcells of its own": "Other agents",
+};
+/** The group of an entry: the subject that it is about. */
+function groupOf(entry: MapEntry): string {
+  if (entry.source !== "capability") return GROUP_OF_A_SOURCE[entry.source] ?? entry.source;
+  const parts = entry.label.split(".");
+  if (parts[0] === "mcp") return parts.length > 2 ? `Tools of ${parts[1]}` : "Tools of MCP servers";
+  return GROUP_OF_A_FIRST_PART[parts[0]] ?? parts[0].replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
+}
+
 /**
- * What a workcell can do, in three columns. With `onSet`, you can change each entry that has a gate of its own: `onSet`
- * gets the entry and the new gate.
+ * What a workcell can do, in three columns. With `onSetSeveral`, you can change each entry that has a gate of its own:
+ * it gets each entry that changes and its new gate. A group that moves is many changes together.
  */
-export function CapabilityColumns({ map, compact = false, onSet, levels = [] }: { map: CapabilityMap; compact?: boolean; onSet?: (entry: MapEntry, gate: string) => void; levels?: string[] }) {
+export function CapabilityColumns({ map, compact = false, onSetSeveral, levels = [] }: {
+  map: CapabilityMap; compact?: boolean; onSetSeveral?: (changes: { entry: MapEntry; gate: string }[]) => void; levels?: string[];
+}) {
   const byKey = new Map<string, MapEntry>();
   const shown = (entry: MapEntry): EntryInThreeColumns => {
     const key = entry.label + entry.source, change = entry.change;
     byKey.set(key, entry);
     return {
-      key, label: entry.label, chip: <GateChip gate={entry.gate} />, detail: entry.detail,
+      key, label: entry.label, group: groupOf(entry), chip: <GateChip gate={entry.gate} />, detail: entry.detail,
       note: entry.decided_by || entry.rule_set ? `${entry.decided_by ? `decided by ${entry.decided_by}` : ""}${entry.decided_by && entry.rule_set ? " · " : ""}${entry.rule_set ?? ""}` : undefined,
-      more: onSet && change ? () => (
+      more: onSetSeveral && change ? () => (
         <label className="capmap-gate"><span className="dim">Its gate:</span>
-          <select className={`input small gate-select gate-${change.set}`} value={change.set} onChange={(e) => onSet(entry, e.target.value)}>
+          <select className={`input small gate-select gate-${change.set}`} value={change.set} onChange={(e) => onSetSeveral([{ entry, gate: e.target.value }])}>
             {levels.map((level) => <option key={level} value={level}>{level}: {GATE_SAYS[level]}</option>)}
             {change.signal === "set_capability_gate" && <option value="denied">denied: {GATE_SAYS.denied}</option>}
           </select>
@@ -275,7 +346,9 @@ export function CapabilityColumns({ map, compact = false, onSet, levels = [] }: 
     };
   };
   const entries = { allowed: map.allowed.map(shown), gated: map.gated.map(shown), denied: map.denied.map(shown) };
-  return <ThreeColumns entries={entries} says={SAYS_FOR_AN_AGENT} compact={compact} onMove={onSet ? (moved, to) => { const entry = byKey.get(moved.key); if (entry) onSet(entry, gateOfColumn(entry, to)); } : undefined} />;
+  const changesOf = (moved: EntryInThreeColumns[], to: ColumnOfThree) => moved.flatMap((one) => { const entry = byKey.get(one.key); return entry ? [{ entry, gate: gateOfColumn(entry, to) }] : []; });
+  return <ThreeColumns entries={entries} says={SAYS_FOR_AN_AGENT} compact={compact}
+    onMove={onSetSeveral ? (moved, to) => onSetSeveral(changesOf([moved], to)) : undefined} onMoveSeveral={onSetSeveral ? (moved, to) => onSetSeveral(changesOf(moved, to)) : undefined} />;
 }
 
 // ---- controls ---------------------------------------------------------------------------------------------------------------

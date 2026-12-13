@@ -1,8 +1,8 @@
 // One workcell, whole: what its agent is doing, a shell in it, its diff, tests and checkpoints, the boundary it runs
 // behind, and everything that was recorded about it.
 import { useEffect, useMemo, useState } from "react";
-import { get, post, repositoriesOf, repositoryQuery, type Cell, type CellDetail, type Diff, type GateLevel, type Machine, type Snapshot, type StoreAttachment, type ToolsOfAStore, type TranscriptEntry } from "../api.ts";
-import { attempt, changedFilesOf, diffOfRepository, go, refresh, refreshDiff, set, signal, tellAWorkcell, useStore, whatItWaitsOn } from "../store.ts";
+import { get, post, repositoriesOf, repositoryQuery, type Cell, type CellDetail, type Diff, type GateLevel, type Machine, type Signal, type Snapshot, type StoreAttachment, type ToolsOfAStore, type TranscriptEntry } from "../api.ts";
+import { attempt, changedFilesOf, diffOfRepository, go, refresh, refreshDiff, set, signal, signalsOfAMove, tellAWorkcell, useStore, whatItWaitsOn } from "../store.ts";
 import { useWhatWasSaid } from "../what_was_said.ts";
 import { Talk } from "./Talk.tsx";
 import { ButtonToAddPictures, PicturesShown, usePicturesToGive } from "./PicturesToGive.tsx";
@@ -306,7 +306,7 @@ export function GateSelect({ value, onChange, levels, withDenied }: { value: str
 }
 
 /** The network side of a machine's boundary, with its controls. Every control sends a signal; widening ones stop at the console. */
-export function NetworkPanel({ machine, snapshot, used }: { machine: Machine; snapshot: Snapshot; used?: number }) {
+export function NetworkPanel({ machine, snapshot, used, gatesAreInTheSeal }: { machine: Machine; snapshot: Snapshot; used?: number; gatesAreInTheSeal?: boolean }) {
   const [domain, setDomain] = useState("");
   const [budget, setBudget] = useState("");
   const net = machine.network;
@@ -339,7 +339,7 @@ export function NetworkPanel({ machine, snapshot, used }: { machine: Machine; sn
             ? <div className="tags">{net.private_allow.map((d) => <span key={`${d.host}:${d.port}`} className="tag wait">{d.host}:{d.port}</span>)}</div>
             : <span className="dim">None. The machine cannot reach this computer or the local network, with any profile.</span>}
         </div>
-        <table className="table compact">
+        {!gatesAreInTheSeal && <table className="table compact">
           <thead><tr><th>Crossing</th><th>What counts</th><th>Gate</th></tr></thead>
           <tbody>
             {NETWORK_GATES.map(([which, name, what]) => (
@@ -347,7 +347,7 @@ export function NetworkPanel({ machine, snapshot, used }: { machine: Machine; sn
                 <td><GateSelect value={net.gates[which]} levels={snapshot.vocabulary.gate_levels} onChange={(gate) => signal({ type: "set_network_gate", machine: machine.id, which, gate })} /></td></tr>
             ))}
           </tbody>
-        </table>
+        </table>}
         <div>
           <div className="eyebrow">Upload budget</div>
           {used !== undefined && <div className="meter" title={`${bytes(used)} of ${bytes(net.upload_budget_bytes)}`}><i style={{ width: `${share * 100}%` }} className={share > 0.8 ? "high" : ""} /></div>}
@@ -805,12 +805,11 @@ function BoundaryTab({ cell, detail, snapshot }: { cell: Cell; detail: CellDetai
       {detail.approvals.filter((approval) => approval.status === "pending").map((approval) => <ApprovalCard key={approval.id} approval={approval} cell={cell} />)}
       <div>
         <div className="eyebrow seal-title">The seal: what this workcell can do, and what stops first</div>
-        <CapabilityColumns map={detail.capability_map} levels={snapshot.vocabulary.gate_levels} onSet={(entry, gate) => {
+        <CapabilityColumns map={detail.capability_map} levels={snapshot.vocabulary.gate_levels} onSetSeveral={(changes) => void signalsOfAMove(changes.flatMap(({ entry, gate }): Signal[] => {
           const change = entry.change;
-          if (change?.signal === "set_capability_gate") void signal({ type: "set_capability_gate", cell: cell.id, capability: change.capability, gate });
-          else if (change) void signal({ type: "set_network_gate", machine: machine.id, which: change.which, gate });
-        }} />
-        <div className="dim small-text capmap-how">To change an entry that has a mark at its left, drag it to a different column. Select it to see its gate and the other steps of the gate. An entry with no mark is a fact of the machine, of a credential or of the memory.</div>
+          return !change ? [] : change.signal === "set_capability_gate" ? [{ type: "set_capability_gate", cell: cell.id, capability: change.capability, gate }] : [{ type: "set_network_gate", machine: machine.id, which: change.which, gate }];
+        }))} />
+        <div className="dim small-text capmap-how">To change an entry or a group that has a mark at its left, drag it to a different column. Select a group to see what is in it. Select an entry to see its gate. An entry with no mark is a fact of the machine, of a credential or of the memory.</div>
       </div>
       <div className="columns">
         <div className="stack">
@@ -833,7 +832,7 @@ function BoundaryTab({ cell, detail, snapshot }: { cell: Cell; detail: CellDetai
                 : <div className="note">This workcell is the only one in its machine.</div>}
             </div>
           </Panel>
-          <NetworkPanel machine={machine} snapshot={snapshot} used={cell.usage.upload_bytes} />
+          <NetworkPanel machine={machine} snapshot={snapshot} used={cell.usage.upload_bytes} gatesAreInTheSeal />
           <MemoryScopesPanel cell={cell} snapshot={snapshot} />
           <PersonaAndSkillsPanel cell={cell} snapshot={snapshot} />
         </div>
@@ -864,20 +863,6 @@ function BoundaryTab({ cell, detail, snapshot }: { cell: Cell; detail: CellDetai
           <OpenRepositoriesPanel cell={cell} snapshot={snapshot} />
           <WhoDecidesPanel cell={cell} detail={detail} snapshot={snapshot} />
           <WorkcellsOfItsOwnPanel cell={cell} snapshot={snapshot} />
-          <Panel title="Capability gates" aside="through the Demiurge">
-            <table className="table compact">
-              <thead><tr><th>Capability</th><th>Risk</th><th>Gate</th></tr></thead>
-              <tbody>
-                {snapshot.capabilities.map((capability) => (
-                  <tr key={capability.name}>
-                    <td><span className="mono" style={{ overflowWrap: "anywhere" }}>{capability.name}</span><div className="dim small-text">{capability.description}</div></td>
-                    <td className="dim nowrap">{capability.risk.replace(/_/g, " ")}</td>
-                    <td><GateSelect value={cell.capabilities[capability.name] ?? "denied"} levels={snapshot.vocabulary.gate_levels} withDenied onChange={(gate) => signal({ type: "set_capability_gate", cell: cell.id, capability: capability.name, gate })} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Panel>
           <Panel title="Limits and use">
             <div className="pad stack">
               <table className="table compact">

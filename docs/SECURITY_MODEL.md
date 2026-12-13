@@ -294,8 +294,9 @@ agents" or "Land work and change repositories". Each block starts in "gated": th
 move a block to "allowed", the cockpit applies such signals at once and shows you what was done. If you move it to
 "denied", the program refuses such a signal from the model. Three things hold whatever you set:
 
-- The signal that changes these columns always waits for your yes, and a move to fewer questions is marked as one
-  that widens access. The model cannot take its own questions away.
+- When the model sends the signal that changes these columns, it always waits for your yes, and a move to fewer
+  questions is marked as one that widens access. The model cannot take its own questions away. A block that you
+  move on the screen is your own decision, so it is applied at once.
 - "Allowed" is only for a sentence that you say in the cockpit. A sentence from a channel always waits for a yes.
 - The buttons of the cockpit do not use these columns. A button is you, not the model.
 
