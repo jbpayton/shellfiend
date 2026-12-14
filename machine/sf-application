@@ -17,11 +17,13 @@
 #   app scroll <lines>        turn the wheel: a positive number goes down
 #   app status
 #   app close [name]          close one application, or all of them and the display
+#   app ask_user <text>       ask the user to do a step on the display that only a person can do (to log in)
 #
 # The display is 1280 by 800, and a point is "x y" from its top left corner. To find a point, ask: app look "Where
 # is the Save button? Give the point in pixels." Each application fills the display, and its dialogs are on top of
 # it. You see the one that is in front. When the machine has a GPU, an application draws with it. The user can see
-# the display on the wall of the cockpit, and can click and type there.
+# the display on the wall of the cockpit, and can take its mouse and keyboard. While the user has them, your click,
+# type, key, scroll and switch wait. Your tools and "app run" do not wait. Look again when the user gives them back.
 #
 # The one who makes the image of a machine can add notes for an application: a directory NOTES/<name> with a text
 # file "about", and optional programs: "start" (it starts the application), "run" (it gets a file of code and gives
@@ -60,6 +62,37 @@ window_of() {
 }
 in_front() { local active; active="$(xdotool getactivewindow 2>/dev/null)"; for name in $(running); do [ -n "$active" ] && [ "$(window_of "$name")" = "$active" ] && { echo "$name"; return; }; done; }
 title_now() { xdotool getactivewindow getwindowname 2>/dev/null || xdotool search --onlyvisible --name . getwindowname 2>/dev/null | head -1; }
+
+# The live view of the user, and who has the mouse and the keyboard. The Demiurge sets these on the word of the user
+# ("app live", "app controls"). They are rules that this command keeps. They are not a wall: the display is that of
+# this Unix user.
+live_is_open() { local pid; for pid in $(ls "$STATE/live" 2>/dev/null); do kill -0 "$pid" 2>/dev/null && return 0; rm -f "$STATE/live/$pid"; done; return 1; }
+give_back() {
+  [ -f "$STATE/controls" ] || return 0
+  { echo $(( $(date +%s) - $(cat "$STATE/controls") )); echo "${1:-}"; } > "$STATE/given_back"
+  rm -f "$STATE/controls" "$STATE/private"
+}
+# The user has them only while a live view is open. Thus a connection that is lost gives them back.
+user_has_the_controls() { [ -f "$STATE/controls" ] || return 1; live_is_open && return 0; give_back; return 1; }
+is_private() { user_has_the_controls && [ -f "$STATE/private" ]; }
+# Said one time, at the first command after the user gave them back.
+say_given_back() {
+  user_has_the_controls; [ -f "$STATE/given_back" ] || return 1
+  local note; note="$(sed -n '2,$p' "$STATE/given_back")"
+  echo "app: the user had the mouse and the keyboard of this display for $(sed -n 1p "$STATE/given_back") seconds, and gave them back.$([ -n "$note" ] && echo " The user says: $note") The display can be different now."
+  rm -f "$STATE/given_back"
+}
+# Before the mouse or the keys of the agent: wait while the user has them. After that, the command is not sent,
+# because it was made for a display that the agent saw before the user changed it.
+my_turn() {
+  [ "${FROM_THE_USER:-}" = 1 ] && return  # the Demiurge sends what the user did on the wall
+  if user_has_the_controls; then
+    echo "app: the user has the mouse and the keyboard of this display now. This command waits until the user gives them back. Your tools (app tool) and app run do not wait." >&2
+    while user_has_the_controls; do sleep 1; done
+  fi
+  say_given_back >&2 && { echo "app: this command was not sent. Look first: app look" >&2; exit 3; }
+}
+not_private() { is_private && { echo "app: the user made the display private. You cannot look at it until the user gives the mouse and the keyboard back." >&2; exit 3; }; say_given_back; return 0; }
 
 # An application has a program of its notes ("run" or "tools"): has run blender
 has() { [ -n "${2:-}" ] && [ -x "$NOTES/$(cat "$APPLICATIONS/$2/notes" 2>/dev/null)/$1" ]; }
@@ -150,7 +183,7 @@ case "$command" in
     [ -n "$found" ] && echo 'Read the notes of one before you start it: app about <name>' || echo "This machine has no notes for an application. You can start any command that opens a window: app start <command>"
     ;;
   about) [ -f "$NOTES/${1:-}/about" ] || { echo "app: there are no notes for \"${1:-}\". See: app list" >&2; exit 1; }; cat "$NOTES/$1/about" ;;
-  look) need_display
+  look) need_display; not_private
     import -silent -window root "$STATE/look.png" || { echo "app: the picture of the display could not be made" >&2; exit 1; }
     sf call picture.look path="$STATE/look.png" question="This is a screenshot, ${WIDTH} by ${HEIGHT} pixels, of an application that I control. ${*:-Describe what is on the screen.}"
     ;;
@@ -173,7 +206,7 @@ case "$command" in
     ;;
   windows) need_display; front="$(in_front)"
     for name in $(running); do echo "$name: $(xdotool getwindowname "$(window_of "$name")" 2>/dev/null || echo "no window yet")$([ "$name" = "$front" ] && echo "  (in front)")"; done ;;
-  switch) need_display; [ $# -ge 1 ] || { echo "app: app switch <name>. See: app windows" >&2; exit 1; }
+  switch) need_display; my_turn; [ $# -ge 1 ] || { echo "app: app switch <name>. See: app windows" >&2; exit 1; }
     is_up "$1" || { echo "app: no application \"$1\" runs (those that run: $(echo $(running)))" >&2; exit 1; }
     window="$(window_of "$1")"; [ -n "$window" ] || { echo "app: \"$1\" has no window yet" >&2; exit 1; }
     xdotool windowactivate --sync "$window" && report && echo "\"$1\" is in front: $(xdotool getwindowname "$window")" ;;
@@ -182,16 +215,53 @@ case "$command" in
     [ -d "$STATE" ] || { echo '{"running":false}'; exit 0; }
     display_is_up && [ -n "$(running)" ] || { echo '{"running":false,"stopped":true}'; exit 0; }
     use_display
+    who=agent; user_has_the_controls && who=user
+    is_private && { jq -nc --arg command "$(commands_that_run)" --arg applications "$(running)" --arg front "$(in_front)" '{running: true, controls: "user", private: true, command: $command, applications: ($applications | split("\n")), in_front: $front}'; exit 0; }
     # The picture goes in through a pipe: it can be too large for an argument.
-    import -silent -window root -quality 60 jpg:- | base64 -w0 | jq -Rc --arg title "$(title_now)" --arg command "$(commands_that_run)" --arg applications "$(running)" --arg front "$(in_front)" \
-      --argjson width $WIDTH --argjson height $HEIGHT '{running: true, jpeg: ., title: $title, command: $command, applications: ($applications | split("\n")), in_front: $front, width: $width, height: $height}'
+    import -silent -window root -quality 60 jpg:- | base64 -w0 | jq -Rc --arg title "$(title_now)" --arg command "$(commands_that_run)" --arg applications "$(running)" --arg front "$(in_front)" --arg who "$who" \
+      --argjson width $WIDTH --argjson height $HEIGHT '{running: true, controls: $who, jpeg: ., title: $title, command: $command, applications: ($applications | split("\n")), in_front: $front, width: $width, height: $height}'
     ;;
-  screenshot) need_display; file="${1:-screenshot.png}"; import -silent -window root "$file" && echo "Saved $file" ;;
-  click|click_at) need_display; [ $# -ge 2 ] || { echo "app: app click <x> <y>" >&2; exit 1; }
+  live)
+    # For the Demiurge: the display for the live view of the user, as a VNC connection on the input and output of
+    # this command. It stops when the connection stops.
+    need_display; command -v x11vnc > /dev/null || { echo "app: the image of this machine has no x11vnc, which the live view needs" >&2; exit 1; }
+    mkdir -p "$STATE/live"; touch "$STATE/live/$$"
+    # x11vnc speaks on one socket. This command has an input and an output, so a small program is between the two.
+    exec python3 -c '
+import os, socket, sys, threading
+ours, theirs = socket.socketpair()
+server = os.fork()
+if server == 0:
+    os.dup2(theirs.fileno(), 0); os.dup2(theirs.fileno(), 1); ours.close()
+    os.execvp(sys.argv[1], sys.argv[1:])
+theirs.close()
+def from_the_user():
+    while data := os.read(0, 65536): ours.sendall(data)
+    os.kill(server, 15); os._exit(0)  # the page of the user went away
+threading.Thread(target=from_the_user, daemon=True).start()
+while data := ours.recv(65536):
+    while data: data = data[os.write(1, data):]
+' x11vnc -inetd -q -norc -nopw -shared -display "$DISPLAY" -auth "$XAUTHORITY" -o "$STATE/live.log"
+    ;;
+  controls)
+    # For the Demiurge, on the word of the user: "user" takes the mouse and the keyboard, "private" and "not_private"
+    # change if the agent can look, and "agent [note]" gives them back.
+    need_display
+    case "${1:-}" in
+      user) live_is_open || { echo "app: the live view is not open" >&2; exit 1; }; [ -f "$STATE/controls" ] || date +%s > "$STATE/controls"; rm -f "$STATE/given_back" ;;
+      private) user_has_the_controls || { echo "app: the user does not have the mouse and the keyboard" >&2; exit 1; }; touch "$STATE/private" ;;
+      not_private) rm -f "$STATE/private" ;;
+      agent) shift; give_back "$*" ;;
+      *) echo "app: app controls user|private|not_private|agent" >&2; exit 1 ;;
+    esac ;;
+  ask_user) need_display; [ $# -ge 1 ] || { echo "app: app ask_user <what the user must do on the display>" >&2; exit 1; }
+    sf call application.ask_for_the_user what="$*" ;;
+  screenshot) need_display; not_private; file="${1:-screenshot.png}"; import -silent -window root "$file" && echo "Saved $file" ;;
+  click|click_at) need_display; my_turn; [ $# -ge 2 ] || { echo "app: app click <x> <y>" >&2; exit 1; }
     xdotool mousemove "$1" "$2" click "$([ "${3:-}" = right ] && echo 3 || echo 1)" ;;
-  type|keys) need_display; xdotool type --delay 20 -- "$*" ;;
-  key|press) need_display; [ $# -ge 1 ] || { echo "app: app key <keys>" >&2; exit 1; }; xdotool key -- "$(key_name "$1")" ;;
-  scroll) need_display; lines="${1:-3}"
+  type|keys) need_display; my_turn; xdotool type --delay 20 -- "$*" ;;
+  key|press) need_display; my_turn; [ $# -ge 1 ] || { echo "app: app key <keys>" >&2; exit 1; }; xdotool key -- "$(key_name "$1")" ;;
+  scroll) need_display; my_turn; lines="${1:-3}"
     # The wall sends the wheel in pixels. One step of the wheel is about 100 of them.
     [ "${lines#-}" -gt 20 ] 2>/dev/null && lines=$((lines / 100))
     [ "$lines" -lt 0 ] 2>/dev/null && xdotool click --repeat "$((-lines))" 4 || xdotool click --repeat "${lines:-1}" 5 ;;
@@ -212,5 +282,5 @@ case "$command" in
     display_is_up && use_display
     report wait
     echo "$said" ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$command" ] || [ "$command" = help ] || exit 1 ;;
+  *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$command" ] || [ "$command" = help ] || exit 1 ;;
 esac

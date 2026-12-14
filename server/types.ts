@@ -187,7 +187,7 @@ export interface Cell {
   /** The browser context this workcell has open, if any. */
   browser?: { url: string; title: string; at: string } | null;
   /** The application with a window that this workcell runs, if any. */
-  application?: { command: string; title: string; at: string } | null;
+  application?: { command: string; title: string; at: string; /** The user has the mouse and the keyboard of the display. */ controls?: "user"; /** And the agent cannot look at it. */ private?: boolean } | null;
 }
 
 /** A way for a channel to talk with a system outside Shellfiend. What comes in is a post on the channel, and each post on the channel goes out. */
@@ -330,6 +330,8 @@ export interface QuestionForTheUser {
   status: "open" | "answered" | "closed";
   answer: string;
   ended_at: string | null;
+  /** The workcell asks the user to do a step on the display of its application. */
+  for_the_display?: boolean;
 }
 
 export interface Approval {

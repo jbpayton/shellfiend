@@ -11,7 +11,7 @@ services, the line of requests, the lookups in the memory stores.
 npm test
 ```
 
-226 tests in 34 files. Some of the claims they prove:
+227 tests in 34 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -40,6 +40,7 @@ npm test
 | The Demiurge and the agents read the memory stores a page at a time, and an agent sees only the stores that it was given | `tests/looking_into_memory_stores.test.ts` |
 | A capability that each agent has shows on the seal with the gate that a call gets, and when you deny it for one agent, the call of that agent is refused | `tests/an_agent_looks_at_a_picture.test.ts` |
 | An agent starts a program with a window, clicks and types in it, and the user sees and uses the same window; each workcell has a display that the others cannot reach | `tests/applications_with_a_window.test.ts` |
+| The user watches a display live and takes the mouse and the keyboard: those of the agent wait and are not sent after the wait, a private display gives no picture, an agent asks for the user at its display, and a live view that stops gives the controls back | `tests/applications_with_a_window.test.ts` |
 | A program that stops is not shown as running, and a machine gets a GPU only when Docker can give one | `tests/applications_with_a_window.test.ts` |
 | What an untrusted MCP server gives back reaches the agent marked as data; a tool that writes needs approval after that, a tool that only reads does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
 | The boundary applies to the browser in a workcell too | `tests/browser_in_a_workcell.test.ts` |

@@ -87,7 +87,7 @@ export function QuestionCard({ question, cell, compact }: { question: Question; 
         {cell
           ? <button type="button" className="approval-who" onClick={() => go("workcell", cell.id)}>{cell.name}</button>
           : <span className="approval-who">{question.cell_id}</span>}
-        <span className="chip">Question</span>
+        <span className="chip">{question.for_the_display ? "Asks for you at its display" : "Question"}</span>
         <time title={new Date(question.asked_at).toLocaleString()}>{ago(question.asked_at)}</time>
       </div>
       <div className="question-asked" title={compact ? question.question : undefined}>{question.question}</div>
@@ -96,6 +96,7 @@ export function QuestionCard({ question, cell, compact }: { question: Question; 
         : cell?.agent_running ? "The agent wrote this and then continued with other work. The agent gets your answer as a message."
         : "The agent wrote this and then stopped. Your answer starts the agent again."}</div>
       <div className="approval-actions">
+        {question.for_the_display && cell?.application && <Button kind="primary" small icon="play" onClick={() => go("browsers", cell.id)} title="Open the live view of the display of this agent. There you can take the controls, do the step, and give them back.">Open its display</Button>}
         <textarea className="input small" rows={compact ? 2 : 3} placeholder="Your answer" value={answer} onChange={(e) => setAnswer(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
         <Button kind="primary" small icon="check" disabled={busy || !answer.trim()} onClick={() => void send()}>Answer</Button>

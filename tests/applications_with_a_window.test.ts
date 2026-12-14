@@ -14,7 +14,9 @@ const { startChannel } = await import("../server/channel.ts");
 const { createMachine, destroyMachine, createCell, cellShell, dockerCanGiveAGpu } = await import("../server/machines.ts");
 const { machines, cells, models } = await import("../server/registry.ts");
 const { registerBuiltInCapabilities } = await import("../server/capabilities.ts");
-const { registerApplicationCapability, applicationFrame, applicationCommand, aboutApplications } = await import("../server/applications_with_a_window.ts");
+const { registerApplicationCapability, applicationFrame, applicationCommand, aboutApplications, attachLiveView, setControls } = await import("../server/applications_with_a_window.ts");
+const { questions } = await import("../server/a_workcell_asks_for_the_user.ts");
+const { WebSocket, WebSocketServer } = await import("ws");
 const { registerLookingAtPictures } = await import("../server/an_agent_looks_at_a_picture.ts");
 const { eventsFor } = await import("../server/store.ts");
 const { docker } = await import("../server/docker.ts");
@@ -140,6 +142,70 @@ test("a look gives the picture of the display to a model, in one step", { timeou
   const sent = JSON.stringify(asked.at(-1));
   assert.match(sent, /This is a screenshot, 1280 by 800 pixels, of an application that I control\. Is the horn button there\?/, "the model is told the size of the display, so that it can give a point");
   assert.match(sent, /data:image\/png;base64,iVBOR/, "and it gets the picture of the display");
+});
+
+/** The live view of a workcell, as the page of the user opens it: a socket, and the first bytes that came through it. */
+async function openLiveView(cell: Cell): Promise<{ socket: InstanceType<typeof WebSocket>; first: string; closed: Promise<string> }> {
+  const door = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  door.on("connection", (inner) => void attachLiveView(inner, cell));
+  await new Promise((resolve) => door.on("listening", resolve));
+  const socket = new WebSocket(`ws://127.0.0.1:${(door.address() as { port: number }).port}`);
+  const closed = new Promise<string>((resolve) => socket.on("close", (_code, reason) => { door.close(); resolve(reason.toString()); }));
+  const first = await Promise.race([new Promise<string>((resolve) => socket.once("message", (data) => resolve(data.toString()))), closed]);
+  return { socket, first, closed };
+}
+
+test("the user watches the display live and takes the mouse and the keyboard: those of the agent wait", { timeout: 180_000 }, async () => {
+  await assert.rejects(setControls(keeper, { who: "user" }), /the live view is not open/, "the user takes them only in a live view");
+  const view = await openLiveView(keeper);
+  assert.match(view.first, /^RFB 003\.\d+\n$/, "the display comes as a VNC connection");
+  assert.deepEqual(await openLiveView(neighbour).then((none) => [none.first]), ["no application runs. Start one with: app start <command>"]);
+  assert.equal((await applicationFrame(keeper)).controls, "agent");
+
+  assert.deepEqual(await setControls(keeper, { who: "user" }), { controls: "user", private: false });
+  assert.equal(cells.get(keeper.id)!.application?.controls, "user", "the card of the workcell shows who has them");
+  assert.equal((await applicationFrame(keeper)).controls, "user");
+  // The agent types. Its keys wait, and they are not sent after the wait: it must look first.
+  const before = (await cellShell(keeper, "cat done.txt")).output;
+  const typing = cellShell(keeper, "app click 300 225 2>&1; echo code $?", { timeout_ms: 60_000 });
+  await wait(2500);
+  // What the user does on the wall does not wait.
+  assert.match(await applicationCommand(keeper, "switch", ["python3"]), /"python3" is in front/);
+  // The agent can still look, and its tools are not stopped.
+  assert.match((await cellShell(keeper, "app look 2>&1")).output, /Yes\. The button says/);
+  await setControls(keeper, { who: "agent" });
+  const waited = (await typing).output;
+  assert.match(waited, /the user has the mouse and the keyboard of this display now\. This command waits/);
+  assert.match(waited, /the user had the mouse and the keyboard of this display for \d+ seconds, and gave them back\. The display can be different now\.\napp: this command was not sent\. Look first: app look\ncode 3/);
+  assert.equal((await cellShell(keeper, "cat done.txt")).output, before);
+  assert.equal(cells.get(keeper.id)!.application?.controls, undefined);
+  // The next one is sent.
+  assert.match((await cellShell(keeper, "app click 300 225 && app type Porto && app key Enter && sleep 0.5 && tail -1 done.txt")).output, /^typed \w*Porto/);
+
+  // The agent asks the user to do a step on the display. The user makes the display private, does it, and gives back with a note.
+  const asking = cellShell(keeper, 'app ask_user "Log in to the tide service, please." 2>&1', { timeout_ms: 120_000 });
+  for (let i = 0; i < 50 && !questions.openOf(keeper.id); i++) await wait(200);
+  assert.deepEqual([questions.openOf(keeper.id)?.question, questions.openOf(keeper.id)?.for_the_display], ["Log in to the tide service, please.", true]);
+  assert.deepEqual(await setControls(keeper, { who: "user", private: true }), { controls: "user", private: true });
+  assert.match((await cellShell(keeper, "app look 2>&1; echo code $?; app screenshot 2>&1; ls screenshot.png 2>&1")).output, /the user made the display private\. You cannot look at it[^\n]*\ncode 3\napp: the user made the display private[^\n]*\nls: cannot access/);
+  const hidden = await applicationFrame(keeper);
+  assert.deepEqual([hidden.running, hidden.private, hidden.controls, hidden.jpeg], [true, true, "user", undefined], "the wall has no picture of a private display");
+  await setControls(keeper, { who: "agent", note: "I am in. Go on." });
+  assert.match((await asking).output, /I am in\. Go on\./, "the note is the answer to what the agent asked");
+  assert.equal(questions.openOf(keeper.id), null);
+  const looked = (await cellShell(keeper, "app look 2>&1")).output;
+  assert.match(looked, /^app: the user had the mouse and the keyboard of this display for \d+ seconds, and gave them back\. The user says: I am in\. Go on\. The display can be different now\.\n/);
+  assert.match(looked, /Yes\. The button says/, "and the agent can look again");
+  assert.ok((await applicationFrame(keeper)).jpeg);
+
+  // A live view that stops gives them back: an agent does not wait for a laptop that went to sleep.
+  await setControls(keeper, { who: "user", private: true });
+  view.socket.close();
+  await view.closed;
+  for (let i = 0; i < 50 && cells.get(keeper.id)!.application?.controls; i++) await wait(200);
+  assert.equal(cells.get(keeper.id)!.application?.controls, undefined);
+  assert.match(eventsFor({ cell_id: keeper.id, type_prefix: "application.user_gave_back", limit: 1 })[0].summary, /because the live view closed/);
+  assert.match((await cellShell(keeper, "pgrep -x x11vnc -u $(id -u) | wc -l; app key Tab 2>&1; echo code $?; app key Tab && echo sent")).output, /^0\n[^\n]*gave them back\. The display can be different now\.\n[^\n]*not sent[^\n]*\ncode 3\nsent/);
 });
 
 test("each workcell on a machine has its own display", { timeout: 60_000 }, async () => {

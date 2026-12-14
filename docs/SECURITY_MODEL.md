@@ -63,8 +63,14 @@ What a machine does not get, said plainly:
 
 An application with a window that an agent runs is one more program in the machine. It runs as the Unix user of the
 workcell, its network goes through the proxy, and only that Unix user can connect to its display. The Demiurge runs
-no part of it on your computer: it takes a picture from the machine and gives the machine your clicks and keys. Your
-clicks go to an application only after you push "Drive" on its tile.
+no part of it on your computer: it takes a picture from the machine, and for the live view it carries a connection
+to the display, which stops when you stop watching. The live view sends nothing until you push "Take the controls".
+
+While you have the controls, the mouse and the keys of the agent wait, and "Private" stops its looks at the display.
+The `app` command in the machine keeps these rules, so that you and the agent do not use one mouse at the same
+time. They are not part of the wall. The display is the agent's own: its tools for the application continue, and a
+program in its machine gets what you type there. Do not type a secret into an application that the agent must not
+have. To stop an agent fully while you work, pause it.
 
 An application can bring a tool server of its own (MCP), which comes with the image of the machine. It runs inside
 the machine as the Unix user of the workcell, and it can do nothing there that the shell of the agent cannot. It is

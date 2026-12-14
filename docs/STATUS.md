@@ -90,6 +90,9 @@ Early software. No loud voice on this page, because this part has to be exact:
 - A capability that each agent has (a look at a picture, the web search, the tools of an MCP server, the
   capabilities of a plugin) shows on the seal of a workcell with the gate that a call gets, and "denied" takes it
   away from that agent. Tested with a real machine for the look at a picture.
+- You open the display of an agent as a live view, take the controls, and give them back with a note. While you
+  have them, the mouse and the keys of the agent wait, and "Private" stops its looks. An agent can ask you to do a
+  step at its display. Tested with a small program in a real machine, and tried in a test browser with Blender.
 - An agent runs an application with a window, and you see and use the same window on the application wall. Tested
   with a small program with a window in a real machine. Tried with one real application, Blender, in a trial image
   that is not in the repository: three agents on the local model built models in it, and one that was given a goal

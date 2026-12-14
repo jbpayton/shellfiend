@@ -14,7 +14,7 @@ Three things follow from that, and they are the reason to look at this:
   read something from the web waits at the wall until you say yes, and you see where it is going and what it carries.
 - **Attacks on the wall are stopped, and tests prove it.** Twelve tests attack the wall the way a turned agent would:
   with a name that changes its address at the last moment, a WebSocket disguised as an ordinary read, a raw tunnel,
-  and fifteen sends at once against one budget. The wall stops every one. They are part of 226 tests that run on real
+  and fifteen sends at once against one budget. The wall stops every one. They are part of 227 tests that run on real
   containers behind the real proxy, and [the proof page](docs/PROOF.md) says which test proves which claim.
 
 The part that stands outside the cells is called the Demiurge, and it is two things. One is a program: it makes the
@@ -103,8 +103,9 @@ of them it does at once, which it asks you about first, and which it never does.
 - Pictures work end to end. You hand the Demiurge a sketch with a sentence, it reads the sketch and passes it to the
   agent it starts. An agent that made a page takes a screenshot and asks a model that can see how it turned out, and
   its memory keeps the picture with what the model said.
-- An agent can run a program with a window, such as Blender, inside its machine. You watch the same window on the
-  application wall next to the browsers, and you can take its mouse and keyboard.
+- An agent can run a program with a window, such as Blender, inside its machine. You see it on the application wall
+  next to the browsers, you can open it live, and you can take the controls. While you have them, the agent's mouse
+  and keys wait for you, and it looks again when you give them back.
 - After an agent read something from outside, a model reads what it reads next and warns it about text that tries to
   give it orders. That is a help and not the wall, and the wall does not lean on it.
 - MCP servers, plugins, personas, skills and the tools that agents write are all here, each one behind a gate.
@@ -151,7 +152,7 @@ Shellfiend prints an address with a token. Open it in a browser. Then give it a 
 | --- | --- |
 | [**The tour**](docs/tour/README.md) | Every feature, with pictures: [command the operation](docs/tour/command_the_operation.md), [agents and their work](docs/tour/agents_and_their_work.md), [connect models, tools and people](docs/tour/connect_models_tools_and_people.md). |
 | [**The security model**](docs/SECURITY_MODEL.md) | What the wall is made of, what counts as untrusted content, what the Demiurge can and cannot do, and what is not protected. |
-| [**Proof**](docs/PROOF.md) | 226 tests, most of them on real containers behind the real proxy, with a list of which test proves which claim. |
+| [**Proof**](docs/PROOF.md) | 227 tests, most of them on real containers behind the real proxy, with a list of which test proves which claim. |
 | [**Status**](docs/STATUS.md) | What was run and what was not, stated exactly and without the noise. |
 | [**Design**](docs/DESIGN.md) | The full design, for people who read those. The words of the product are in [WORDS](docs/WORDS.md), the API in [API](docs/API.md). |
 

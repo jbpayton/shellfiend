@@ -45,7 +45,7 @@ import { candidatesForASkill, makeASkillFromTheWorkOf, trialsOfASkill, tryASkill
 import { acceptOfferedSkill, fileOfSkill, filesOfOfferedSkill, findOfferedSkill, findSkill, libraryInBrief, offerSkillFromAFolder, rejectOfferedSkill, removeFileOfSkill, saveFileOfSkill, setPersonaOfTheDemiurge, removePersona, removeSkill, savePersona, saveSkill, setSkillsForNewAgents, textOfSkill } from "./the_library_of_personas_and_skills.ts";
 import { deleteExtensionRecord, installExtension, readFiles, removeExtension, reviewExtension } from "./extensions.ts";
 import { browserCommand, browserFrame } from "./browser.ts";
-import { applicationCommand, applicationFrame } from "./applications_with_a_window.ts";
+import { applicationCommand, applicationFrame, attachLiveView, setControls } from "./applications_with_a_window.ts";
 import { attachTerminal } from "./terminal.ts";
 import { KINDS_OF_SEARCH_PROVIDER, searchProvider, setSearchProvider } from "./web_search_through_a_search_provider.ts";
 import { checkedRuntime, runtimesOfDocker, setRuntimeOfNewMachines } from "./the_runtime_of_a_machine.ts";
@@ -271,6 +271,7 @@ const routes: Route[] = [
   ["POST", /^\/api\/cells\/([\w-]+)\/browser$/, ({ params, body }) => browserCommand(cellOf(params[0]), String(body.command), Array.isArray(body.args) ? body.args : [])],
   ["GET", /^\/api\/cells\/([\w-]+)\/application$/, ({ params }) => applicationFrame(cellOf(params[0]))],
   ["POST", /^\/api\/cells\/([\w-]+)\/application$/, ({ params, body }) => applicationCommand(cellOf(params[0]), String(body.command), Array.isArray(body.args) ? body.args : [])],
+  ["POST", /^\/api\/cells\/([\w-]+)\/application\/controls$/, ({ params, body }) => setControls(cellOf(params[0]), body)],
 
   ["POST", /^\/api\/signals\/apply$/, async ({ body }) => {
     need(Array.isArray(body.signals) && body.signals.length > 0 && body.signals.length <= 20, "signals must be a list of one to twenty signals");
@@ -701,7 +702,7 @@ export function startApi(): Promise<{ url: string; token: string }> {
     }
   };
 
-  // Two kinds of socket: one stream of everything that happens, and a terminal per workcell.
+  // Three kinds of socket: one stream of everything that happens, a terminal per workcell, and the live view of its display.
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   const watchers = new Set<WebSocket>();
   const fromOtherDevices = new Set<WebSocket>();
@@ -718,14 +719,14 @@ export function startApi(): Promise<{ url: string; token: string }> {
   });
   const upgrade = (door: Door) => (request: IncomingMessage, socket: import("node:stream").Duplex, head: Buffer) => {
     const url = new URL(request.url || "/", "http://control");
-    const terminal = /^\/api\/cells\/([\w-]+)\/terminal$/.exec(url.pathname);
+    const terminal = /^\/api\/cells\/([\w-]+)\/(terminal|application\/live)$/.exec(url.pathname);
     if (admit(door, request, url) || (url.pathname !== "/api/stream" && !terminal)) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
     sockets.handleUpgrade(request, socket, head, (ws) => {
       if (door === "other devices") { fromOtherDevices.add(ws); ws.on("close", () => fromOtherDevices.delete(ws)); }
       if (terminal) {
         const cell = cells.get(terminal[1]);
         if (!cell) { ws.close(1008, "there is no such agent"); return; }
-        void attachTerminal(ws, cell).catch((error) => ws.close(1011, String(error.message || error).slice(0, 100)));
+        void (terminal[2] === "terminal" ? attachTerminal : attachLiveView)(ws, cell).catch((error) => ws.close(1011, String(error.message || error).slice(0, 100)));
         return;
       }
       watchers.add(ws);

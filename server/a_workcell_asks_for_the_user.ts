@@ -74,7 +74,8 @@ export function closeQuestion(id: string, by: "the user" | "the agent" | "the ag
   return closed;
 }
 
-async function ask(caller: Cell, args: Record<string, unknown>) {
+export const askTheUser = ask;
+async function ask(caller: Cell, args: Record<string, unknown>, more: Partial<QuestionForTheUser> = {}) {
   const open = questions.openOf(caller.id);
   if (truthy(args.withdraw)) {
     if (!open) return { note: "You have no question open." };
@@ -86,7 +87,7 @@ async function ask(caller: Cell, args: Record<string, unknown>) {
   if (open && open.question !== text) {
     throw new Error(`You already have an open question, and you can ask the user only one question at a time: "${open.question.slice(0, 200)}". To continue to wait for its answer, call again with that same question. Or take it back with withdraw=true and ask the new question.`);
   }
-  const question = open ?? save({ id: newId("q"), cell_id: caller.id, machine_id: caller.machine_id, question: text, asked_at: now(), status: "open", answer: "", ended_at: null });
+  const question = open ?? save({ id: newId("q"), cell_id: caller.id, machine_id: caller.machine_id, question: text, asked_at: now(), status: "open", answer: "", ended_at: null, ...more });
   if (!open) emit("question.asked", `${caller.name} asks you: ${text.slice(0, 200)}`, { machine_id: caller.machine_id, cell_id: caller.id }, { question_id: question.id, question: text });
 
   // The call is made from a bash command that has a timeout of its own; it has to be back before that.

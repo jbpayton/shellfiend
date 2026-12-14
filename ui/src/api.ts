@@ -48,7 +48,7 @@ export interface Cell {
   stood_up_by: string | null;
   /** Set on a helper: the id of the agent whose workcell and files it works in. */
   in_workcell_of?: string | null;
-  extension_id?: string; browser?: { url: string; title: string; at: string } | null; application?: { command: string; title: string; at: string } | null;
+  extension_id?: string; browser?: { url: string; title: string; at: string } | null; application?: { command: string; title: string; at: string; /** The user has the mouse and the keyboard of the display. */ controls?: "user"; private?: boolean } | null;
   agent_running: boolean; posture_level: PostureLevel;
   posture_legs?: { private_data: boolean; untrusted_input: boolean; ways_out: boolean };
   /** The id of the persona of the agent, or none. */
@@ -144,7 +144,7 @@ export interface DecidingAgent { id: string; name: string; model: string; instru
 /** A set of workcells the user named, with the rules that hold for all of them. */
 export interface Group { name: string; workcells: string[]; who_decides: Record<string, string>; capability_gates: Record<string, Gate> }
 /** Something a workcell's agent asked you. The words are the agent's. */
-export interface Question { id: string; cell_id: string; machine_id: string; question: string; asked_at: string; status: "open" | "answered" | "closed"; answer: string; ended_at: string | null; the_workcell_waits: boolean }
+export interface Question { id: string; cell_id: string; machine_id: string; question: string; asked_at: string; status: "open" | "answered" | "closed"; answer: string; ended_at: string | null; /** The agent asks the user to do a step on the display of its application. */ for_the_display?: boolean; the_workcell_waits: boolean }
 export interface Standing { who_decides: Record<string, string>; capability_gates: Record<string, Gate> }
 export interface ExtensionCapability { name: string; description: string; arguments: Record<string, string>; risk: string; command: string }
 export interface Extension {
@@ -300,7 +300,7 @@ export type ApplyResult = { ok: true; signal: Signal; did: string; result: unkno
 export interface ReportOfSteps { done: string[]; not_done: { what: string; why: string }[]; says: string }
 export interface BrowserFrame { running: boolean; url?: string; title?: string; jpeg?: string; width: number; height: number }
 /** A picture of the application with a window that a workcell runs. */
-export interface ApplicationFrame { running: boolean; /** The names of the applications that run, and the one that is in front. */ applications?: string[]; in_front?: string; command?: string; title?: string; jpeg?: string; width?: number; height?: number }
+export interface ApplicationFrame { running: boolean; /** The names of the applications that run, and the one that is in front. */ applications?: string[]; in_front?: string; command?: string; title?: string; jpeg?: string; width?: number; height?: number; controls?: "user" | "agent"; /** The user made the display private: there is no picture. */ private?: boolean }
 export interface TranscriptEntry {
   n?: number; role: "system" | "user" | "assistant" | "tool"; content: string | null; at?: string; tool_call_id?: string;
   tool_calls?: { id: string; name: string; arguments: Record<string, any> }[];

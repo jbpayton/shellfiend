@@ -1,11 +1,12 @@
-// The browser wall: what each workcell's browser shows, labelled with what that page can be trusted with, and a way
+// The application wall: what each workcell's browser shows, labelled with what that page can be trusted with, and a way
 // to take the mouse and keyboard of one of them. The browsers run inside the machines; this only shows pictures.
-// An application with a window that a workcell runs has a tile of the same kind.
+// An application with a window that a workcell runs has a tile of the same kind. Its tile opens a live view.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApplicationFrame, BrowserFrame, Cell, Machine } from "../api.ts";
 import { get, post } from "../api.ts";
 import { go, say, useStore } from "../store.ts";
 import { Button, Credentials, Empty, Icon, Profile, Seal, StateMark, Sure, ago, legsOfCell, useTick } from "../bits.tsx";
+import { LiveApplication } from "./LiveApplication.tsx";
 
 /** What kind of page this is, from its address alone. */
 function trustOf(url: string | undefined): { tone: string; label: string; says: string } {
@@ -101,6 +102,7 @@ function Tile({ cell, kind, machine, driving, onDrive }: { cell: Cell; kind: Kin
     }
   };
   const onClick = (event: React.MouseEvent<HTMLImageElement>) => {
+    if (!isBrowser) { go("browsers", cell.id); return; }
     if (!driving || !frame) { onDrive(true); return; }
     // The picture keeps its shape inside the element, so there can be empty bands at its sides or above and below it.
     const rect = event.currentTarget.getBoundingClientRect();
@@ -124,6 +126,7 @@ function Tile({ cell, kind, machine, driving, onDrive }: { cell: Cell; kind: Kin
   const trust = !isBrowser ? { tone: "", label: "application", says: "An application with a window. It runs in the machine of this workcell." }
     : frame?.running || cell.browser ? trustOf(url) : { tone: "", label: "no browser", says: "This agent has no browser open." };
   const showing = frame?.running && frame.jpeg;
+  const userHasTheControls = !isBrowser && cell.application?.controls === "user";
   const several = (frame?.applications?.length ?? 0) > 1 ? frame!.applications! : [];
   return (
     <article ref={box} className={`tile ${driving ? "driving" : ""} trust-${trust.tone || "none"}`}>
@@ -133,22 +136,21 @@ function Tile({ cell, kind, machine, driving, onDrive }: { cell: Cell; kind: Kin
         <StateMark state={cell.state} stays={cell.stays} />
         <span className="grow" />
         {busy && <span className="working small-text">{busy}</span>}
-        {showing && !driving && <Button small icon="terminal" onClick={() => onDrive(true)} title={`Take the mouse and keyboard of this ${thing}`}>Drive</Button>}
+        {isBrowser && showing && !driving && <Button small icon="terminal" onClick={() => onDrive(true)} title="Take the mouse and keyboard of this browser">Drive</Button>}
+        {!isBrowser && known && reachable && <Button small icon="play" onClick={() => go("browsers", cell.id)} title="Open the live view of this display. There you can take the controls.">Watch</Button>}
         {driving && <Button small kind="primary" icon="x" onClick={() => onDrive(false)}>Release the {thing}</Button>}
       </div>
       <div className="tile-trust" title={trust.says}>
         <span className={`chip ${trust.tone}`}>{trust.label}</span>
+        {userHasTheControls && <span className="chip wait" title="You took the mouse and the keyboard of this display in its live view. Those of the agent wait.">{cell.application?.private ? "you have the controls · private" : "you have the controls"}</span>}
         <span className="tile-labels"><Credentials names={cell.credentials} />{machine ? <Profile profile={machine.network.profile} /> : <span className="dim">machine gone</span>}</span>
       </div>
-      {!isBrowser && (driving || several.length > 0) && (
+      {!isBrowser && several.length > 0 && (
         <div className="tile-address">
           {/* With more than one application, each fills the display. A name brings that one to the front. */}
           {several.length > 0 && <div className="segmented" title="The applications that this agent runs. Push a name to bring that application to the front.">
             {several.map((name) => <button type="button" key={name} className={name === frame?.in_front ? "on" : ""} onClick={() => send("switch", [name], "bringing to the front")}>{name}</button>)}
           </div>}
-          <span className="grow" />
-          {driving && <Button small icon="refresh" onClick={() => void read()} title="Look again" />}
-          {driving && <Sure small icon="x" sure="Close the applications" onConfirm={() => { onDrive(false); send("close", [], "closing"); }} title="Close the applications of this agent, and its display" />}
         </div>
       )}
       {isBrowser && (driving || !showing) && reachable && (
@@ -165,7 +167,8 @@ function Tile({ cell, kind, machine, driving, onDrive }: { cell: Cell; kind: Kin
           ? <img src={`data:image/jpeg;base64,${frame!.jpeg}`} alt={`The ${thing} of ${cell.name}`} draggable={false} onClick={onClick} />
           : <div className="tile-none">
               <Icon name="globe" size={22} />
-              <span>{!reachable ? `The machine is not running. Thus the Demiurge cannot show its ${thing}.`
+              <span>{frame?.private ? "You made this display private. The wall has no picture of it."
+                : !reachable ? `The machine is not running. Thus the Demiurge cannot show its ${thing}.`
                 : reported && !frame ? "Waiting for the picture"
                 : reported ? `The ${thing} that this agent opened is closed.`
                 : "This agent has no browser open."}</span>
@@ -183,7 +186,7 @@ function Tile({ cell, kind, machine, driving, onDrive }: { cell: Cell; kind: Kin
   );
 }
 
-export function BrowsersView() {
+export function BrowsersView({ watching }: { /** The agent whose applications the user watches live, on top of the wall. */ watching?: string }) {
   useTick(15000);
   const snapshot = useStore((s) => s.snapshot);
   const [driving, setDriving] = useState("");
@@ -210,6 +213,7 @@ export function BrowsersView() {
       {cells.length === 0 && <div className="panel"><Empty title="No agents, so nothing to show">Spawn an agent. When the agent opens a page or starts an application, it shows here.
         <div><Button kind="primary" onClick={() => go("spawn")}>Spawn agents</Button></div></Empty></div>}
       {cells.length > 0 && open === 0 && <div className="note" style={{ marginBottom: 12 }}>No agent has a browser or an application open. An agent opens them with the <span className="mono">browser</span> and <span className="mono">app</span> commands. You can also open a browser on a tile below.</div>}
+      {watching && <div className="live-over"><LiveApplication cellId={watching} onClose={() => go("browsers")} /></div>}
       <div className="wall">
         {shown.map(({ cell, kind }) => <Tile key={`${kind} ${cell.id}`} cell={cell} kind={kind} machine={machineOf(cell)} driving={driving === `${kind} ${cell.id}`} onDrive={(on) => setDriving(on ? `${kind} ${cell.id}` : "")} />)}
       </div>

@@ -8,7 +8,8 @@ const controlPlane = `127.0.0.1:${process.env.SHELLFIEND_PORT || 8666}`;
 export default defineConfig({
   plugins: [react()],
   // Two pages: the cockpit, and the page in a frame that shows what an associative memory store holds.
-  build: { outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 1200, rollupOptions: { input: { main: "index.html", memory_visualizer: "memory-visualizer.html" } } },
+  // noVNC (the live view of an application) needs a browser that can wait at the top of a module.
+  build: { target: "es2022", outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 1200, rollupOptions: { input: { main: "index.html", memory_visualizer: "memory-visualizer.html" } } },
   server: {
     port: 5173,
     proxy: {

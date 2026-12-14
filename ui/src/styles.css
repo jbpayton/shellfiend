@@ -653,6 +653,19 @@ button.dir:hover, .dir-name:hover { color: var(--text); background: var(--raised
 .tile.driving .tile-stage img { cursor: crosshair; } .tile.driving .tile-stage:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 .tile.driving .tile-stage { max-height: calc(100vh - 250px); margin: 0 auto; width: 100%; }
 .tile.trust-wait .tile-stage { border-top-color: color-mix(in srgb, var(--wait) 40%, transparent); }
+/* The live view of one application: on top of the wall, or in a window of its own. */
+.live-over { position: fixed; inset: 0 0 0 var(--rail); z-index: 30; display: flex; padding: 14px; background: var(--shadow); }
+.live-window { height: 100vh; display: flex; background: var(--ground); }
+.live { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; }
+.live.alone { border: 0; border-radius: 0; } .live.mine { border-color: var(--wait); box-shadow: 0 0 0 1px var(--wait); }
+.live-head, .live-bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; min-height: 40px; } .live-bar { border-top: 1px solid var(--line); background: var(--raised); font-size: 12.5px; }
+.live-command { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.live.mine .live-bar { background: color-mix(in srgb, var(--wait) 14%, var(--raised)); } .live-mine { display: flex; align-items: center; gap: 7px; } .live-mine i { width: 8px; height: 8px; border-radius: 50%; background: var(--wait); }
+.live-private { display: flex; align-items: center; gap: 5px; margin-left: 10px; cursor: pointer; } .live-note { width: min(340px, 30vw); }
+.live-asked { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-top: 1px solid var(--line); color: var(--wait); font-size: 13px; } .live-asked span { color: var(--text); }
+.live-stage { flex: 1; min-height: 0; display: flex; background: #000; border-top: 1px solid var(--line); } .live-display { flex: 1; min-width: 0; }
+.live-none { margin: auto; padding: 30px; color: var(--faint); font-size: 13px; }
+@media (max-width: 900px) { .live-over { inset: 0; padding: 0; z-index: 45; } .live-command { display: none; } .live-bar { flex-wrap: wrap; } }
 .tile-stage.empty { aspect-ratio: auto; height: 104px; background: var(--ground); }
 .tile-none { height: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--faint); font-size: 12.5px; padding: 0 16px; }
 .tile-driving-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 10px; font-size: 12px; color: var(--dim); border-bottom: 1px solid var(--line); }

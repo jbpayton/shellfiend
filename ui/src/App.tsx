@@ -11,6 +11,7 @@ import { ApprovalsView } from "./views/Approvals.tsx";
 import { WorkcellView } from "./views/Workcell.tsx";
 import { TimelineView } from "./views/Timeline.tsx";
 import { RepositoryView } from "./views/Repository.tsx";
+import { LiveApplication } from "./views/LiveApplication.tsx";
 import { BrowsersView } from "./views/Browsers.tsx";
 import { SpawnView } from "./views/Spawn.tsx";
 import { ExtensionsView } from "./views/Extensions.tsx";
@@ -135,6 +136,8 @@ export function App() {
       </main>
     );
   }
+  // The live view of one application in a window of its own: no rail and no dock around it.
+  if (route[0] === "application" && route[1]) return <main className="live-window"><LiveApplication cellId={route[1]} alone onClose={() => window.close()} /></main>;
   const cells = snapshot?.cells.filter((cell) => !cell.extension_id) ?? [];
   const here = route[0] || (cells.length || repoPath ? "workcells" : "repository");
   const pending = snapshot?.approvals.pending ?? [];
@@ -148,7 +151,7 @@ export function App() {
     case "workcell": view = <WorkcellView id={route[1] ?? ""} tab={route[2]} />; break;
     case "timeline": view = <TimelineView />; break;
     case "repository": view = <RepositoryView sub={route[1]} />; break;
-    case "browsers": view = <BrowsersView />; break;
+    case "browsers": view = <BrowsersView watching={route[1]} />; break;
     case "spawn": view = <SpawnView />; break;
     case "channels": view = <ChannelsView id={route[1]} />; break;
     case "map": view = <MapView />; break;

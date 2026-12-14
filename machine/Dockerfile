@@ -19,7 +19,7 @@ RUN npm install -g playwright@1.65.0 && npx playwright install --with-deps --onl
 # so that a small program with a window works at once. An image made from this one adds the applications themselves,
 # and notes for each in /usr/local/share/shellfiend/applications/<name> (see the head of sf-application).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      xvfb xauth xdotool openbox imagemagick x11-utils python3-tk libgl1 libegl1 libglu1-mesa libxv1 libxtst6 \
+      xvfb xauth xdotool openbox x11vnc imagemagick x11-utils python3-tk libgl1 libegl1 libglu1-mesa libxv1 libxtst6 \
     && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
          curl -fsSL -o /tmp/virtualgl.deb https://github.com/VirtualGL/virtualgl/releases/download/3.1.5/virtualgl_3.1.5_amd64.deb \
          && echo "df3f7788ce41b182a47c0d298e5cd6d2d63579522cb41825970b7726e825485e  /tmp/virtualgl.deb" | sha256sum -c - \
