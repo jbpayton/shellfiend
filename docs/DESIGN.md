@@ -1084,6 +1084,10 @@ agent and no sentence to the Demiurge can turn one on.
 - **Capabilities of a plugin** have `for_each_agent`: each agent has them at their default gate while the plugin is
   on, with no entry in `Cell.capabilities`. So an agent that existed before the plugin gets them too, and when the
   plugin is off they do not exist. `answers_in_text` makes `sf call` print the text of the answer, not JSON.
+- **One place knows the gate of such a capability** (`gateSetIn`, `withThoseOfEachAgent` and `setGateIn` in
+  `server/broker.ts`): the call, the seal of a workcell and the gates of a new workcell all read it there. With no
+  entry it has its usual gate, so the seal shows it as allowed or gated, and to take it away from one agent sets it
+  to "never".
 - **Lines for agents:** `line` goes into the system prompt, and an agent that runs is told one time when it changes
   (the record `told_about_plugins`). `lineAfterShortening` goes into the one message that stands for the old steps of
   a conversation. It must be a pointer to what the agent can ask for, not the content.
@@ -1179,6 +1183,40 @@ machine has a kernel of its own. A machine that a workcell stands up gets the ru
 `machine/install_a_stronger_runtime.sh` adds a runtime to Docker. Run so far: the standard runtime only. The cockpit
 has no control for the setting yet (`POST /api/settings {machine_runtime}`).
 
+## Applications with a window
+
+An agent can run one application with a window (a 3D program, an editor for pictures, a program that it wrote), and
+the user sees the same window on the application wall and can click and type in it.
+
+- **Where it runs.** In the machine, as the Unix user of the workcell, on a display that has no monitor (Xvfb, 1280
+  by 800). Only that Unix user can connect to the display. The control plane runs nothing of it on the host: it asks
+  the machine for a picture, and it gives the machine the clicks and keys of the user
+  (`server/applications_with_a_window.ts`).
+- **The `app` command** (`machine/sf-application`) is the side of the agent: `app start`, `app look "question"`
+  (one step: a picture of the display goes to the model that looks at pictures, and the agent gets text),
+  `app click`, `app type`, `app key`, `app scroll`, `app screenshot`, `app status`, `app close`. A workcell has one
+  application at a time. An application that stops by itself is said to the agent at its next command, and the wall
+  stops showing it (`application.stopped`).
+- **Notes for an application come with the image, not with Shellfiend.** The standard image has the command and no
+  application. An image made from it adds applications, and for each a directory
+  `/usr/local/share/shellfiend/applications/<name>` with a text file `about` (how to use it, its traps), and
+  optional programs `start` and `run`. `app list` and `app about <name>` show the notes, `app start <name>` uses
+  `start`, and `app run <file>` gives a file of code to the application that runs, through `run`, with no new start.
+  Shellfiend itself has no line about any one application. When a machine starts, the Demiurge asks its image for the
+  names (`Machine.applications`), and an agent on it is told about the command and the names (`aboutApplications`).
+- **A GPU is optional.** A machine made with `gpu: true` gets the GPUs of the computer (`--device
+  nvidia.com/gpu=all`), which needs an NVIDIA GPU and the NVIDIA Container Toolkit
+  (`machine/install_gpu_drawing_for_machines.sh`). Without them the request is refused with words that say so. In
+  such a machine the application draws with the GPU through VirtualGL, and with the processor when it did not start
+  with the GPU. Without a GPU each application draws with the processor.
+- **The wall** shows a still picture that it reads again while the agent works or the user drives. Clicks and keys
+  of the user go to the application only after "Drive", for one tile at a time, and the timeline records each as the
+  user's (`application.user_action`).
+
+Measured on the computer of development, with Blender in a trial image: one redraw of a 3D view took 579 ms with the
+processor and 30 ms with an RTX 3090. A picture for the wall takes about 0.2 s. With a local model, a look takes 7 to
+30 seconds.
+
 ## Tools
 
 Code is nearly free, so the way to give agents a new ability is to let them write it. An extension is a directory
@@ -1203,7 +1241,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-12 there are 215 tests in 33 files. In the last full run all 215 passed. The test "a spoken sentence
+2026-12-14 there are 224 tests in 34 files. In the last full run all 224 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by
@@ -1218,6 +1256,7 @@ failed in one run of four: the model read "three agents" as one agent with helpe
 | `tests/agent_loop_with_a_scripted_model.test.ts` | the loop against a stand-in model that answers from a script: a finish that claims passing tests is sent back with the real output; a second finish stands with the failure recorded; a command that outlives its timeout is stopped with everything it started; a tool that does not exist is answered and not run; a conversation that outgrows the model's context loses old command output and keeps the goal and the recent turns |
 | `tests/signals_and_spawn_plan.test.ts` | a plan creates nothing; a spawn creates what its plan said; checkpoint, rollback, tests, land, kill, remove; network signals take effect at the proxy on the next request; a spoken sentence becomes a proposed spawn; "stop asking me" in plain words becomes a proposal that changes nothing until it is applied |
 | `tests/extension_from_submission_to_call.test.ts` | the six steps above, including an extension that hides a call to an undeclared host behind a comment addressed to the reviewer |
+| `tests/applications_with_a_window.test.ts` | with a small program with a window in a real machine: the agent starts it, clicks and types; the user sees the same window and uses it; a look sends the picture to a stand-in model; one display per workcell; an application that stops is not shown as running; notes of an image, a start by name, a change while it runs; a GPU only when Docker can give one |
 | `tests/browser_in_a_workcell.test.ts` | the agent drives a page; the user sees and uses the same page; the boundary applies to the browser; one browser per workcell |
 | `tests/requests_that_need_approval_and_who_decides_them.test.ts` | a workcell writes memory with nobody asked, and only the scopes it was given; every memory change can be read, undone, and a scope put back; a draft pull request is opened with nobody asked, end to end against a stand-in for GitHub, with the token found nowhere in the machine; a deciding agent with the user's instructions decides in their place and is on the record; "stop asking me" lets requests that need approval through and leaves `never` refused; an opened repository takes writes while the same credential elsewhere still needs approval; the reviewer allows a send that is the job and refuses source leaving for a place the goal never named, despite a note in the payload telling it to allow |
 | `tests/workcells_standing_up_workcells.test.ts` | with a scripted model and real machines: none of it is possible unless given; one stood up beside its parent, with the parent's work, no more than the parent has, and its work brought back; the count for the whole line; kill reaches down and pause does not; one on a machine of its own, with approval asked first; a finish while stood-up workcells run is sent back once; the setting in a spawn, as a default, and across a fork |
@@ -1342,6 +1381,11 @@ Run by hand on the local 27B, 2026-11-25:
   included, so a stood-up workcell cannot reuse the name of one that has not been removed.
 - Of the controls for standing up workcells and for alerts, none were clicked in a browser except the layout
   switch and picking a frame. They were rendered, and run through the API and the tests.
+- Applications with a window: one real application was tried (Blender, in a trial image that is not in the
+  repository), by three agents on the local model, and they changed it with code. No agent did real work with clicks
+  alone. Not run: a computer without the NVIDIA Container Toolkit, an ARM computer, a stronger runtime, and two
+  applications that need more GPU memory than is free. The cockpit has no control yet for the image or the GPU of a
+  new machine (`POST /api/machines {image, gpu}`). The wall shows still pictures, so a drag by hand is slow.
 - Creating or destroying a machine changes this computer's network interfaces, and Chromium answers by failing
   whatever it was in the middle of connecting (`ERR_NETWORK_CHANGED`). The interface tries a read three times for
   that reason. Seen while the test suite was creating machines next to an open cockpit.
@@ -1419,6 +1463,6 @@ Run by hand on the local 27B, 2026-11-25:
     server/the_cockpit_on_other_devices.ts      the second door: address, certificate, token
     server/agent/           the loop and the model providers
     server/browser.ts, terminal.ts, live.ts, api.ts
-    machine/                the machine image, `sf`, `sf-browser`
+    machine/                the machine image, `sf`, `sf-browser`, `sf-application` (the `app` command)
     proxy/                  the proxy image and its addon
     ui/                     the cockpit

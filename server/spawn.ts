@@ -8,7 +8,7 @@ import { emit, get, put } from "./store.ts";
 import { anAgentWorksOn } from "./the_repositories_of_the_user.ts";
 import { aboutPicturesFromTheUser, picturesFromTheUser, putPicturesInTheWorkcell } from "./pictures_from_the_user.ts";
 import { cells, credentials, machines, models, tokenLimitWhenNoneIsGiven, DEFAULT_MAX_WORKCELLS_STOOD_UP } from "./registry.ts";
-import { allCapabilities, capability } from "./broker.ts";
+import { allCapabilities, capability, setGateIn, withThoseOfEachAgent } from "./broker.ts";
 import { capabilityMap, posture, PROFILE_TEXT } from "./policy.ts";
 import { FOR_A_PERSISTENT_AGENT, createCell, createMachine, defaultCapabilities, defaultNetwork, httpsRemote, withWhatStandingUpNeeds, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE, FOR_WORKING_WITH_STOOD_UP_WORKCELLS } from "./machines.ts";
 import { checkWho, groupName, keyInWords, keysFor, rulesOfGroup } from "./deciders.ts";
@@ -162,12 +162,11 @@ async function settle(request: SpawnRequest): Promise<Settled> {
   // What the group says comes after what holds for every new workcell and before what this request says.
   for (const [name, gate] of Object.entries(rulesOfGroup(group).capability_gates)) {
     if (!capability(name)) continue;
-    if (gate === "denied") delete capabilities[name]; else capabilities[name] = gate;
+    setGateIn(capabilities, name, gate);
   }
   for (const [name, gate] of Object.entries(request.capabilities ?? {})) {
     if (!capability(name)) throw new Error(`there is no capability "${name}"`);
-    if (gate === "denied") delete capabilities[name];
-    else if (GATE_LEVELS.includes(gate)) capabilities[name] = gate;
+    if (gate === "denied" || GATE_LEVELS.includes(gate)) setGateIn(capabilities, name, gate);
     else throw new Error(`"${String(gate)}" is not a gate level`);
   }
   const standUp = String(request.may_stand_up_workcells ?? "").toLowerCase();
@@ -272,7 +271,7 @@ export async function planSpawn(request: SpawnRequest) {
     ],
     group: settled.group, group_says: settled.group ? Object.entries(rulesOfGroup(settled.group).who_decides).map(([key, who]) => ({ key, in_words: keyInWords(key), who })) : [],
     who_decides_in_words: Object.fromEntries(Object.keys(settled.who_decides).map((key) => [key, keyInWords(key)])),
-    capability_map: capabilityMap(machine, planned, capability, allCapabilities().map((c) => c.name)),
+    capability_map: capabilityMap(machine, { ...planned, capabilities: withThoseOfEachAgent(planned.capabilities) }, capability, allCapabilities().map((c) => c.name)),
     posture: posture(machine, planned),
   };
 }

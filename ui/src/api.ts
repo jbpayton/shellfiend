@@ -16,7 +16,7 @@ export interface NetworkShape {
 export interface Machine {
   id: string; name: string; image: string; container: string; subnet: string; address: string;
   network: NetworkShape; cells_have_root: boolean; limits: { cpus: number; memory_gb: number; pids: number };
-  state: "starting" | "running" | "stopped" | "failed"; created_at: string; error?: string; extension_id?: string;
+  state: "starting" | "running" | "stopped" | "failed"; created_at: string; error?: string; extension_id?: string; gpu?: boolean;
 }
 export interface Workspace { repo_path: string; repo_name: string; base_commit: string; base_branch: string; branch: string; path: string }
 export interface Cell {
@@ -48,7 +48,7 @@ export interface Cell {
   stood_up_by: string | null;
   /** Set on a helper: the id of the agent whose workcell and files it works in. */
   in_workcell_of?: string | null;
-  extension_id?: string; browser?: { url: string; title: string; at: string } | null;
+  extension_id?: string; browser?: { url: string; title: string; at: string } | null; application?: { command: string; title: string; at: string } | null;
   agent_running: boolean; posture_level: PostureLevel;
   posture_legs?: { private_data: boolean; untrusted_input: boolean; ways_out: boolean };
   /** The id of the persona of the agent, or none. */
@@ -299,6 +299,8 @@ export type ApplyResult = { ok: true; signal: Signal; did: string; result: unkno
 /** What the program saw after it applied the steps of a proposal. */
 export interface ReportOfSteps { done: string[]; not_done: { what: string; why: string }[]; says: string }
 export interface BrowserFrame { running: boolean; url?: string; title?: string; jpeg?: string; width: number; height: number }
+/** A picture of the application with a window that a workcell runs. */
+export interface ApplicationFrame { running: boolean; command?: string; title?: string; jpeg?: string; width?: number; height?: number }
 export interface TranscriptEntry {
   n?: number; role: "system" | "user" | "assistant" | "tool"; content: string | null; at?: string; tool_call_id?: string;
   tool_calls?: { id: string; name: string; arguments: Record<string, any> }[];

@@ -132,7 +132,7 @@ name for the same thing.
 | group, line | A group is a name for many agents. A line is an agent and the agents that it started. |
 | map | The page that shows what there is and what talks to what. |
 | dock | The panel on the right for approvals, questions and the signal console. |
-| browser wall | The page that shows the browsers of the agents. |
+| application wall | The page that shows the browsers and the applications with a window that agents run. |
 | alert | A message that Shellfiend sends out when an agent needs the user. |
 
 The verbs for what the user and the agents do also stay, one verb for one action: spawn (make and start

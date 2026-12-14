@@ -174,6 +174,29 @@ teapot got nothing. A question about a pirate got five lines.
 Every change to a store is a commit, by an agent, by a pass or by you, and you can put the store back to before any
 of them. The engine is a part of Shellfiend and needs nothing but Python and numpy.
 
+## Browsers and programs with a window
+
+Every agent has a browser of its own, and an agent can also run a program with a window: a 3D program, a picture
+editor, or something it wrote ten minutes ago. Both run inside the agent's machine, behind the same wall as its
+shell. The application wall shows you what each of them shows right now.
+
+![The application wall: two agents with Blender open, on a lighthouse and on a spaceship, and two with a browser on a page they built.](../pictures/the_application_wall.png)
+
+The agent does not have to work blind or by mouse alone. It looks at its screen in one step, by asking a model that
+can see ("is the ship in view?"), and it gets the answer in words. A program that takes code while it runs gets its
+changes that way, with no restart. The mouse and the keyboard are there for everything else. In a run on a local
+model, an agent with a goal of two sentences found Blender on its machine, read the notes for it, started it once
+and built the spaceship in the picture, checking its own renders as it went.
+
+"Drive" on a tile gives you the mouse and the keyboard of that window, and the timeline records each click as
+yours. Until you press it, nothing you do on the wall reaches the program.
+
+Shellfiend knows nothing about any one program. The image of a machine brings the programs, with notes for each
+that say how to start it, what to watch out for and how to change it while it runs, and the agent reads those notes
+before it starts one. If your computer has an NVIDIA GPU, a machine can draw with it, which took one redraw of a 3D
+view from 579 ms to 30 ms here. That part is optional: `machine/install_gpu_drawing_for_machines.sh` sets it up, and
+without it a program draws with the processor.
+
 ## And more
 
 - **Ask about the memory.** If you ask "What do the notes say about the release key?", the Demiurge looks through
@@ -181,7 +204,6 @@ of them. The engine is a part of Shellfiend and needs nothing but Python and num
   page.
 - **Memory stores** come in two more kinds: notes that Git keeps, and a folder of markdown files such as your
   Obsidian vault. You attach a store to one agent or to many, as read only or as read and write.
-- **A browser for each agent,** which you can watch and drive on the browser wall.
 - **Agents can look at pictures.** An agent that made a page takes a screenshot and asks "do the labels overlap?",
   and a model that can see answers it in words. In a run on a local model, an agent that drew a star chart found two
   labels that touched this way, moved them, and looked again. The picture goes to the model in a request of its own

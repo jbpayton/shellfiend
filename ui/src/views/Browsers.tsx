@@ -1,7 +1,8 @@
 // The browser wall: what each workcell's browser shows, labelled with what that page can be trusted with, and a way
 // to take the mouse and keyboard of one of them. The browsers run inside the machines; this only shows pictures.
+// An application with a window that a workcell runs has a tile of the same kind.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BrowserFrame, Cell, Machine } from "../api.ts";
+import type { ApplicationFrame, BrowserFrame, Cell, Machine } from "../api.ts";
 import { get, post } from "../api.ts";
 import { go, say, useStore } from "../store.ts";
 import { Button, Credentials, Empty, Icon, Profile, Seal, StateMark, Sure, ago, legsOfCell, useTick } from "../bits.tsx";
@@ -33,9 +34,13 @@ function useVisible<T extends HTMLElement>(): [React.RefObject<T>, boolean] {
 
 const NAMED_KEYS = new Set(["Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"]);
 
-function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machine; driving: boolean; onDrive: (on: boolean) => void }) {
+/** A tile shows the browser of a workcell, or the application with a window that it runs. */
+type Kind = "browser" | "application";
+
+function Tile({ cell, kind, machine, driving, onDrive }: { cell: Cell; kind: Kind; machine?: Machine; driving: boolean; onDrive: (on: boolean) => void }) {
   const [box, visible] = useVisible<HTMLElement>();
-  const [frame, setFrame] = useState<BrowserFrame | null>(null);
+  const [frame, setFrame] = useState<(BrowserFrame & ApplicationFrame) | null>(null);
+  const isBrowser = kind === "browser", reported = isBrowser ? cell.browser : cell.application, thing = isBrowser ? "browser" : "application";
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState("");
   const [address, setAddress] = useState("");
@@ -46,18 +51,18 @@ function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machi
   const wheel = useRef({ dy: 0, timer: 0 });
   const reachable = machine?.state === "running";
   const working = cell.state === "running" || cell.state === "waiting";
-  const known = !!cell.browser || !!frame?.running;
+  const known = !!reported || !!frame?.running;
 
   const read = useCallback(async () => {
     if (reading.current || !reachable) return;
     reading.current = true;
-    try { setFrame(await get<BrowserFrame>(`/api/cells/${cell.id}/browser`)); }
+    try { setFrame(await get<BrowserFrame & ApplicationFrame>(`/api/cells/${cell.id}/${kind}`)); }
     catch (error) { setProblem(say(error)); }
     reading.current = false;
-  }, [cell.id, reachable]);
+  }, [cell.id, kind, reachable]);
 
   // One look when the tile comes into view; after that only while the agent is at work, or while a person is driving.
-  useEffect(() => { if (visible && cell.browser) void read(); }, [visible, cell.browser?.url, cell.browser?.at, read]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (visible && reported) void read(); }, [visible, cell.browser?.url, reported?.at, read]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!visible || !known || !reachable || !(working || driving)) return;
     const timer = window.setInterval(read, driving ? 2000 : 3500);
@@ -69,7 +74,7 @@ function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machi
   const send = (command: string, args: unknown[] = [], label = "") => {
     setBusy(label || command);
     queue.current = queue.current.then(async () => {
-      try { await post(`/api/cells/${cell.id}/browser`, { command, args }); setProblem(""); }
+      try { await post(`/api/cells/${cell.id}/${kind}`, { command, args }); setProblem(""); }
       catch (error) { setProblem(say(error)); }
       if (command === "close") setFrame({ running: false, width: 1280, height: 800 }); else await read();
       setBusy("");
@@ -114,9 +119,10 @@ function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machi
     wheel.current.timer = window.setTimeout(() => { const dy = Math.round(wheel.current.dy); wheel.current.dy = 0; if (dy) send("scroll", [dy], "scrolling"); }, 180);
   };
 
-  const url = frame?.url ?? cell.browser?.url;
-  const title = frame?.title ?? cell.browser?.title;
-  const trust = frame?.running || cell.browser ? trustOf(url) : { tone: "", label: "no browser", says: "This agent has no browser open." };
+  const url = isBrowser ? frame?.url ?? cell.browser?.url : frame?.command ?? cell.application?.command;
+  const title = frame?.title ?? reported?.title;
+  const trust = !isBrowser ? { tone: "", label: "application", says: "An application with a window. It runs in the machine of this workcell." }
+    : frame?.running || cell.browser ? trustOf(url) : { tone: "", label: "no browser", says: "This agent has no browser open." };
   const showing = frame?.running && frame.jpeg;
   return (
     <article ref={box} className={`tile ${driving ? "driving" : ""} trust-${trust.tone || "none"}`}>
@@ -126,14 +132,21 @@ function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machi
         <StateMark state={cell.state} stays={cell.stays} />
         <span className="grow" />
         {busy && <span className="working small-text">{busy}</span>}
-        {showing && !driving && <Button small icon="terminal" onClick={() => onDrive(true)} title="Take the mouse and keyboard of this browser">Drive</Button>}
-        {driving && <Button small kind="primary" icon="x" onClick={() => onDrive(false)}>Release the browser</Button>}
+        {showing && !driving && <Button small icon="terminal" onClick={() => onDrive(true)} title={`Take the mouse and keyboard of this ${thing}`}>Drive</Button>}
+        {driving && <Button small kind="primary" icon="x" onClick={() => onDrive(false)}>Release the {thing}</Button>}
       </div>
       <div className="tile-trust" title={trust.says}>
         <span className={`chip ${trust.tone}`}>{trust.label}</span>
         <span className="tile-labels"><Credentials names={cell.credentials} />{machine ? <Profile profile={machine.network.profile} /> : <span className="dim">machine gone</span>}</span>
       </div>
-      {(driving || !showing) && reachable && (
+      {!isBrowser && driving && (
+        <div className="tile-address">
+          <span className="grow" />
+          <Button small icon="refresh" onClick={() => void read()} title="Look again" />
+          <Sure small icon="x" sure="Close the application" onConfirm={() => { onDrive(false); send("close", [], "closing"); }} title="Close the application of this agent" />
+        </div>
+      )}
+      {isBrowser && (driving || !showing) && reachable && (
         <form className="tile-address" onSubmit={(event) => { event.preventDefault(); open(); }}>
           {driving && <Button small icon="left" onClick={() => send("back", [], "going back")} title="Back" />}
           <input className="input small mono" value={address} spellCheck={false} placeholder="https://… or http://localhost:8000/" onChange={(event) => { setAddress(event.target.value); setEdited(true); }} />
@@ -144,22 +157,22 @@ function Tile({ cell, machine, driving, onDrive }: { cell: Cell; machine?: Machi
       )}
       <div className={`tile-stage ${showing ? "" : "empty"}`} tabIndex={driving ? 0 : -1} onKeyDown={onKey} onWheel={onWheel}>
         {showing
-          ? <img src={`data:image/jpeg;base64,${frame!.jpeg}`} alt={`The browser of ${cell.name}`} draggable={false} onClick={onClick} />
+          ? <img src={`data:image/jpeg;base64,${frame!.jpeg}`} alt={`The ${thing} of ${cell.name}`} draggable={false} onClick={onClick} />
           : <div className="tile-none">
               <Icon name="globe" size={22} />
-              <span>{!reachable ? "The machine is not running. Thus the Demiurge cannot show its browser."
-                : cell.browser && !frame ? "Waiting for the picture"
-                : cell.browser ? "The browser that this agent opened is closed."
+              <span>{!reachable ? `The machine is not running. Thus the Demiurge cannot show its ${thing}.`
+                : reported && !frame ? "Waiting for the picture"
+                : reported ? `The ${thing} that this agent opened is closed.`
                 : "This agent has no browser open."}</span>
             </div>}
       </div>
-      {driving && <div className="tile-driving-note"><span>Clicks, the wheel and keys go to this page. The timeline records them as yours.</span>
+      {driving && <div className="tile-driving-note"><span>Clicks, the wheel and keys go to this {isBrowser ? "page" : "application"}. The timeline records them as yours.</span>
         <span className="row tight">{["Enter", "Tab", "Backspace", "Escape"].map((key) => <Button key={key} small onClick={() => send("press", [key], key)}>{key}</Button>)}</span></div>}
       {problem && <div className="tile-problem">{problem}</div>}
       <div className="tile-foot">
-        <span className="mono tile-url" title={url}>{url || "no page"}</span>
+        <span className="mono tile-url" title={url}>{url || (isBrowser ? "no page" : "no application")}</span>
         {title && <span className="tile-title" title={title}>{title}</span>}
-        {cell.browser?.at && <span className="faint nowrap">{ago(cell.browser.at)}</span>}
+        {reported?.at && <span className="faint nowrap">{ago(reported.at)}</span>}
       </div>
     </article>
   );
@@ -174,23 +187,26 @@ export function BrowsersView() {
   const machineOf = (cell: Cell) => snapshot.machines.find((machine) => machine.id === cell.machine_id);
   const cells = snapshot.cells.filter((cell) => !cell.extension_id);
   const withBrowser = cells.filter((cell) => cell.browser);
+  const withApplication = cells.filter((cell) => cell.application);
   const without = cells.filter((cell) => !cell.browser && machineOf(cell)?.state === "running");
-  const shown = [...withBrowser, ...(all || withBrowser.length === 0 ? without : [])];
+  const open = withBrowser.length + withApplication.length;
+  const shown: { cell: Cell; kind: Kind }[] = [...withApplication.map((cell) => ({ cell, kind: "application" as const })),
+    ...[...withBrowser, ...(all || open === 0 ? without : [])].map((cell) => ({ cell, kind: "browser" as const }))];
   return (
     <div className="view">
       <div className="view-head">
-        <h1>Browser wall</h1>
-        <span className="sub">The browser of each agent runs in the machine of its workcell. Its traffic goes through the proxy of the machine.</span>
+        <h1>Application wall</h1>
+        <span className="sub">The browsers and the applications with a window that agents run. Each runs in the machine of its workcell, and its traffic goes through the proxy of the machine.</span>
         <span className="grow" />
-        {withBrowser.length > 0 && without.length > 0 && (
-          <div className="segmented"><button type="button" className={all ? "" : "on"} onClick={() => setAll(false)}>With a browser · {withBrowser.length}</button><button type="button" className={all ? "on" : ""} onClick={() => setAll(true)}>All agents · {cells.length}</button></div>
+        {open > 0 && without.length > 0 && (
+          <div className="segmented"><button type="button" className={all ? "" : "on"} onClick={() => setAll(false)}>Open now · {open}</button><button type="button" className={all ? "on" : ""} onClick={() => setAll(true)}>All agents · {cells.length}</button></div>
         )}
       </div>
-      {cells.length === 0 && <div className="panel"><Empty title="No agents, so no browsers">Spawn an agent. When the agent opens a page, the page shows here.
+      {cells.length === 0 && <div className="panel"><Empty title="No agents, so nothing to show">Spawn an agent. When the agent opens a page or starts an application, it shows here.
         <div><Button kind="primary" onClick={() => go("spawn")}>Spawn agents</Button></div></Empty></div>}
-      {cells.length > 0 && withBrowser.length === 0 && <div className="note" style={{ marginBottom: 12 }}>No agent has a browser open. An agent opens one with the <span className="mono">browser</span> command. You can also open one on a tile below.</div>}
+      {cells.length > 0 && open === 0 && <div className="note" style={{ marginBottom: 12 }}>No agent has a browser or an application open. An agent opens them with the <span className="mono">browser</span> and <span className="mono">app</span> commands. You can also open a browser on a tile below.</div>}
       <div className="wall">
-        {shown.map((cell) => <Tile key={cell.id} cell={cell} machine={machineOf(cell)} driving={driving === cell.id} onDrive={(on) => setDriving(on ? cell.id : "")} />)}
+        {shown.map(({ cell, kind }) => <Tile key={`${kind} ${cell.id}`} cell={cell} kind={kind} machine={machineOf(cell)} driving={driving === `${kind} ${cell.id}`} onDrive={(on) => setDriving(on ? `${kind} ${cell.id}` : "")} />)}
       </div>
     </div>
   );

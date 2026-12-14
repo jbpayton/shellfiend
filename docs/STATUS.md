@@ -87,6 +87,16 @@ Early software. No loud voice on this page, because this part has to be exact:
   make a star chart and to check how it looks took a screenshot with its browser, asked if labels overlap, corrected
   two that touched and looked again. Nobody told it to use the tool. A hosted service is not tried. A model that
   does not take pictures gives the agent words that say so.
+- A capability that each agent has (a look at a picture, the web search, the tools of an MCP server, the
+  capabilities of a plugin) shows on the seal of a workcell with the gate that a call gets, and "denied" takes it
+  away from that agent. Tested with a real machine for the look at a picture.
+- An agent runs an application with a window, and you see and use the same window on the application wall. Tested
+  with a small program with a window in a real machine. Tried with one real application, Blender, in a trial image
+  that is not in the repository: three agents on the local model built models in it, and one that was given a goal
+  of two sentences found the application by itself, started it one time and changed it with code while it ran. With
+  a GPU for the machine, a redraw took 30 ms and not 579 ms. Not tried: a second application, work with clicks
+  alone, a computer without the NVIDIA Container Toolkit. The cockpit cannot yet choose the image or the GPU of a
+  new machine.
 - You move an entry between the three columns (allowed, gated, denied), for an agent, for new agents and for the
   Demiurge: the table of the Demiurge is tested with a stand-in for the model. On the local model, with "Start
   agents" in "allowed", one sentence started an agent with no question, and with "Stop and remove agents" in

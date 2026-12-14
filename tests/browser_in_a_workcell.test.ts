@@ -93,7 +93,7 @@ test("the user sees the same page on the browser wall and can use it", { timeout
   await browserCommand(preview, "scroll", [3000]);
   assert.match((await cellShell(preview, "browser eval 'window.scrollY > 1000'")).output, /true/);
   assert.ok(eventsFor({ cell_id: preview.id, type_prefix: "browser.user_action", limit: 5 }).length >= 1, "what the user did is in the timeline too");
-  await assert.rejects(browserCommand(preview, "eval", ["1"]), /the browser wall cannot send "eval"/);
+  await assert.rejects(browserCommand(preview, "eval", ["1"]), /the wall cannot send "eval"/);
 });
 
 test("the boundary applies to the browser", { timeout: 120_000 }, async () => {

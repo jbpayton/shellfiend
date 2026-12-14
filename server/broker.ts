@@ -68,13 +68,33 @@ export function gateAsSetNow(name: string, cell: Cell, configured: GateLevel): G
   return definition ? gateAfterUntrustedData(configured, { explanation: "" } as Crossing, cell, sendsDataOut(definition, cell)).level : configured;
 }
 
+// A capability that each agent has needs no entry in the capabilities of a workcell: with no entry it has its usual
+// gate. These three functions are the one place that knows this, for the call, for the lists that the user sees, and
+// for a change of a gate.
+
+/** The gate that is set for a capability in the capabilities of a workcell. Nothing when the workcell does not have it. */
+export function gateSetIn(capabilities: Record<string, GateLevel>, name: string): GateLevel | undefined {
+  const definition = registry.get(name);
+  return capabilities[name] ?? (definition?.for_each_agent ? definition.default_gate : undefined);
+}
+/** The capabilities of a workcell, with those that each agent has and that have no entry. */
+export function withThoseOfEachAgent(capabilities: Record<string, GateLevel>): Record<string, GateLevel> {
+  return { ...Object.fromEntries(allCapabilities().filter((one) => one.for_each_agent).map((one) => [one.name, one.default_gate])), ...capabilities };
+}
+/** Set a gate, or take the capability away. One that each agent has is taken away with "never", because no entry means its usual gate. */
+export function setGateIn(capabilities: Record<string, GateLevel>, name: string, gate: GateLevel | "denied"): void {
+  if (gate !== "denied") capabilities[name] = gate;
+  else if (registry.get(name)?.for_each_agent) capabilities[name] = "never";
+  else delete capabilities[name];
+}
+
 export interface CallResult { status: "ok" | "denied" | "error"; capability: string; result?: unknown; reason?: string; gate?: GateLevel; decided_by?: string }
 
 export async function callCapability(cell: Cell, name: string, args: Record<string, unknown>): Promise<CallResult> {
   const where = { machine_id: cell.machine_id, cell_id: cell.id };
   const definition = registry.get(name);
   if (!definition) return { status: "denied", capability: name, reason: `There is no capability named "${name}". Run: sf caps` };
-  const set = cell.capabilities[name] ?? (definition.for_each_agent ? definition.default_gate : undefined);
+  const set = gateSetIn(cell.capabilities, name);
   if (!set) {
     emit("capability.denied", `${cell.name} asked for ${name}, but this agent does not have it`, where, { capability: name });
     return { status: "denied", capability: name, reason: `This workcell does not have "${name}". The user can grant it from the capability map.` };

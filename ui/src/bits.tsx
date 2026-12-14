@@ -307,7 +307,7 @@ const gateOfColumn = (entry: MapEntry, to: ColumnOfThree): string => to === "all
 /** The names of the groups for capabilities, by the first part of the name of the capability. A first part that is not here is its own name. */
 const GROUP_OF_A_FIRST_PART: Record<string, string> = {
   memory: "Memory", time_signal: "Time signals", user: "Talk to you", repository: "Repositories", workcell: "Other agents", work: "Work list", channel: "Channels",
-  github: "GitHub", extension: "Extensions and skills", skill: "Extensions and skills", status: "Reports to you", browser: "Reports to you", steps: "Its own record", picture: "Pictures", workspace: "Its files",
+  github: "GitHub", extension: "Extensions and skills", skill: "Extensions and skills", status: "Reports to you", browser: "Reports to you", application: "Reports to you", steps: "Its own record", picture: "Pictures", workspace: "Its files",
 };
 const GROUP_OF_A_SOURCE: Record<string, string> = {
   machine: "The machine", workspace: "Its files", "network profile": "Network", "machine network": "Network", credential: "Credentials", memory: "Memory", "workcells of its own": "Other agents",

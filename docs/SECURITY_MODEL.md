@@ -59,6 +59,12 @@ What a machine does not get, said plainly:
   what. Workcells that must not touch each other belong in separate machines.
 - The standard Docker runtime shares the kernel of the host. A stronger runtime (gVisor or Kata Containers) can be set
   for machines, and a script installs one. That path was not run, and the cockpit has no control for it yet.
+- A machine has no GPU unless you make it with one. See "What is not protected".
+
+An application with a window that an agent runs is one more program in the machine. It runs as the Unix user of the
+workcell, its network goes through the proxy, and only that Unix user can connect to its display. The Demiurge runs
+no part of it on your computer: it takes a picture from the machine and gives the machine your clicks and keys. Your
+clicks go to an application only after you push "Drive" on its tile.
 
 ## The one way out
 
@@ -411,6 +417,9 @@ The list in one place. Each line is in the text above or in the design.
 
 - **A shared kernel.** A kernel exploit from inside a container is outside this model, unless you use a stronger
   runtime, and that path was not run.
+- **A machine with a GPU.** It talks to the NVIDIA driver in the kernel of your computer, which is more kernel to
+  attack, and it shares the GPUs with all that uses them: an application there can fill the memory of a GPU that
+  your local model needs. Nothing limits that. A machine has no GPU unless you make it with one.
 - **Root in a machine.** With `sudo`, one workcell can read what another workcell on the same machine has, with its
   token for the proxy. Use one machine for each workcell where that matters.
 - **Whoever has your user account** has the data folder: the secrets, the session token and the record.

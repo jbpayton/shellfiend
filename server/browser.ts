@@ -9,7 +9,7 @@ import type { Cell } from "./types.ts";
 
 export interface BrowserFrame { running: boolean; url?: string; title?: string; jpeg?: string; width?: number; height?: number }
 
-/** Commands the user may send to a workcell's browser from the browser wall. */
+/** Commands the user may send to a workcell's browser from the application wall. */
 const USER_COMMANDS = new Set(["open", "click_at", "keys", "press", "scroll", "back", "close"]);
 
 async function browser(cell: Cell, command: string, args: string[], timeoutMs: number): Promise<unknown> {
@@ -30,7 +30,7 @@ export async function browserFrame(cell: Cell): Promise<BrowserFrame> {
 }
 
 export async function browserCommand(cell: Cell, command: string, args: unknown[]): Promise<unknown> {
-  if (!USER_COMMANDS.has(command)) throw new Error(`the browser wall cannot send "${command}"`);
+  if (!USER_COMMANDS.has(command)) throw new Error(`the wall cannot send "${command}"`);
   const result = await browser(cell, command, args.map((a) => String(a)), 60_000);
   emit("browser.user_action", `The user ${command === "open" ? `opened ${String(args[0]).slice(0, 200)} in` : `used ${command} in`} the browser of ${cell.name}`, { machine_id: cell.machine_id, cell_id: cell.id }, { command, args });
   if (command === "close") {

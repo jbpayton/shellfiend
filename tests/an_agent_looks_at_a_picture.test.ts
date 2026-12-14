@@ -129,3 +129,25 @@ test("a model that does not take pictures gives words for the agent, and the use
   assert.equal(got.at(-1)!.body.model, "can-see");
   assert.throws(() => setEndpointThatLooksAtPictures("no-such-endpoint"), /There is no model endpoint "no-such-endpoint"/);
 });
+
+test("a capability that each agent has is shown as allowed, and the user can take it away from one agent", { timeout: 60_000 }, async () => {
+  const { capabilityMap } = await import("../server/policy.ts");
+  const { capability, withThoseOfEachAgent, allCapabilities } = await import("../server/broker.ts");
+  const { applySignal } = await import("../server/signals.ts");
+  const { cells } = await import("../server/registry.ts");
+  const mapOf = (one: Cell) => capabilityMap(machines.get(one.machine_id)!, { ...one, capabilities: withThoseOfEachAgent(one.capabilities) }, capability, allCapabilities().map((c) => c.name));
+  assert.equal("picture.look" in cell.capabilities, false, "the agent has it with no entry of its own");
+  assert.ok(mapOf(cell).allowed.some((entry) => entry.label === "picture.look"), "and the seal shows it as allowed, because a call goes through");
+  assert.ok(!mapOf(cell).denied.some((entry) => entry.label === "picture.look"));
+
+  await applySignal({ type: "set_capability_gate", cell: cell.id, capability: "picture.look", gate: "denied" });
+  const after = cells.get(cell.id)!;
+  const refused = await cellShell(after, 'sf call picture.look path=chart.png question="Do labels overlap?" 2>&1');
+  assert.match(refused.output, /"never"/, refused.output.slice(0, 300));
+  assert.doesNotMatch(refused.output, /A chart of a star field/, "no model saw the picture");
+  assert.ok(mapOf(after).denied.some((entry) => entry.label === "picture.look"), "the seal shows it as denied");
+  assert.match((await cellShell(withAnAnthropicModel, 'sf call picture.look path=chart.png 2>&1')).output, /A chart of a star field|no such file/, "a different agent still has it");
+
+  await applySignal({ type: "set_capability_gate", cell: cell.id, capability: "picture.look", gate: "free" });
+  assert.match((await cellShell(cells.get(cell.id)!, 'sf call picture.look path=chart.png 2>&1')).output, /A chart of a star field/);
+});

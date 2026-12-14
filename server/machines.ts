@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { join, basename } from "node:path";
 import { rmSync, existsSync } from "node:fs";
 import { nameForAMachine } from "./names_for_machines.ts";
+import { capability, setGateIn } from "./broker.ts";
 import { docker, dockerOk, execIn, shellIn, shellQuote } from "./docker.ts";
 import { machines, cells, cellsOf, channels, credentials, setCellState, tokenLimitWhenNoneIsGiven, DEFAULT_MAX_WORKCELLS_STOOD_UP } from "./registry.ts";
 import { DATA_DIR, emit, eventsFor, get, newId, now } from "./store.ts";
@@ -57,6 +58,8 @@ export interface MachineRequest {
   image?: string;
   /** The Docker runtime of the machine. With none given, the one that the user chose for new machines, or the standard one of Docker. */
   runtime?: string;
+  /** Let the machine use the GPUs of this computer. This needs the NVIDIA Container Toolkit: Docker then has the device "nvidia.com/gpu". */
+  gpu?: boolean;
 }
 
 export async function createMachine(request: MachineRequest = {}): Promise<Machine> {
@@ -81,6 +84,10 @@ export async function createMachine(request: MachineRequest = {}): Promise<Machi
   };
   const runtime = request.runtime ?? get<{ value: { runtime: string } | null }>("setting", "machine_runtime")?.value?.runtime ?? "";
   if (runtime) machine.runtime = runtime;
+  if (request.gpu) {
+    if (!(await dockerCanGiveAGpu())) throw new Error("This computer is not set up to give a GPU to a machine. It needs an NVIDIA GPU and the NVIDIA Container Toolkit: run machine/install_gpu_drawing_for_machines.sh, then try again.");
+    machine.gpu = true;
+  }
   machines.save(machine);
   try {
     // "isolated" gives the bridge no address on the host, so nothing on the host or the LAN is reachable from inside.
@@ -88,12 +95,15 @@ export async function createMachine(request: MachineRequest = {}): Promise<Machi
       "--subnet", subnet, "--label", "shellfiend=machine-network", machine.network_name]);
     await attachProxy(machine.network_name);
     await dockerOk([
-      "run", "-d", "--name", machine.container, "--hostname", machine.name, "--network", machine.network_name, "--init", ...(machine.runtime ? ["--runtime", machine.runtime] : []),
+      "run", "-d", "--name", machine.container, "--hostname", machine.name, "--network", machine.network_name, "--init", ...(machine.runtime ? ["--runtime", machine.runtime] : []), ...(machine.gpu ? ["--device", "nvidia.com/gpu=all"] : []),
       "--cap-drop", "NET_RAW", ...(machine.cells_have_root ? [] : ["--security-opt", "no-new-privileges"]), "--pids-limit", String(machine.limits.pids), "--memory", `${machine.limits.memory_gb}g`,
       "--cpus", String(machine.limits.cpus), "--label", "shellfiend=machine", "--label", `shellfiend.machine=${id}`, machine.image,
     ]);
     machine.address = (await dockerOk(["inspect", machine.container, "--format", `{{(index .NetworkSettings.Networks "${machine.network_name}").IPAddress}}`])).trim();
     await prepareMachine(machine);
+    // What the image says about applications with a window. An image without the "app" command says nothing.
+    const notes = await execIn(machine.container, ["bash", "-c", "command -v app > /dev/null && app list --names"], { timeout_ms: 10_000 }).catch(() => null);
+    if (notes?.code === 0) machine.applications = notes.output.split("\n").map((name) => name.trim()).filter(Boolean);
     machine.state = "running";
     machines.save(machine);
     emit("machine.created", `The machine ${machine.name} started with the network profile ${machine.network.profile}`, { machine_id: id },
@@ -106,6 +116,12 @@ export async function createMachine(request: MachineRequest = {}): Promise<Machi
     emit("machine.failed", `The machine ${machine.name} could not start: ${machine.error}`, { machine_id: id });
     throw error;
   }
+}
+
+/** Docker has the device that gives a machine the GPUs of this computer. The NVIDIA Container Toolkit puts it there. */
+export async function dockerCanGiveAGpu(): Promise<boolean> {
+  const devices = await docker(["info", "--format", "{{json .DiscoveredDevices}}"], { timeout_ms: 10_000 }).catch(() => null);
+  return !!devices && devices.code === 0 && devices.stdout.includes('"nvidia.com/gpu=all"');
 }
 
 function proxyUrl(user: string, token: string): string {
@@ -210,6 +226,7 @@ export const DEFAULT_CAPABILITIES: Record<string, GateLevel> = {
   "extension.submit": "logged",
   "skill.submit": "logged",
   "browser.report": "free",
+  "application.report": "free",
 };
 
 /** Capabilities of installed extensions are part of what a new workcell gets. */
@@ -262,8 +279,8 @@ export function withWhatStandingUpNeeds(capabilities: Record<string, GateLevel>)
 export function defaultCapabilities(): Record<string, GateLevel> {
   const capabilities = { ...DEFAULT_CAPABILITIES };
   for (const [name, gate] of Object.entries(standing().capability_gates)) {
-    if (!(name in capabilities) && !CAPABILITIES_OFF_UNLESS_GIVEN.has(name)) continue;
-    if (gate === "denied") delete capabilities[name]; else capabilities[name] = gate;
+    if (!(name in capabilities) && !CAPABILITIES_OFF_UNLESS_GIVEN.has(name) && !capability(name)?.for_each_agent) continue;
+    setGateIn(capabilities, name, gate);
   }
   return withWhatStandingUpNeeds(capabilities);
 }

@@ -24,7 +24,7 @@ import { announceChange, approvals, cells, cellsOf, credentials, decidingAgents,
 import { groups, keyInWords, rulesFromAbove, standing } from "./deciders.ts";
 import { checkScope, listScopes, memoryChange, memoryHead, memoryHistory, readNotes, removeNote, restoreScope, undoMemoryChange, writeNote, USER_SCOPE } from "./memory.ts";
 import { onLive } from "./live.ts";
-import { allCapabilities, capability, sendsDataOut } from "./broker.ts";
+import { allCapabilities, capability, sendsDataOut, withThoseOfEachAgent } from "./broker.ts";
 import { capabilityMap, posture, PROFILE_TEXT } from "./policy.ts";
 import { cellDiff, findWorkspace, createMachine, defaultCapabilities, defaultNetwork, destroyMachine, machineStats, writeCellEnvironment } from "./machines.ts";
 import { askBeforeSendsAfterUntrustedData, sendsNeedApprovalAfterUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
@@ -45,6 +45,7 @@ import { candidatesForASkill, makeASkillFromTheWorkOf, trialsOfASkill, tryASkill
 import { acceptOfferedSkill, fileOfSkill, filesOfOfferedSkill, findOfferedSkill, findSkill, libraryInBrief, offerSkillFromAFolder, rejectOfferedSkill, removeFileOfSkill, saveFileOfSkill, setPersonaOfTheDemiurge, removePersona, removeSkill, savePersona, saveSkill, setSkillsForNewAgents, textOfSkill } from "./the_library_of_personas_and_skills.ts";
 import { deleteExtensionRecord, installExtension, readFiles, removeExtension, reviewExtension } from "./extensions.ts";
 import { browserCommand, browserFrame } from "./browser.ts";
+import { applicationCommand, applicationFrame } from "./applications_with_a_window.ts";
 import { attachTerminal } from "./terminal.ts";
 import { KINDS_OF_SEARCH_PROVIDER, searchProvider, setSearchProvider } from "./web_search_through_a_search_provider.ts";
 import { checkedRuntime, runtimesOfDocker, setRuntimeOfNewMachines } from "./the_runtime_of_a_machine.ts";
@@ -128,7 +129,7 @@ function snapshot() {
     library: libraryInBrief(),
     time_signals: timeSignalsForTheCockpit(),
     test_commands_of_repositories: testCommandsOfRepositories(),
-    new_workcell_capabilities: defaultCapabilities(),
+    new_workcell_capabilities: withThoseOfEachAgent(defaultCapabilities()),
     who_decides_in_words: Object.fromEntries([...Object.keys(standing().who_decides), ...cells.all().flatMap((c) => [...Object.keys(c.who_decides), ...Object.keys(c.who_decides_for_its_line)]),
       ...groups().flatMap((group) => Object.keys(group.who_decides))].map((key) => [key, keyInWords(key)])),
     groups: groups(),
@@ -158,7 +159,7 @@ function snapshot() {
 function cellDetail(cell: Cell) {
   const machine = machines.get(cell.machine_id)!;
   return {
-    cell: publicCell(cell), machine, posture: posture(machine, cell), capability_map: capabilityMap(machine, cell, capability, allCapabilities().filter((c) => c.name !== "browser.report").map((c) => c.name), (name) => { const definition = capability(name); return !!definition && sendsDataOut(definition, cell); }),
+    cell: publicCell(cell), machine, posture: posture(machine, cell), capability_map: capabilityMap(machine, { ...cell, capabilities: withThoseOfEachAgent(cell.capabilities) }, capability, allCapabilities().filter((c) => c.name !== "browser.report" && c.name !== "application.report").map((c) => c.name), (name) => { const definition = capability(name); return !!definition && sendsDataOut(definition, cell); }),
     approvals: approvals.all().filter((a) => a.cell_id === cell.id).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 30),
     checkpoints: eventsFor({ cell_id: cell.id, type_prefix: "snapshot.created", limit: 100 }).map((e) => ({ commit: e.details.commit, label: e.details.label, time: e.time, more: e.details.more ?? [] })).reverse(),
     standing_up: standingUpSummary(cell),
@@ -214,7 +215,7 @@ const routes: Route[] = [
   ["POST", /^\/api\/spawn\/plan$/, ({ body }) => planSpawn(body)],
   ["POST", /^\/api\/spawn$/, async ({ body }) => (await applySignal({ ...body, type: "spawn" }, body.source || "button")).result],
 
-  ["POST", /^\/api\/machines$/, async ({ body }) => createMachine({ name: body.name, network: typeof body.network === "string" ? defaultNetwork(body.network) : body.network, cells_have_root: body.cells_have_root ?? false, limits: body.limits })],
+  ["POST", /^\/api\/machines$/, async ({ body }) => createMachine({ name: body.name, network: typeof body.network === "string" ? defaultNetwork(body.network) : body.network, cells_have_root: body.cells_have_root ?? false, limits: body.limits, image: typeof body.image === "string" ? body.image : undefined, gpu: body.gpu === true })],
   ["GET", /^\/api\/machines\/([\w-]+)\/stats$/, ({ params }) => { const machine = machines.get(params[0]); need(machine?.state === "running", "that machine is not running", 404); return machineStats(machine!); }],
   ["POST", /^\/api\/machines\/([\w-]+)\/private-destinations$/, async ({ params, body }) => {
     // Letting a machine reach something on this computer or the local network is the user's call alone, and it is written down.
@@ -268,6 +269,8 @@ const routes: Route[] = [
   ["POST", /^\/api\/cells\/([\w-]+)\/signal$/, ({ params, body }) => applySignal({ ...body, cell: params[0] }, body.source || "button")],
   ["GET", /^\/api\/cells\/([\w-]+)\/browser$/, ({ params }) => browserFrame(cellOf(params[0]))],
   ["POST", /^\/api\/cells\/([\w-]+)\/browser$/, ({ params, body }) => browserCommand(cellOf(params[0]), String(body.command), Array.isArray(body.args) ? body.args : [])],
+  ["GET", /^\/api\/cells\/([\w-]+)\/application$/, ({ params }) => applicationFrame(cellOf(params[0]))],
+  ["POST", /^\/api\/cells\/([\w-]+)\/application$/, ({ params, body }) => applicationCommand(cellOf(params[0]), String(body.command), Array.isArray(body.args) ? body.args : [])],
 
   ["POST", /^\/api\/signals\/apply$/, async ({ body }) => {
     need(Array.isArray(body.signals) && body.signals.length > 0 && body.signals.length <= 20, "signals must be a list of one to twenty signals");

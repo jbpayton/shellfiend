@@ -43,6 +43,10 @@ export interface Machine {
   upload_bytes_of_no_workcell?: number;
   /** The Docker runtime that the machine was made with, when it is not the standard one of Docker. */
   runtime?: string;
+  /** The machine can use the GPUs of this computer. An application with a window then draws with a GPU. */
+  gpu?: boolean;
+  /** The image of the machine has the "app" command: the names of the applications that it has notes for. Not set when the image has no such command. */
+  applications?: string[];
   /** Set on a machine that exists only to run one installed extension. */
   extension_id?: string;
   /** Set on a machine that a workcell stood up for a workcell of its own: the id of the workcell that asked. */
@@ -182,6 +186,8 @@ export interface Cell {
   extension_id?: string;
   /** The browser context this workcell has open, if any. */
   browser?: { url: string; title: string; at: string } | null;
+  /** The application with a window that this workcell runs, if any. */
+  application?: { command: string; title: string; at: string } | null;
 }
 
 /** A way for a channel to talk with a system outside Shellfiend. What comes in is a post on the channel, and each post on the channel goes out. */

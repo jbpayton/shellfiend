@@ -11,7 +11,7 @@ import { attachStore, attachmentsOf, checkAttachments, detachStore, findStore, l
 import { pageOfAStore, pageOfTheStores, searchInTheStores, THE_DEMIURGE } from "./looking_into_memory_stores.ts";
 import { markedAsData } from "./a_workcell_that_read_untrusted_data.ts";
 import { decideApproval } from "./gates.ts";
-import { allCapabilities, capability as findCapability } from "./broker.ts";
+import { allCapabilities, capability as findCapability, gateSetIn, setGateIn } from "./broker.ts";
 import { ownerOfTheWorkspace, helpersIn, DEFAULT_TOKENS_FOR_ONE_DAY, addRepository, checkpoint, destroyMachine, findWorkspace, forkCell, workspacesOf, landBranch, removeCell, rollback, writeCellEnvironment, withWhatStandingUpNeeds, ASK_THE_USER, DEFAULT_CAPABILITIES, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE } from "./machines.ts";
 import { answerQuestion, questions, questionsForTheCockpit } from "./a_workcell_asks_for_the_user.ts";
 import { setTestCommandOf, testCommandsOfRepositories } from "./the_test_command_of_a_repository.ts";
@@ -475,7 +475,7 @@ export function loosens(signal: Signal): boolean {
     switch (signal.type) {
       case "set_capability_gate": {
         const scope = scopeOf(signal), name = String(signal.capability);
-        const before: string[] = workcellsIn(scope).map((cell) => cell.capabilities[name] ?? "denied");
+        const before: string[] = workcellsIn(scope).map((cell) => gateSetIn(cell.capabilities, name) ?? "denied");
         // A group also keeps the gate for workcells created in it later, which would otherwise start with the usual one.
         if (scope.kind === "group") before.push(rulesOfGroup(scope.name).capability_gates[name] ?? standing().capability_gates[name] ?? DEFAULT_CAPABILITIES[name] ?? "denied");
         return before.some((gate) => friction(String(signal.gate)) < friction(gate));
@@ -662,7 +662,7 @@ export function describeSignal(signal: Signal): string {
       const name = String(signal.capability);
       if (!findCapability(name)) throw new Error(`there is no capability "${name}"`);
       const gate = gateOf(signal.gate, true);
-      return gate === "denied" ? `Take ${name} away from ${cell.name}` : `Gate ${name} as "${gate}" for ${cell.name} (now "${cell.capabilities[name] ?? "denied"}")`;
+      return gate === "denied" ? `Take ${name} away from ${cell.name}` : `Gate ${name} as "${gate}" for ${cell.name} (now "${gateSetIn(cell.capabilities, name) ?? "denied"}")`;
     }
     case "set_group": return describeSetGroup(signal, cell.name, [cell]);
     case "set_monitoring": {
@@ -805,7 +805,7 @@ async function applyToCell(cell: Cell, signal: Signal): Promise<unknown> {
       await removeCell(cell); return "removed";
     case "set_capability_gate": {
       const current = fresh(), name = String(signal.capability), gate = gateOf(signal.gate, true);
-      if (gate === "denied") delete current.capabilities[name]; else current.capabilities[name] = gate;
+      setGateIn(current.capabilities, name, gate);
       withWhatStandingUpNeeds(current.capabilities);
       cells.save(current); return current.capabilities[name] ?? "denied";
     }
