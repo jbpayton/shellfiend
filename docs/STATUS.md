@@ -94,8 +94,15 @@ Early software. No loud voice on this page, because this part has to be exact:
   with a small program with a window in a real machine. Tried with one real application, Blender, in a trial image
   that is not in the repository: three agents on the local model built models in it, and one that was given a goal
   of two sentences found the application by itself, started it one time and changed it with code while it ran. With
-  a GPU for the machine, a redraw took 30 ms and not 579 ms. Not tried: a second application, work with clicks
-  alone, a computer without the NVIDIA Container Toolkit. The cockpit cannot yet choose the image or the GPU of a
+  a GPU for the machine, a redraw took 30 ms and not 579 ms. An agent can run several applications on its display,
+  with a small window manager: tested with two small programs, and tried by hand with Blender beside one of them.
+  An application can give the agent tools through a tool server (MCP) in the machine: tested with a stand-in server,
+  and tried by hand with the "MCP for Blender" server, where a call took about one second. A second application,
+  PhotoCraft 0.24 (in a trial image, not in the repository), was tried with the tool server that it ships: an agent on
+  the local model that was given a goal of three sentences read the notes, listed the tools, and made a poster of
+  eleven layers with about twenty calls of tools in five minutes, with no click. PhotoCraft draws with Vulkan, and it
+  ran on the display with an NVIDIA GPU. An agent that knows the Python of Blender did not use the tools of Blender:
+  it sent code. Not tried: work with clicks alone, a computer without the NVIDIA Container Toolkit. The cockpit cannot yet choose the image or the GPU of a
   new machine.
 - You move an entry between the three columns (allowed, gated, denied), for an agent, for new agents and for the
   Demiurge: the table of the Demiurge is tested with a stand-in for the model. On the local model, with "Start

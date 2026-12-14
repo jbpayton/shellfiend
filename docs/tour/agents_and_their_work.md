@@ -183,8 +183,11 @@ shell. The application wall shows you what each of them shows right now.
 ![The application wall: two agents with Blender open, on a lighthouse and on a spaceship, and two with a browser on a page they built.](../pictures/the_application_wall.png)
 
 The agent does not have to work blind or by mouse alone. It looks at its screen in one step, by asking a model that
-can see ("is the ship in view?"), and it gets the answer in words. A program that takes code while it runs gets its
-changes that way, with no restart. The mouse and the keyboard are there for everything else. In a run on a local
+can see ("is the ship in view?"), and it gets the answer in words. A program that has an MCP server of its own
+brings its tools with it, and the agent uses them with one command. A program that takes code while it runs gets
+its changes that way, with no restart. The mouse and the keyboard are there for everything else. An agent can keep
+several programs open at once. Each one fills the screen, and the agent brings the one it needs to the front by
+name. In a run on a local
 model, an agent with a goal of two sentences found Blender on its machine, read the notes for it, started it once
 and built the spaceship in the picture, checking its own renders as it went.
 

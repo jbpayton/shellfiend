@@ -1,51 +1,94 @@
 #!/bin/bash
-# app: one application with a window for each workcell, on a display that has no monitor.
+# app: applications with a window for a workcell, on a display of its own that has no monitor.
 #
 #   app list                  the applications that this machine has notes for
 #   app about <name>          the notes for one application: how to start it, its traps, what "app run" takes
 #   app start <name|command>  start an application from the list, or any command that opens a window
 #   app look [question]       a model that can see answers a question about the display. You get text.
-#   app run <file>            give a file of code to the application that runs, with no new start (see its notes)
+#   app tools [tool]          the tools that the applications that run give you. With a name: all about that tool
+#   app tool <tool> [key=value ...]   use a tool. A value is text unless it is JSON. One JSON object gives all of them
+#   app run <file> [name]     give a file of code to an application that runs, with no new start (see its notes)
+#   app windows               the applications that run, and which one is in front
+#   app switch <name>         bring an application to the front
 #   app screenshot [file]     save a PNG of the display (default: ./screenshot.png)
-#   app windows               the titles of the windows on the display
 #   app click <x> <y>         click at a point of the display; "app click <x> <y> right" uses the right button
 #   app type <text>           type text into the window that has the keyboard
 #   app key <keys>            press keys, e.g. Return, Tab, ctrl+s, shift+a
 #   app scroll <lines>        turn the wheel: a positive number goes down
-#   app status | close
+#   app status
+#   app close [name]          close one application, or all of them and the display
 #
 # The display is 1280 by 800, and a point is "x y" from its top left corner. To find a point, ask: app look "Where
-# is the Save button? Give the point in pixels." When the machine has a GPU, the application draws with it. The user
-# can see the display on the wall of the cockpit, and can click and type there.
+# is the Save button? Give the point in pixels." Each application fills the display, and its dialogs are on top of
+# it. You see the one that is in front. When the machine has a GPU, an application draws with it. The user can see
+# the display on the wall of the cockpit, and can click and type there.
 #
 # The one who makes the image of a machine can add notes for an application: a directory NOTES/<name> with a text
-# file "about", and optional programs "start" (it starts the application) and "run" (it gets a file of code and gives
-# it to the application that runs). Both get the directory of the state of the display in APPLICATION_STATE.
+# file "about", and optional programs: "start" (it starts the application), "run" (it gets a file of code and gives
+# it to the application that runs) and "tools" (a tool server for the application: it speaks MCP on its standard input
+# and output). Each gets a directory for the state of this one application in APPLICATION_STATE.
 set -u
 DIRECTORY="$HOME/.shellfiend"
 STATE="$DIRECTORY/application"
+APPLICATIONS="$STATE/applications"
 WIDTH=1280; HEIGHT=800
 NOTES="${SHELLFIEND_APPLICATION_NOTES:-/usr/local/share/shellfiend/applications}"
+WINDOW_MANAGER=/usr/local/share/shellfiend/window_manager_for_the_display.xml
 mkdir -p "$DIRECTORY"
 
 display_is_up() { [ -f "$STATE/display" ] && [ -f "$STATE/xvfb.pid" ] && kill -0 "$(cat "$STATE/xvfb.pid")" 2>/dev/null; }
 use_display() { export DISPLAY=":$(cat "$STATE/display")" XAUTHORITY="$STATE/xauthority"; }
-application_is_up() { [ -f "$STATE/application.pid" ] && kill -0 "$(cat "$STATE/application.pid")" 2>/dev/null; }
-need_display() {
-  display_is_up || { echo "app: no application runs. Start one with: app start <command>" >&2; exit 1; }
-  application_is_up || { echo "app: the application stopped. The end of its output:" >&2; tail -5 "$STATE/application.log" >&2; echo "Start it again with: app start <command>" >&2; exit 1; }
-  use_display
-}
-# Start the command on the display, with the GPU or with the processor, and say if it still runs after two seconds.
-launch() {
-  if [ "$1" = gpu ]; then shift; (VGL_DISPLAY=egl nohup vglrun "$@" > "$STATE/application.log" 2>&1 & echo $! > "$STATE/application.pid")
-  else shift; (LIBGL_ALWAYS_SOFTWARE=1 nohup "$@" > "$STATE/application.log" 2>&1 & echo $! > "$STATE/application.pid"); fi
-  sleep 2; application_is_up
-}
 has_gpu() { [ -x /usr/bin/vglrun ] && [ -e /dev/nvidiactl ]; }
 
+# Each application that was started has a directory with its name: pid, command, log.
+started() { [ -d "$APPLICATIONS" ] && ls "$APPLICATIONS"; }
+is_up() { [ -f "$APPLICATIONS/$1/pid" ] && kill -0 "$(cat "$APPLICATIONS/$1/pid")" 2>/dev/null; }
+running() { for name in $(started); do is_up "$name" && echo "$name"; done; }
+commands_that_run() { for name in $(running); do cat "$APPLICATIONS/$name/command"; done | paste -sd, | sed 's/,/, /g'; }
+# A process and each process that it started.
+family() { echo "$1"; for child in $(pgrep -P "$1" 2>/dev/null); do family "$child"; done; }
+# The windows that the window manager has, as numbers.
+windows_now() { for id in $(xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -o '0x[0-9a-f]*'); do printf '%d\n' "$id"; done; }
+# The window of an application: one that was not there before the application started, and that no other application has.
+window_of() {
+  local kept="$APPLICATIONS/$1/window" now; now="$(windows_now)"
+  [ -f "$kept" ] && echo "$now" | grep -qx "$(cat "$kept")" && { cat "$kept"; return; }
+  for id in $now; do
+    grep -qx "$id" "$APPLICATIONS/$1/windows_before" "$APPLICATIONS"/*/window 2>/dev/null && continue
+    echo "$id" > "$kept"; echo "$id"; return
+  done
+}
+in_front() { local active; active="$(xdotool getactivewindow 2>/dev/null)"; for name in $(running); do [ -n "$active" ] && [ "$(window_of "$name")" = "$active" ] && { echo "$name"; return; }; done; }
+title_now() { xdotool getactivewindow getwindowname 2>/dev/null || xdotool search --onlyvisible --name . getwindowname 2>/dev/null | head -1; }
+
+# An application has a program of its notes ("run" or "tools"): has run blender
+has() { [ -n "${2:-}" ] && [ -x "$NOTES/$(cat "$APPLICATIONS/$2/notes" 2>/dev/null)/$1" ]; }
+those_with() { for name in $(running); do has "$1" "$name" && echo "$name"; done; }
+# The application that a request is for, in "name": the one that was named, or the one in front, or the only one that can do it.
+choose() {
+  local those; those="$(those_with "$1")"
+  if [ -n "${2:-}" ]; then name="$2"; elif has "$1" "$(in_front)"; then name="$(in_front)"; else name="$those"; fi
+  is_up "$name" 2>/dev/null && has "$1" "$name" || { echo "app: say which application. Those that can do this: $(echo $those)" >&2; exit 1; }
+}
+tools_of() { APPLICATION_STATE="$APPLICATIONS/$1" /usr/local/lib/shellfiend/sf-application-tools "${@:2}" "$NOTES/$(cat "$APPLICATIONS/$1/notes")/tools"; }
+
+# An application that stopped by itself is said one time, at the next command.
+say_what_stopped() {
+  for name in $(started); do
+    is_up "$name" || [ -f "$APPLICATIONS/$name/said" ] && continue
+    touch "$APPLICATIONS/$name/said"
+    { echo "app: the application \"$name\" stopped ($(cat "$APPLICATIONS/$name/command")). The end of its output:"; tail -5 "$APPLICATIONS/$name/log"; } >&2
+  done
+}
+need_display() {
+  display_is_up || { echo "app: no application runs. Start one with: app start <command>" >&2; exit 1; }
+  say_what_stopped
+  [ -n "$(running)" ] || { echo "app: no application runs now. Start one with: app start <command>" >&2; exit 1; }
+  use_display
+}
+
 start_display() {
-  rm -rf "$STATE"; mkdir -m 700 -p "$STATE"
+  rm -rf "$STATE"; mkdir -m 700 -p "$STATE" "$APPLICATIONS"
   # Only this Unix user can connect to the display: the server asks for a key that only this user can read.
   local key; key="$(mcookie)"
   touch "$STATE/xauthority"; chmod 600 "$STATE/xauthority"
@@ -54,12 +97,28 @@ start_display() {
   for _ in $(seq 50); do [ -s "$STATE/display" ] && break; sleep 0.1; done
   [ -s "$STATE/display" ] || { echo "app: the display did not start (see $STATE/xvfb.log)" >&2; exit 1; }
   xauth -f "$STATE/xauthority" add ":$(cat "$STATE/display")" . "$key" 2>/dev/null
+  use_display
+  # A small window manager: each application fills the display, a dialog is on top, and one window has the keyboard.
+  (nohup openbox --config-file "$WINDOW_MANAGER" > "$STATE/window_manager.log" 2>&1 & echo $! > "$STATE/window_manager.pid")
+}
+# Start the command of one application on the display, with the GPU or with the processor, and say if it still runs after two seconds.
+launch() {
+  local name="$1" with="$2"; shift 2
+  if [ "$with" = gpu ]; then (VGL_DISPLAY=egl nohup vglrun "$@" > "$APPLICATIONS/$name/log" 2>&1 & echo $! > "$APPLICATIONS/$name/pid")
+  else (LIBGL_ALWAYS_SOFTWARE=1 nohup "$@" > "$APPLICATIONS/$name/log" 2>&1 & echo $! > "$APPLICATIONS/$name/pid"); fi
+  sleep 2; is_up "$name"
+}
+stop_one() { for pid in $(family "$(cat "$APPLICATIONS/$1/pid" 2>/dev/null)"); do kill "$pid" 2>/dev/null; done; rm -rf "${APPLICATIONS:?}/$1"; }
+close_all() {
+  if [ -d "$STATE" ]; then
+    for name in $(started); do stop_one "$name"; done
+    for file in window_manager.pid xvfb.pid; do [ -f "$STATE/$file" ] && kill "$(cat "$STATE/$file")" 2>/dev/null; done
+    rm -rf "$STATE"
+  fi
 }
 
-# Tell the Demiurge that an application runs, so that the wall and the timeline show it.
-report() { sf call application.report command="$1" title="$2" > /dev/null 2>&1 & }
-
-title_now() { xdotool getactivewindow getwindowname 2>/dev/null || xdotool search --onlyvisible --name . getwindowname 2>/dev/null | head -1; }
+# Tell the Demiurge which applications run, so that the wall and the timeline show them. With "wait", the answer is awaited.
+report() { if [ "${1:-}" = wait ]; then sf call application.report command="$(commands_that_run)" title="$(title_now)" > /dev/null 2>&1; else sf call application.report command="$(commands_that_run)" title="$(title_now)" > /dev/null 2>&1 & fi; }
 # The names of keys as a web page gives them, in the names that the display uses.
 key_name() { case "$1" in Enter) echo Return;; Backspace) echo BackSpace;; ArrowUp) echo Up;; ArrowDown) echo Down;; ArrowLeft) echo Left;; ArrowRight) echo Right;; PageUp) echo Prior;; PageDown) echo Next;; *) echo "$1";; esac; }
 
@@ -67,20 +126,23 @@ command="${1:-}"; [ $# -gt 0 ] && shift
 case "$command" in
   start)
     [ $# -gt 0 ] || { echo "app: give the command of the application: app start <command>" >&2; exit 1; }
-    display_is_up && application_is_up && { echo "app: an application runs already: $(cat "$STATE/command" 2>/dev/null). A workcell has one at a time. Close it first with: app close" >&2; exit 1; }
     display_is_up || start_display
     use_display
-    export APPLICATION_STATE="$STATE"
-    name=""; [ -x "$NOTES/$1/start" ] && { name="$1"; shift; set -- "$NOTES/$name/start" "$@"; }
+    # The name: that of its notes, or the first word of the command. A second one with the same name gets a number.
+    asked="$*"; notes=""; [ -x "$NOTES/$1/start" ] && notes="$1"
+    name="$(basename "$1" | tr -c 'A-Za-z0-9._\n-' _)"; first="$name"; n=2
+    while [ -d "$APPLICATIONS/$name" ]; do is_up "$name" || { stop_one "$name"; break; }; name="$first-$n"; n=$((n + 1)); done
+    mkdir -p "$APPLICATIONS/$name"; echo "$asked" > "$APPLICATIONS/$name/command"; echo "$notes" > "$APPLICATIONS/$name/notes"
+    export APPLICATION_STATE="$APPLICATIONS/$name"
+    windows_now > "$APPLICATIONS/$name/windows_before"
+    [ -n "$notes" ] && { shift; set -- "$NOTES/$notes/start" "$@"; }
     # A GPU that has no memory left stops an application at its start. It then gets one more start, with the processor.
     drawing="the processor"
-    if has_gpu && launch gpu "$@"; then drawing="the GPU"
-    elif ! launch processor "$@"; then echo "app: the application stopped at once:" >&2; tail -5 "$STATE/application.log" >&2; exit 1
+    if has_gpu && launch "$name" gpu "$@"; then drawing="the GPU"
+    elif ! launch "$name" processor "$@"; then echo "app: the application stopped at once:" >&2; tail -5 "$APPLICATIONS/$name/log" >&2; rm -rf "${APPLICATIONS:?}/$name"; exit 1
     elif has_gpu; then drawing="the processor, because it did not start with the GPU"; fi
-    [ -n "$name" ] && { shift; set -- "$name" "$@"; echo "$name" > "$STATE/name"; }
-    echo "$*" > "$STATE/command"
-    report "$*" "$(title_now)"
-    echo "Started: $* (it draws with $drawing). Look at it with: app look$([ -x "$NOTES/$name/run" ] && echo ". Change it while it runs with: app run <file>")"
+    report
+    echo "Started: $asked (it draws with $drawing). Its name here is \"$name\", and it is in front. Look at it with: app look$([ -x "$NOTES/$notes/tools" ] && echo ". It gives you tools, which are the best way to work in it: app tools")$([ -x "$NOTES/$notes/run" ] && echo ". Change it while it runs with: app run <file>")"
     ;;
   list)
     [ "${1:-}" = --names ] && { for about in "$NOTES"/*/about; do [ -f "$about" ] && basename "$(dirname "$about")"; done; exit 0; }
@@ -92,22 +154,39 @@ case "$command" in
     import -silent -window root "$STATE/look.png" || { echo "app: the picture of the display could not be made" >&2; exit 1; }
     sf call picture.look path="$STATE/look.png" question="This is a screenshot, ${WIDTH} by ${HEIGHT} pixels, of an application that I control. ${*:-Describe what is on the screen.}"
     ;;
-  run) need_display; [ -f "${1:-}" ] || { echo "app: app run <file>" >&2; exit 1; }
-    name="$(cat "$STATE/name" 2>/dev/null)"
-    [ -n "$name" ] && [ -x "$NOTES/$name/run" ] || { echo "app: the application that runs has no way to take code. Change it with clicks and keys, or close it and start it again." >&2; exit 1; }
-    APPLICATION_STATE="$STATE" "$NOTES/$name/run" "$(realpath "$1")"
+  run) need_display; [ -f "${1:-}" ] || { echo "app: app run <file> [name]" >&2; exit 1; }
+    [ -n "$(those_with run)" ] || { echo "app: no application that runs has a way to take code. Change it with clicks and keys, or close it and start it again." >&2; exit 1; }
+    choose run "${2:-}"
+    APPLICATION_STATE="$APPLICATIONS/$name" "$NOTES/$(cat "$APPLICATIONS/$name/notes")/run" "$(realpath "$1")"
     ;;
+  tools) need_display
+    [ -n "$(those_with tools)" ] || { echo "No application that runs gives tools. Use app run if its notes have it, or the mouse and the keys."; exit 0; }
+    for name in $(those_with tools); do echo "$name:"; ONLY_THE_TOOL="${1:-}" tools_of "$name" list; done
+    [ $# -ge 1 ] || echo 'All about one tool: app tools <tool>. Use one: app tool <tool> key=value ...'
+    ;;
+  tool) need_display; [ $# -ge 1 ] || { echo "app: app tool <tool> [key=value ...]. See: app tools" >&2; exit 1; }
+    [ -n "$(those_with tools)" ] || { echo "app: no application that runs gives tools" >&2; exit 1; }
+    # "blender.scene_info" names the application. With no name: the one in front, or the only one that gives tools.
+    tool="$1"; shift; named=""; is_up "${tool%%.*}" 2>/dev/null && [ "$tool" != "${tool#*.}" ] && { named="${tool%%.*}"; tool="${tool#*.}"; }
+    choose tools "$named"
+    tools_of "$name" call "$tool" $# "$@"
+    ;;
+  windows) need_display; front="$(in_front)"
+    for name in $(running); do echo "$name: $(xdotool getwindowname "$(window_of "$name")" 2>/dev/null || echo "no window yet")$([ "$name" = "$front" ] && echo "  (in front)")"; done ;;
+  switch) need_display; [ $# -ge 1 ] || { echo "app: app switch <name>. See: app windows" >&2; exit 1; }
+    is_up "$1" || { echo "app: no application \"$1\" runs (those that run: $(echo $(running)))" >&2; exit 1; }
+    window="$(window_of "$1")"; [ -n "$window" ] || { echo "app: \"$1\" has no window yet" >&2; exit 1; }
+    xdotool windowactivate --sync "$window" && report && echo "\"$1\" is in front: $(xdotool getwindowname "$window")" ;;
   frame)
     # For the wall: one line of JSON, with a picture. It does not start a display that is not there.
     [ -d "$STATE" ] || { echo '{"running":false}'; exit 0; }
-    display_is_up && application_is_up || { echo '{"running":false,"stopped":true}'; exit 0; }
+    display_is_up && [ -n "$(running)" ] || { echo '{"running":false,"stopped":true}'; exit 0; }
     use_display
     # The picture goes in through a pipe: it can be too large for an argument.
-    import -silent -window root -quality 60 jpg:- | base64 -w0 | jq -Rc --arg title "$(title_now)" --arg command "$(cat "$STATE/command" 2>/dev/null)" \
-      --argjson width $WIDTH --argjson height $HEIGHT '{running: true, jpeg: ., title: $title, command: $command, width: $width, height: $height}'
+    import -silent -window root -quality 60 jpg:- | base64 -w0 | jq -Rc --arg title "$(title_now)" --arg command "$(commands_that_run)" --arg applications "$(running)" --arg front "$(in_front)" \
+      --argjson width $WIDTH --argjson height $HEIGHT '{running: true, jpeg: ., title: $title, command: $command, applications: ($applications | split("\n")), in_front: $front, width: $width, height: $height}'
     ;;
   screenshot) need_display; file="${1:-screenshot.png}"; import -silent -window root "$file" && echo "Saved $file" ;;
-  windows) need_display; for id in $(xdotool search --onlyvisible --name . 2>/dev/null); do xdotool getwindowname "$id"; done ;;
   click|click_at) need_display; [ $# -ge 2 ] || { echo "app: app click <x> <y>" >&2; exit 1; }
     xdotool mousemove "$1" "$2" click "$([ "${3:-}" = right ] && echo 3 || echo 1)" ;;
   type|keys) need_display; xdotool type --delay 20 -- "$*" ;;
@@ -117,15 +196,21 @@ case "$command" in
     [ "${lines#-}" -gt 20 ] 2>/dev/null && lines=$((lines / 100))
     [ "$lines" -lt 0 ] 2>/dev/null && xdotool click --repeat "$((-lines))" 4 || xdotool click --repeat "${lines:-1}" 5 ;;
   status)
-    if display_is_up && application_is_up; then use_display; echo "An application runs: $(cat "$STATE/command" 2>/dev/null). Window: $(title_now)"
-    elif [ -d "$STATE" ]; then echo "The application stopped: $(cat "$STATE/command" 2>/dev/null). The end of its output:"; tail -5 "$STATE/application.log" 2>/dev/null
-    else echo "No application runs."; fi ;;
+    display_is_up && use_display
+    [ -n "$(started)" ] || { echo "No application runs."; exit 0; }
+    front="$(in_front)"
+    for name in $(started); do
+      if is_up "$name"; then echo "\"$name\" runs: $(cat "$APPLICATIONS/$name/command")$([ "$name" = "$front" ] && echo ". It is in front: $(title_now)")"
+      else echo "\"$name\" stopped: $(cat "$APPLICATIONS/$name/command"). The end of its output:"; tail -5 "$APPLICATIONS/$name/log" 2>/dev/null; fi
+    done ;;
   close)
-    if [ -d "$STATE" ]; then
-      for file in application.pid xvfb.pid; do [ -f "$STATE/$file" ] && kill "$(cat "$STATE/$file")" 2>/dev/null; done
-      rm -rf "$STATE"
-    fi
-    sf call application.report command="" title="" > /dev/null 2>&1
-    echo "Closed." ;;
-  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$command" ] || [ "$command" = help ] || exit 1 ;;
+    if [ $# -ge 1 ] && [ -d "$APPLICATIONS/$1" ]; then stop_one "$1"; said="Closed \"$1\"."
+    elif [ $# -ge 1 ]; then echo "app: there is no application \"$1\" (those that run: $(echo $(running)))" >&2; exit 1
+    else said="Closed."; fi
+    # With no application left, the display goes too.
+    [ -n "$(running)" ] && [ $# -ge 1 ] || close_all
+    display_is_up && use_display
+    report wait
+    echo "$said" ;;
+  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$command" ] || [ "$command" = help ] || exit 1 ;;
 esac

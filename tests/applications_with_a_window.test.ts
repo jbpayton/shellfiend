@@ -88,11 +88,9 @@ test("the agent starts a program with a window, clicks in it and types in it", {
   assert.deepEqual(await applicationFrame(keeper), { running: false }, "looking at the wall does not start a display");
   const started = await cellShell(keeper, "app start python3 gauge.py && sleep 1 && app windows", { timeout_ms: 60_000 });
   assert.match(started.output, /Started: python3 gauge\.py \(it draws with the processor\)/);
-  assert.match(started.output, /Tide gauge/);
+  assert.match(started.output, /python3: Tide gauge  \(in front\)/);
   const used = await cellShell(keeper, "app click 300 100 && app click 300 225 && app type Lisbon && app key Enter && sleep 0.5 && cat done.txt");
   assert.equal(used.output.trim(), "horn\ntyped Lisbon");
-  const second = await cellShell(keeper, "app start python3 gauge.py 2>&1");
-  assert.match(second.output, /an application runs already: python3 gauge\.py\. A workcell has one at a time/);
 });
 
 test("the user sees the same window on the wall and can use it", { timeout: 120_000 }, async () => {
@@ -108,8 +106,32 @@ test("the user sees the same window on the wall and can use it", { timeout: 120_
   await applicationCommand(keeper, "click_at", [300, 100]);
   await wait(400);
   assert.match((await cellShell(keeper, "cat done.txt")).output, /horn\ntyped Lisbon\nhorn/);
+  assert.deepEqual([frame.applications, frame.in_front], [["python3"], "python3"]);
   assert.ok(eventsFor({ cell_id: keeper.id, type_prefix: "application.user_action", limit: 5 }).length >= 1, "what the user did is in the timeline");
   await assert.rejects(applicationCommand(keeper, "start", ["xterm"]), /the wall cannot send "start"/);
+});
+
+test("a workcell runs several applications: each fills the display, and one is in front", { timeout: 120_000 }, async () => {
+  // A second program, with a title of its own. Its button writes a different word.
+  await cellShell(keeper, `sed 's/Tide gauge/Signal lamp/; s/"horn"/"lamp"/' gauge.py > lamp.py`);
+  const started = await cellShell(keeper, "app start python3 lamp.py && sleep 1 && app windows", { timeout_ms: 60_000 });
+  assert.match(started.output, /Its name here is "python3-2", and it is in front\./);
+  assert.match(started.output, /python3: Tide gauge\npython3-2: Signal lamp  \(in front\)/);
+  const frame = await applicationFrame(keeper);
+  assert.deepEqual([frame.applications, frame.in_front, frame.title], [["python3", "python3-2"], "python3-2", "Signal lamp"]);
+  assert.equal(frame.command, "python3 gauge.py, python3 lamp.py");
+  // A click goes to the one in front, at the same point as before: each fills the display from its top left corner.
+  assert.equal((await cellShell(keeper, "app click 300 100 && sleep 0.3 && tail -1 done.txt")).output.trim(), "lamp");
+  const back = await cellShell(keeper, "app switch python3 && app click 300 100 && sleep 0.3 && tail -1 done.txt && app switch lantern 2>&1");
+  assert.match(back.output, /"python3" is in front: Tide gauge\nhorn\napp: no application "lantern" runs \(those that run: python3 python3-2\)/);
+  // The user brings one to the front from the wall.
+  assert.match(await applicationCommand(keeper, "switch", ["python3-2"]), /"python3-2" is in front: Signal lamp/);
+  assert.equal((await applicationFrame(keeper)).in_front, "python3-2");
+  // One is closed, and the other runs on.
+  const closed = await cellShell(keeper, "app close python3-2 && app windows && app status");
+  assert.match(closed.output, /Closed "python3-2"\.\npython3: Tide gauge  \(in front\)\n"python3" runs: python3 gauge\.py\. It is in front: Tide gauge/);
+  await wait(500);
+  assert.equal(cells.get(keeper.id)!.application?.command, "python3 gauge.py");
 });
 
 test("a look gives the picture of the display to a model, in one step", { timeout: 60_000 }, async () => {
@@ -124,14 +146,15 @@ test("each workcell on a machine has its own display", { timeout: 60_000 }, asyn
   assert.deepEqual(await applicationFrame(neighbour), { running: false });
   assert.match((await cellShell(neighbour, "app click 300 100 2>&1")).output, /no application runs/);
   assert.match((await cellShell(neighbour, `ls /home/${keeper.unix_user}/.shellfiend/ 2>&1`)).output, /Permission denied/);
-  assert.equal((await cellShell(keeper, "grep -c horn done.txt")).output.trim(), "2", "the click of the neighbour went nowhere");
+  assert.equal((await cellShell(keeper, "grep -c horn done.txt")).output.trim(), "3", "the click of the neighbour went nowhere");
 });
 
 test("an application that stops by itself is not shown as running", { timeout: 60_000 }, async () => {
-  await cellShell(keeper, "kill $(cat ~/.shellfiend/application/application.pid); sleep 0.5");
-  const told = await cellShell(keeper, "app click 300 100 2>&1; app status");
-  assert.match(told.output, /app: the application stopped\./);
-  assert.match(told.output, /The application stopped: python3 gauge\.py/);
+  await cellShell(keeper, "kill $(cat ~/.shellfiend/application/applications/python3/pid); sleep 0.5");
+  const told = await cellShell(keeper, "app click 300 100 2>&1; app click 300 100 2>&1; app status");
+  assert.equal(told.output.match(/app: the application "python3" stopped \(python3 gauge\.py\)\. The end of its output:/g)?.length, 1, "it is said one time");
+  assert.match(told.output, /app: no application runs now\./);
+  assert.match(told.output, /"python3" stopped: python3 gauge\.py/);
   assert.deepEqual(await applicationFrame(keeper), { running: false });
   assert.equal(cells.get(keeper.id)!.application, null);
   assert.equal(eventsFor({ cell_id: keeper.id, type_prefix: "application.stopped", limit: 5 }).length, 1);
@@ -142,9 +165,9 @@ test("an image can carry notes for an application: how to start it and how to ch
   const listed = await cellShell(keeper, `${NOTES} app list && ${NOTES} app list --names && ${NOTES} app about gauge && app list`);
   assert.match(listed.output, /^gauge: A tide gauge with a horn\.\nRead the notes of one before you start it: app about <name>\ngauge\nA tide gauge with a horn\.\nStart: app start gauge\nThis machine has no notes for an application/);
   const started = await cellShell(keeper, `${NOTES} app start gauge && sleep 1 && app windows`, { timeout_ms: 60_000 });
-  assert.match(started.output, /Started: gauge \(it draws with the processor\)\. Look at it with: app look\. Change it while it runs with: app run <file>\nTide gauge/);
+  assert.match(started.output, /Started: gauge \(it draws with the processor\)\. Its name here is "gauge", and it is in front\. Look at it with: app look\. Change it while it runs with: app run <file>\ngauge: Tide gauge  \(in front\)/);
   const changed = await cellShell(keeper, `echo "High tide 14:20" > title.txt && ${NOTES} app run title.txt && app windows`);
-  assert.match(changed.output, /The gauge took it\.\nHigh tide 14:20/);
+  assert.match(changed.output, /The gauge took it\.\ngauge: High tide 14:20/);
   assert.equal((await applicationFrame(keeper)).title, "High tide 14:20", "the wall shows the change, and the program did not start again");
   await wait(600);
   assert.equal(cells.get(keeper.id)!.application?.command, "gauge");
@@ -152,7 +175,49 @@ test("an image can carry notes for an application: how to start it and how to ch
   assert.equal(cells.get(keeper.id)!.application, null);
   // A program with no notes cannot take code.
   const plain = await cellShell(keeper, "app start python3 gauge.py > /dev/null && app run title.txt 2>&1; app close");
-  assert.match(plain.output, /the application that runs has no way to take code/);
+  assert.match(plain.output, /no application that runs has a way to take code/);
+});
+
+// A tool server as the notes of an image would carry it: it speaks MCP on its standard input and output.
+const TOOL_SERVER = `#!/usr/bin/env python3
+import json, os, sys
+TOOLS = [
+  {"name": "set_title", "description": "Give the window of the gauge a new title.", "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "description": "the new title"}, "times": {"type": "integer"}}, "required": ["text"]}},
+  {"name": "chart", "description": "A picture of the tide of today.", "inputSchema": {"type": "object", "properties": {}}},
+]
+for line in sys.stdin:
+    asked = json.loads(line)
+    if "id" not in asked: continue
+    if asked["method"] == "initialize": result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "gauge", "version": "1"}}
+    elif asked["method"] == "tools/list": result = {"tools": TOOLS}
+    else:
+        name, given = asked["params"]["name"], asked["params"]["arguments"]
+        if name == "set_title":
+            os.makedirs(os.environ["APPLICATION_STATE"] + "/code", exist_ok=True)
+            open(os.environ["APPLICATION_STATE"] + "/code/title.txt", "w").write(given["text"])
+            result = {"content": [{"type": "text", "text": "The title is set. times is " + type(given.get("times")).__name__ + "."}]}
+        elif name == "chart": result = {"content": [{"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}]}
+        else: result = {"content": [{"type": "text", "text": "Unknown tool: " + name}], "isError": True}
+    print(json.dumps({"jsonrpc": "2.0", "id": asked["id"], "result": result}), flush=True)
+`;
+
+test("an application can give the agent tools: a tool server from its notes, used with one command", { timeout: 120_000 }, async () => {
+  assert.match((await cellShell(keeper, `${NOTES} app start gauge > /dev/null && ${NOTES} app tools`, { timeout_ms: 60_000 })).output, /No application that runs gives tools/);
+  await cellShell(keeper, `cat > ~/notes/gauge/tools <<'SERVER'\n${TOOL_SERVER}SERVER\nchmod 755 ~/notes/gauge/tools`);
+  const listed = await cellShell(keeper, `${NOTES} app tools && ${NOTES} app tools set_title`);
+  assert.match(listed.output, /gauge:\n  set_title: Give the window of the gauge a new title\.\n  chart: A picture of the tide of today\.\nAll about one tool: app tools <tool>/);
+  assert.match(listed.output, /gauge:\n  set_title: Give the window of the gauge a new title\.\n      text \(string\): the new title\n      times\? \(integer\)\n$/);
+  // The tool acts on the application that runs, and a value is text unless it is JSON.
+  const used = await cellShell(keeper, `${NOTES} app tool set_title text="Spring tide" times=3 && sleep 0.4 && app windows`);
+  assert.match(used.output, /The title is set\. times is int\.\ngauge: Spring tide  \(in front\)/);
+  const named = await cellShell(keeper, `${NOTES} app tool gauge.set_title '{"text": "Neap tide"}' && sleep 0.4 && app windows`);
+  assert.match(named.output, /times is NoneType\.\ngauge: Neap tide/);
+  // A picture from a tool is saved as a file, because the agent cannot see it in its conversation.
+  const picture = await cellShell(keeper, `${NOTES} app tool chart && file chart_1.png`);
+  assert.match(picture.output, /\[The tool gave a picture\. It is saved as \S+\/chart_1\.png\. To know what is in it: sf call picture\.look path=chart_1\.png/);
+  assert.match(picture.output, /chart_1\.png: PNG image data, 1 x 1/);
+  const wrong = await cellShell(keeper, `${NOTES} app tool no_such_tool; echo "exit $?"; ${NOTES} app tool set_title text 2>&1; app close`);
+  assert.match(wrong.output, /Unknown tool: no_such_tool\nexit 1\napp: "text" is not key=value/);
 });
 
 test("a machine gets a GPU only when Docker can give one", { timeout: 180_000 }, async (t) => {

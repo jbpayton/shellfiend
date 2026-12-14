@@ -66,6 +66,10 @@ workcell, its network goes through the proxy, and only that Unix user can connec
 no part of it on your computer: it takes a picture from the machine and gives the machine your clicks and keys. Your
 clicks go to an application only after you push "Drive" on its tile.
 
+An application can bring a tool server of its own (MCP), which comes with the image of the machine. It runs inside
+the machine as the Unix user of the workcell, and it can do nothing there that the shell of the agent cannot. It is
+not the same as an MCP server that you add in the cockpit: that one runs as you, outside each machine.
+
 ## The one way out
 
 Everything that leaves a machine goes through the proxy. The proxy has no rules. For each request it asks the

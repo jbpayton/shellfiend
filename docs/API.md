@@ -49,7 +49,7 @@ address given in `GET /other-devices`.
 | `GET /cells/:id/diff` | `diff`, `stat`, `files`, `commits`, `truncated`. With `?summary=1` the patch text is left out |
 | `GET /cells/:id/transcript` | what the model was sent and what it answered, as messages |
 | `GET /cells/:id/browser` | `{running: false}`, or `{running: true, jpeg, url, title, width, height}`: the page as the workcell's browser shows it now |
-| `GET /cells/:id/application` | `{running: false}`, or `{running: true, jpeg, title, command, width, height}`: the display of the application with a window that the workcell runs |
+| `GET /cells/:id/application` | `{running: false}`, or `{running: true, jpeg, title, command, applications, in_front, width, height}`: the display of the workcell, with the names of the applications that run on it and the one that is in front |
 | `GET /memory?scope=&limit=` | `scopes` (each with `in_words` and a note count), `notes` (of one scope, or of all), `history` (changes, newest first: commit, time, author, workcell, the notes changed) |
 | `GET /memory/changes/:commit` | one change with its patch |
 | `GET /extensions/:id` | an extension with its files (`source`) and the name of the workcell that wrote it (`submitted_by`) |
@@ -157,7 +157,7 @@ The rest are the broker's own records, changed directly and written to the event
 | `POST /machines` | `{name, network, cells_have_root?, limits?, image?, gpu?}` | an empty machine. `image` is a Docker image made from the standard one. `gpu: true` gives it the GPUs of this computer, and is refused when Docker cannot give one |
 | `POST /machines/:id/private-destinations` | `{private_allow: [{host, port}]}` | what on this computer or the local network the machine may reach. Recorded as widening access |
 | `DELETE /machines/:id` | | kills its workcells and destroys it. Refused for a machine that runs an installed extension |
-| `POST /cells/:id/application` | `{command, args}` | the user acting in the application with a window of a workcell: `click_at`, `keys`, `press`, `scroll`, `close` |
+| `POST /cells/:id/application` | `{command, args}` | the user acting on the display of a workcell: `click_at`, `keys`, `press`, `scroll`, `switch` (a name: bring that application to the front), `close` (all, or the one that is named) |
 | `POST /cells/:id/browser` | `{command, args}` | the user acting in a workcell's browser: `open`, `click_at`, `keys`, `press`, `scroll`, `back`, `close` |
 | `POST /credentials` | `{name, hosts, secret, description?, gates?, rules?}` | stores or changes a credential. `secret` may be left out when changing. The answer never contains it |
 | `DELETE /credentials/:name` | | removes it and takes it from every workcell that had it |

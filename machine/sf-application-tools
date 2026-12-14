@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""The tools of an application: a small client for a tool server (MCP) that the notes of an application give.
+
+The "app" command uses this file. The server is a program that speaks MCP on its standard input and output. It runs
+in the machine, as the Unix user of the workcell, for the time of one request: it is started, asked, and stopped.
+So there is no connection to keep, and nothing to put right when the application starts again.
+
+  sf-application-tools list <server command...>
+  sf-application-tools call <tool> <how many arguments> <key=value ...> <server command...>
+"""
+import base64
+import json
+import os
+import subprocess
+import sys
+import threading
+
+SECONDS_FOR_A_CALL = 600
+
+
+class Server:
+    def __init__(self, command):
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        self.errors = []
+        threading.Thread(target=lambda: self.errors.extend(self.process.stderr), daemon=True).start()
+        self.next_id = 0
+        self.ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "shellfiend-app", "version": "1"}})
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def send(self, message):
+        self.process.stdin.write(json.dumps(message) + "\n")
+        self.process.stdin.flush()
+
+    def ask(self, method, params):
+        self.next_id += 1
+        self.send({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params})
+        timer = threading.Timer(SECONDS_FOR_A_CALL, self.process.kill)
+        timer.start()
+        try:
+            for line in self.process.stdout:
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue  # a server that writes other lines to its output: they are not for us
+                if message.get("id") == self.next_id and "method" not in message:
+                    if "error" in message:
+                        raise SystemExit(f"app: the tool server refused {method}: {message['error'].get('message', message['error'])}")
+                    return message.get("result", {})
+                if "method" in message and "id" in message:  # the server asks the client for something: this client gives nothing
+                    self.send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "this client does not do that"}})
+        finally:
+            timer.cancel()
+        raise SystemExit("app: the tool server stopped with no answer. The end of what it said:\n" + "".join(self.errors[-8:]).strip())
+
+    def close(self):
+        try:
+            self.process.stdin.close()
+            self.process.wait(timeout=3)
+        except Exception:
+            self.process.kill()
+
+
+def in_words(schema):
+    """The arguments of a tool, one for each line."""
+    properties, needed = (schema or {}).get("properties", {}), (schema or {}).get("required", [])
+    lines = []
+    for name, about in properties.items():
+        kind = about.get("type") or "/".join(str(one.get("type", "")) for one in about.get("anyOf", []) if one.get("type") != "null")
+        what = " ".join(str(about.get("description", "")).split())
+        lines.append(f"      {name}{'' if name in needed else '?'} ({kind}){': ' + what if what else ''}")
+    return lines
+
+
+def show_tools(tools, only=None):
+    for tool in tools:
+        if only and tool["name"] != only:
+            continue
+        about = str(tool.get("description", "")).strip()
+        # The list has the first line of each. One tool, when asked for by name, has all of it.
+        print(f"  {tool['name']}: {about if only else (about.splitlines() or [''])[0][:200]}")
+        if only:
+            print("\n".join(in_words(tool.get("inputSchema"))))
+    if only and not any(tool["name"] == only for tool in tools):
+        raise SystemExit(f"app: there is no tool \"{only}\". The tools: {', '.join(tool['name'] for tool in tools)}")
+
+
+def show_result(result, tool):
+    """Text is printed. A picture is saved as a file in this directory, because an agent cannot see it in its conversation."""
+    pictures = 0
+    for part in result.get("content", []):
+        if part.get("type") == "text":
+            print(part.get("text", ""))
+        elif part.get("type") == "image":
+            pictures += 1
+            ending = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}.get(part.get("mimeType", ""), "png")
+            name = f"{tool}_{pictures}.{ending}"
+            with open(name, "wb") as out:
+                out.write(base64.b64decode(part.get("data", "")))
+            print(f'[The tool gave a picture. It is saved as {os.path.abspath(name)}. To know what is in it: sf call picture.look path={name} question="..."]')
+        else:
+            print(json.dumps(part))
+    if not result.get("content") and "structuredContent" in result:
+        print(json.dumps(result["structuredContent"], indent=2))
+    return 1 if result.get("isError") else 0
+
+
+def arguments_from(words):
+    """key=value for each, where a value is text unless it is JSON. Or one JSON object for all of them."""
+    if len(words) == 1 and words[0].lstrip().startswith("{"):
+        return json.loads(words[0])
+    given = {}
+    for word in words:
+        key, sign, value = word.partition("=")
+        if not sign:
+            raise SystemExit(f'app: "{word}" is not key=value')
+        try:
+            given[key] = json.loads(value)
+        except ValueError:
+            given[key] = value
+    return given
+
+
+def all_tools(server):
+    tools, cursor = [], None
+    while True:
+        page = server.ask("tools/list", {"cursor": cursor} if cursor else {})
+        tools += page.get("tools", [])
+        cursor = page.get("nextCursor")
+        if not cursor:
+            return tools
+
+
+def main():
+    what, rest = sys.argv[1], sys.argv[2:]
+    if what == "list":
+        only = os.environ.get("ONLY_THE_TOOL") or None
+        server = Server(rest)
+        try:
+            show_tools(all_tools(server), only)
+        finally:
+            server.close()
+        return 0
+    tool, count = rest[0], int(rest[1])
+    given, command = arguments_from(rest[2:2 + count]), rest[2 + count:]
+    server = Server(command)
+    try:
+        return show_result(server.ask("tools/call", {"name": tool, "arguments": given}), tool)
+    finally:
+        server.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
