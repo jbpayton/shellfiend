@@ -1223,7 +1223,9 @@ the user sees the same window on the application wall and can click and type in 
   (`machine/install_gpu_drawing_for_machines.sh`). Without them the request is refused with words that say so. In
   such a machine the application draws with the GPU through VirtualGL, and with the processor when it did not start
   with the GPU. Without a GPU each application draws with the processor.
-- **The wall** shows a still picture that it reads again while the agent works or the user drives. Clicks and keys
+- **The wall** shows a still picture that it reads again while the agent works or the user drives. When an agent
+  runs more than one application, its tile has their names, and a push on a name brings that one to the front. That
+  needs no "Drive", because it sends nothing to an application. Clicks and keys
   of the user go to the application only after "Drive", for one tile at a time, and the timeline records each as the
   user's (`application.user_action`).
 

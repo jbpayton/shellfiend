@@ -124,6 +124,7 @@ function Tile({ cell, kind, machine, driving, onDrive }: { cell: Cell; kind: Kin
   const trust = !isBrowser ? { tone: "", label: "application", says: "An application with a window. It runs in the machine of this workcell." }
     : frame?.running || cell.browser ? trustOf(url) : { tone: "", label: "no browser", says: "This agent has no browser open." };
   const showing = frame?.running && frame.jpeg;
+  const several = (frame?.applications?.length ?? 0) > 1 ? frame!.applications! : [];
   return (
     <article ref={box} className={`tile ${driving ? "driving" : ""} trust-${trust.tone || "none"}`}>
       <div className="tile-head">
@@ -139,11 +140,15 @@ function Tile({ cell, kind, machine, driving, onDrive }: { cell: Cell; kind: Kin
         <span className={`chip ${trust.tone}`}>{trust.label}</span>
         <span className="tile-labels"><Credentials names={cell.credentials} />{machine ? <Profile profile={machine.network.profile} /> : <span className="dim">machine gone</span>}</span>
       </div>
-      {!isBrowser && driving && (
+      {!isBrowser && (driving || several.length > 0) && (
         <div className="tile-address">
+          {/* With more than one application, each fills the display. A name brings that one to the front. */}
+          {several.length > 0 && <div className="segmented" title="The applications that this agent runs. Push a name to bring that application to the front.">
+            {several.map((name) => <button type="button" key={name} className={name === frame?.in_front ? "on" : ""} onClick={() => send("switch", [name], "bringing to the front")}>{name}</button>)}
+          </div>}
           <span className="grow" />
-          <Button small icon="refresh" onClick={() => void read()} title="Look again" />
-          <Sure small icon="x" sure="Close the application" onConfirm={() => { onDrive(false); send("close", [], "closing"); }} title="Close the application of this agent" />
+          {driving && <Button small icon="refresh" onClick={() => void read()} title="Look again" />}
+          {driving && <Sure small icon="x" sure="Close the applications" onConfirm={() => { onDrive(false); send("close", [], "closing"); }} title="Close the applications of this agent, and its display" />}
         </div>
       )}
       {isBrowser && (driving || !showing) && reachable && (

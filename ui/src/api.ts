@@ -300,7 +300,7 @@ export type ApplyResult = { ok: true; signal: Signal; did: string; result: unkno
 export interface ReportOfSteps { done: string[]; not_done: { what: string; why: string }[]; says: string }
 export interface BrowserFrame { running: boolean; url?: string; title?: string; jpeg?: string; width: number; height: number }
 /** A picture of the application with a window that a workcell runs. */
-export interface ApplicationFrame { running: boolean; command?: string; title?: string; jpeg?: string; width?: number; height?: number }
+export interface ApplicationFrame { running: boolean; /** The names of the applications that run, and the one that is in front. */ applications?: string[]; in_front?: string; command?: string; title?: string; jpeg?: string; width?: number; height?: number }
 export interface TranscriptEntry {
   n?: number; role: "system" | "user" | "assistant" | "tool"; content: string | null; at?: string; tool_call_id?: string;
   tool_calls?: { id: string; name: string; arguments: Record<string, any> }[];
