@@ -1293,7 +1293,10 @@ PhotoCraft). The recipes of the user are in the data folder, in `applications`.
   resumed after that: it shows as failed, and the user tells it to continue. When the build fails, the machine
   starts again as it was. The image of one machine goes when the machine is removed. For an application with no
   recipe and a machine named, the setup agent works first, and the machine gets the application after the user
-  allowed the recipe. The approval says that the machine starts again.
+  allowed the recipe. The approval says that the machine starts again. The page of a machine and the Spawn page,
+  when a machine that runs is chosen there, have "Add an application": the applications that the machine does not
+  have, a box for one with no recipe, and a line that says what the restart means for this machine, with the names
+  of the agents that stop. "Install and restart" is the confirmation.
 - **The Demiurge knows this from the signals.** Its instructions have no paragraph about applications. What a
   signal does, and what each argument means, is in the description of the signal, and the state lists the machines
   with their applications and the applications that a machine can get.

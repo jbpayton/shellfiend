@@ -204,6 +204,9 @@ to change it while it runs. The agent reads those notes before it starts the pro
 with recipes. You name programs when you start agents, on the Spawn page or in a sentence to the Demiurge, and the
 first machine with a program takes a minute or so to put together while the next ones start at once.
 
+A machine that is already running gets a program too. Its page has "Add an application", which lists what it does
+not have yet and tells you which agents will stop for the restart before you push the button.
+
 A program with no recipe is one sentence away. Say "install TextureCraft on the 3d modelling machine", and a setup
 agent gets a throwaway machine with the web, finds the release, installs it, starts it, looks at its window and
 writes the recipe. You get one card with the whole install script, because that script will run as root. When you

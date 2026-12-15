@@ -6,6 +6,7 @@ import { go, say, set, toast, useStore } from "../store.ts";
 import { Button, Empty, Field, Icon, PROFILE_LABEL, Panel, Tags, shortPath } from "../bits.tsx";
 import { GateSelect } from "./Workcell.tsx";
 import { PlanView } from "./Plan.tsx";
+import { AddAnApplication } from "./AddAnApplication.tsx";
 
 interface Draft {
   useRepo: boolean; /** The paths of the other repositories that each workcell gets. */ moreRepos: string[]; count: number; each: boolean; goal: string; goals: string[];
@@ -333,7 +334,7 @@ export function SpawnView() {
                 </select>
               </Field>
               {existing
-                ? <Field label="Applications"><span className="dim">{!existing.applications ? "This machine has no desktop." : existing.applications.length ? `This machine has ${existing.applications.join(", ")}.` : "This machine has a desktop, with no application installed."}</span></Field>
+                ? <Field label="Applications"><span className="dim">{!existing.applications ? "This machine has no desktop." : existing.applications.length ? `This machine has ${existing.applications.join(", ")}.` : "This machine has a desktop, with no application installed."}</span><AddAnApplication machine={existing} cells={snapshot?.cells ?? []} /></Field>
                 : <div className="field">
                     <span className="field-label">Applications</span>
                     {recipes.map((recipe) => (

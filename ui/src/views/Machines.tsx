@@ -6,6 +6,7 @@ import { get, post, remove } from "../api.ts";
 import { attempt, go, useStore } from "../store.ts";
 import { Button, Empty, Facts, Icon, Panel, Profile, Seal, StateMark, Sure, ago, bytes, dayAndClock, legsOfCell } from "../bits.tsx";
 import { NetworkPanel } from "./Workcell.tsx";
+import { AddAnApplication } from "./AddAnApplication.tsx";
 
 interface Stats { cpu_percent: number; memory_mb: number; pids: number; by_user: Record<string, { cpu: number; memory_mb: number; processes: number }> }
 
@@ -131,7 +132,7 @@ function Detail({ machine, snapshot }: { machine: Machine; snapshot: Snapshot })
             ["Address", <span className="mono">{machine.address} <span className="faint">in {machine.subnet}</span></span>],
             ["Limits", <span className="mono">{machine.limits.cpus} cores · {machine.limits.memory_gb} GB · {machine.limits.pids} processes</span>],
             ["Desktop", machine.applications ? "Each workcell has a desktop of its own, where its applications show" : <span className="dim">The image of this machine has no desktop</span>],
-            ...(machine.applications ? [["Applications", machine.applications.length ? <span className="mono">{machine.applications.join(", ")}</span> : <span className="dim">None is installed. An agent can start any command that opens a window.</span>] as [string, React.ReactNode]] : []),
+            ...(machine.applications ? [["Applications", <div>{machine.applications.length ? <span className="mono">{machine.applications.join(", ")}</span> : <span className="dim">None is installed. An agent can start any command that opens a window.</span>}<div style={{ marginTop: 6 }}><AddAnApplication machine={machine} cells={cells} /></div></div>] as [string, React.ReactNode]] : []),
             ...(machine.gpu ? [["Graphics", "The machine has the graphics processor of this computer"] as [string, React.ReactNode]] : []),
             ["Root", machine.cells_have_root ? "Workcells can become root inside the container" : "Workcells are ordinary users"],
             ["Made", <span title={machine.created_at}>{dayAndClock(machine.created_at)} <span className="faint">· {ago(machine.created_at)}</span></span>],

@@ -103,7 +103,9 @@ Early software. No loud voice on this page, because this part has to be exact:
   local model: a machine got mtPaint in 11 seconds while its agent was in the middle of a job, and the agent
   continued. The user then installed TextureCraft, which had no recipe, on a machine with Blender by one sentence: a
   setup agent wrote the recipe, the machine got the application, and the machine of the setup agent went away. No
-  test covers that whole path with a setup agent, and no test covers an agent that continues.
+  test covers that whole path with a setup agent, and no test covers an agent that continues. The page of a
+  machine and the Spawn page have "Add an application" for a machine that runs. Tried on the development instance
+  in a test browser, and through its route with a trial machine.
 - The Machines page says which machines have a desktop and which applications are installed, the wall has one group
   for each machine, and the Demiurge can say what an agent has open and look at its desktop. Tried on the
   development instance with a local model. No test covers the look of the Demiurge at a desktop.
