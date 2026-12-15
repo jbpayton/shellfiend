@@ -14,7 +14,7 @@ export interface ConsoleEntry {
   heard: string;
   /** The pictures that the user gave with the sentence. `url` shows one in this browser. */
   pictures?: { id: string; name: string; url?: string }[];
-  status: "compiling" | "proposed" | "applied" | "dismissed" | "failed" | "earlier";
+  status: "compiling" | "proposed" | "applying" | "applied" | "dismissed" | "failed" | "earlier";
   proposals: Proposal[];
   /** Which proposals the user has ticked to apply. */
   chosen: boolean[];
@@ -577,7 +577,9 @@ export async function confirm(id: number): Promise<void> {
   const found = state.console.find((e) => e.id === id);
   if (!found) return;
   const signals = found.proposals.filter((p, i) => found.chosen[i] && !p.error).map((p) => p.signal);
-  if (!signals.length) return;
+  if (!signals.length || found.status !== "proposed") return;
+  // From here a second click or a second "yes" does nothing: a step that takes time must not be done two times.
+  patch(id, { status: "applying" });
   try {
     const { results, report, follow_up } = await post<{ results: ApplyResult[]; report?: ReportOfSteps; follow_up?: Compiled }>("/api/signals/apply", { signals, source: found.source === "control" ? "button" : found.source, turn: found.turn });
     patch(id, { status: "applied", results, report });

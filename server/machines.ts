@@ -1,6 +1,7 @@
 // Machines and the workcells on them.
 // A machine is one container on its own private network whose only neighbour is the boundary proxy.
 // A workcell is a Unix user on a machine with its own clone of the repository.
+import { imageWith, recipesFor } from "./applications_installed_on_a_machine.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
@@ -22,6 +23,9 @@ export const MACHINE_IMAGE = process.env.SHELLFIEND_MACHINE_IMAGE || "shellfiend
 const NAME_PREFIX = process.env.SHELLFIEND_NAME_PREFIX || "sf";
 const CA_PATH = "/usr/local/share/ca-certificates/shellfiend.crt";
 const CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
+
+/** The name of an image that was made from one machine as it was, with an application added. */
+export const IMAGE_OF_ONE_MACHINE = "shellfiend-machine-as-it-was";
 
 export function defaultNetwork(profile: NetworkShape["profile"] = "public_web_via_proxy"): NetworkShape {
   return {
@@ -60,10 +64,16 @@ export interface MachineRequest {
   runtime?: string;
   /** Let the machine use the GPUs of this computer. This needs the NVIDIA Container Toolkit: Docker then has the device "nvidia.com/gpu". */
   gpu?: boolean;
+  /** Applications to install: the names of recipes. The machine starts from an image that has them, and it gets a GPU when one of them uses one and this computer can give one. */
+  applications?: string[];
 }
 
 export async function createMachine(request: MachineRequest = {}): Promise<Machine> {
   await ensureProxy();
+  const toInstall = recipesFor(request.applications);
+  // The image is built before the machine is in the list: a build can take minutes, and it can fail.
+  const image = await imageWith(request.image || MACHINE_IMAGE, toInstall);
+  const gpu = request.gpu ?? (toInstall.some((recipe) => recipe.uses_a_gpu) && await dockerCanGiveAGpu());
   const id = newId("m");
   const { subnet } = await freeSubnet();
   const base = defaultNetwork(request.network?.profile);
@@ -75,7 +85,7 @@ export async function createMachine(request: MachineRequest = {}): Promise<Machi
   let name = wanted || nameForAMachine(taken);
   for (let n = 2; taken.has(name); n++) name = `${wanted}-${n}`;
   const machine: Machine = {
-    id, name, image: request.image || MACHINE_IMAGE,
+    id, name, image,
     container: `${NAME_PREFIX}-machine-${id.slice(2)}`, network_name: `${NAME_PREFIX}-net-${id.slice(2)}`, subnet, address: "",
     network: { ...base, ...request.network, gates: { ...base.gates, ...request.network?.gates } },
     cells_have_root: request.cells_have_root ?? true,
@@ -84,7 +94,7 @@ export async function createMachine(request: MachineRequest = {}): Promise<Machi
   };
   const runtime = request.runtime ?? get<{ value: { runtime: string } | null }>("setting", "machine_runtime")?.value?.runtime ?? "";
   if (runtime) machine.runtime = runtime;
-  if (request.gpu) {
+  if (gpu) {
     if (!(await dockerCanGiveAGpu())) throw new Error("This computer is not set up to give a GPU to a machine. It needs an NVIDIA GPU and the NVIDIA Container Toolkit: run machine/install_gpu_drawing_for_machines.sh, then try again.");
     machine.gpu = true;
   }
@@ -94,16 +104,7 @@ export async function createMachine(request: MachineRequest = {}): Promise<Machi
     await dockerOk(["network", "create", "--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated",
       "--subnet", subnet, "--label", "shellfiend=machine-network", machine.network_name]);
     await attachProxy(machine.network_name);
-    await dockerOk([
-      "run", "-d", "--name", machine.container, "--hostname", machine.name, "--network", machine.network_name, "--init", ...(machine.runtime ? ["--runtime", machine.runtime] : []), ...(machine.gpu ? ["--device", "nvidia.com/gpu=all"] : []),
-      "--cap-drop", "NET_RAW", ...(machine.cells_have_root ? [] : ["--security-opt", "no-new-privileges"]), "--pids-limit", String(machine.limits.pids), "--memory", `${machine.limits.memory_gb}g`,
-      "--cpus", String(machine.limits.cpus), "--label", "shellfiend=machine", "--label", `shellfiend.machine=${id}`, machine.image,
-    ]);
-    machine.address = (await dockerOk(["inspect", machine.container, "--format", `{{(index .NetworkSettings.Networks "${machine.network_name}").IPAddress}}`])).trim();
-    await prepareMachine(machine);
-    // What the image says about applications with a window. An image without the "app" command says nothing.
-    const notes = await execIn(machine.container, ["bash", "-c", "command -v app > /dev/null && app list --names"], { timeout_ms: 10_000 }).catch(() => null);
-    if (notes?.code === 0) machine.applications = notes.output.split("\n").map((name) => name.trim()).filter(Boolean);
+    await startTheContainerOf(machine);
     machine.state = "running";
     machines.save(machine);
     emit("machine.created", `The machine ${machine.name} started with the network profile ${machine.network.profile}`, { machine_id: id },
@@ -116,6 +117,20 @@ export async function createMachine(request: MachineRequest = {}): Promise<Machi
     emit("machine.failed", `The machine ${machine.name} could not start: ${machine.error}`, { machine_id: id });
     throw error;
   }
+}
+
+/** Start the container of a machine from its image, on its network, and prepare it. A machine that had an address keeps it. */
+export async function startTheContainerOf(machine: Machine): Promise<void> {
+  await dockerOk([
+    "run", "-d", "--name", machine.container, "--hostname", machine.name, "--network", machine.network_name, ...(machine.address ? ["--ip", machine.address] : []), "--init", ...(machine.runtime ? ["--runtime", machine.runtime] : []), ...(machine.gpu ? ["--device", "nvidia.com/gpu=all"] : []),
+    "--cap-drop", "NET_RAW", ...(machine.cells_have_root ? [] : ["--security-opt", "no-new-privileges"]), "--pids-limit", String(machine.limits.pids), "--memory", `${machine.limits.memory_gb}g`,
+    "--cpus", String(machine.limits.cpus), "--label", "shellfiend=machine", "--label", `shellfiend.machine=${machine.id}`, machine.image,
+  ]);
+  machine.address = (await dockerOk(["inspect", machine.container, "--format", `{{(index .NetworkSettings.Networks "${machine.network_name}").IPAddress}}`])).trim();
+  await prepareMachine(machine);
+  // What the image says about applications with a window. An image without the "app" command says nothing.
+  const notes = await execIn(machine.container, ["bash", "-c", "command -v app > /dev/null && app list --names"], { timeout_ms: 10_000 }).catch(() => null);
+  if (notes?.code === 0) machine.applications = notes.output.split("\n").map((name) => name.trim()).filter(Boolean);
 }
 
 /** Docker has the device that gives a machine the GPUs of this computer. The NVIDIA Container Toolkit puts it there. */
@@ -133,7 +148,8 @@ function proxyEnv(user: string, token: string): string {
   return ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].map((name) => `${name}=${url}`).join("\n") + "\n";
 }
 
-async function prepareMachine(machine: Machine): Promise<void> {
+/** Write what a machine needs to reach the proxy: the certificate, the environment, and the proxy for apt. */
+export async function prepareMachine(machine: Machine): Promise<void> {
   const machineEnv = [
     `SSL_CERT_FILE=${CA_BUNDLE}`, `REQUESTS_CA_BUNDLE=${CA_BUNDLE}`, `CURL_CA_BUNDLE=${CA_BUNDLE}`, `PIP_CERT=${CA_BUNDLE}`,
     `GIT_SSL_CAINFO=${CA_BUNDLE}`, `CARGO_HTTP_CAINFO=${CA_BUNDLE}`, `AWS_CA_BUNDLE=${CA_BUNDLE}`, `DENO_CERT=${CA_PATH}`,
@@ -170,6 +186,8 @@ export async function destroyMachine(machine: Machine): Promise<void> {
     if (!["finished", "failed", "killed"].includes(cell.state)) setCellState(cell, "killed", `${cell.name} was stopped because its machine was destroyed`);
   }
   await docker(["rm", "-f", machine.container]);
+  // An image that was made from this machine (see a_running_machine_gets_an_application.ts) is of use to no other.
+  if (machine.image.startsWith(`${IMAGE_OF_ONE_MACHINE}:`)) await docker(["rmi", machine.image]);
   await detachProxy(machine.network_name);
   await docker(["network", "rm", machine.network_name]);
   machine.state = "stopped";

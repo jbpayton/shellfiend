@@ -93,6 +93,20 @@ Early software. No loud voice on this page, because this part has to be exact:
 - You open the display of an agent as a live view, take the controls, and give them back with a note. While you
   have them, the mouse and the keys of the agent wait, and "Private" stops its looks. An agent can ask you to do a
   step at its display. Tested with a small program in a real machine, and tried in a test browser with Blender.
+- A spawn names applications and the Demiurge installs them from recipes: Blender and PhotoCraft come with
+  Shellfiend. An application with no recipe is installed by a setup agent, and you read its install script before
+  the recipe is kept. Tested with small recipes in real Docker. Tried one time on the development instance with a
+  local model: Blender for a new machine, and a setup agent that installed mtPaint. The agent took 200 steps, and a
+  message from the user was necessary to make it stop its look at the application and write the recipe.
+- A machine that runs gets an application: it stops, the application is built on the machine as it was, and it
+  starts again with its files. Tested with a small recipe in real Docker. Tried on the development instance with a
+  local model: a machine got mtPaint in 11 seconds while its agent was in the middle of a job, and the agent
+  continued. The user then installed TextureCraft, which had no recipe, on a machine with Blender by one sentence: a
+  setup agent wrote the recipe, the machine got the application, and the machine of the setup agent went away. No
+  test covers that whole path with a setup agent, and no test covers an agent that continues.
+- The Machines page says which machines have a desktop and which applications are installed, the wall has one group
+  for each machine, and the Demiurge can say what an agent has open and look at its desktop. Tried on the
+  development instance with a local model. No test covers the look of the Demiurge at a desktop.
 - An agent runs an application with a window, and you see and use the same window on the application wall. Tested
   with a small program with a window in a real machine. Tried with one real application, Blender, in a trial image
   that is not in the repository: three agents on the local model built models in it, and one that was given a goal

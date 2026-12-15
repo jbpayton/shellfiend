@@ -1,0 +1,6 @@
+{
+  "name": "photocraft",
+  "title": "PhotoCraft",
+  "about": "An editor for pictures with layers, in the way of Photoshop. It has tools for an agent.",
+  "uses_a_gpu": true
+}

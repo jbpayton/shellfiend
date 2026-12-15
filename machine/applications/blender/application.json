@@ -1,0 +1,6 @@
+{
+  "name": "blender",
+  "title": "Blender",
+  "about": "3D models, scenes and renders. It has tools for an agent and takes Python code while it runs.",
+  "uses_a_gpu": true
+}

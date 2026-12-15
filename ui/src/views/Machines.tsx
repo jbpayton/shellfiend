@@ -130,6 +130,9 @@ function Detail({ machine, snapshot }: { machine: Machine; snapshot: Snapshot })
             ["Image", <span className="mono">{machine.image}</span>],
             ["Address", <span className="mono">{machine.address} <span className="faint">in {machine.subnet}</span></span>],
             ["Limits", <span className="mono">{machine.limits.cpus} cores · {machine.limits.memory_gb} GB · {machine.limits.pids} processes</span>],
+            ["Desktop", machine.applications ? "Each workcell has a desktop of its own, where its applications show" : <span className="dim">The image of this machine has no desktop</span>],
+            ...(machine.applications ? [["Applications", machine.applications.length ? <span className="mono">{machine.applications.join(", ")}</span> : <span className="dim">None is installed. An agent can start any command that opens a window.</span>] as [string, React.ReactNode]] : []),
+            ...(machine.gpu ? [["Graphics", "The machine has the graphics processor of this computer"] as [string, React.ReactNode]] : []),
             ["Root", machine.cells_have_root ? "Workcells can become root inside the container" : "Workcells are ordinary users"],
             ["Made", <span title={machine.created_at}>{dayAndClock(machine.created_at)} <span className="faint">· {ago(machine.created_at)}</span></span>],
           ]} />
@@ -146,9 +149,11 @@ function Detail({ machine, snapshot }: { machine: Machine; snapshot: Snapshot })
                   <tr key={cell.id} className="pick" onClick={() => go("workcell", cell.id)}>
                     <td style={{ width: 28 }}><Seal legs={legsOfCell(cell)} level={cell.posture_level} size={18} /></td>
                     <td className="nowrap"><b>{cell.name}</b><div className="mono faint small-text">{cell.unix_user}</div>
+                      {cell.application && <div className="small-text dim" style={{ whiteSpace: "normal", maxWidth: 260 }}>on its desktop: <span className="mono">{cell.application.command}</span></div>}
                       <div className="row tight nowrap" style={{ marginTop: 6 }} onClick={(event) => event.stopPropagation()}>
                         <Button small icon="folder" onClick={() => go("workcell", cell.id, "files")} title={`Look through the files of ${cell.name}`}>Files</Button>
                         <Button small icon="terminal" onClick={() => go("workcell", cell.id, "terminal")} title={`Open a shell on this machine as ${cell.unix_user}`}>Terminal</Button>
+                        {cell.application && <Button small icon="play" onClick={() => go("browsers", cell.id)} title="Open the live view of this desktop. There you can take the controls.">Watch</Button>}
                       </div></td>
                     <td className="nowrap"><StateMark state={cell.state} stays={cell.stays} /></td>
                     <td className="dim machine-goal">{cell.goal}</td>
@@ -205,6 +210,7 @@ export function MachinesView({ id }: { id?: string }) {
                       <Profile profile={machine.network.profile} />
                       <span>· {machine.extension_id ? "for an extension" : `${cells.length} ${cells.length === 1 ? "agent" : "agents"}${live ? `, ${live} at work` : ""}`}</span>
                     </span>
+                    {machine.applications && <span className="small-text dim">desktop{machine.applications.length ? ` · ${machine.applications.join(", ")}` : ""}</span>}
                     {machine.network.private_allow.length > 0 && <span className="small-text wait-text">reaches {machine.network.private_allow.length} private {machine.network.private_allow.length === 1 ? "destination" : "destinations"}</span>}
                   </button>
                 );

@@ -192,13 +192,28 @@ model, an agent with a goal of two sentences found Blender on its machine, read 
 and built the spaceship in the picture, checking its own renders as it went.
 
 "Drive" on a tile gives you the mouse and the keyboard of that window, and the timeline records each click as
-yours. Until you press it, nothing you do on the wall reaches the program.
+yours. Until you press it, nothing you do on the wall reaches the program. "Watch" opens the desktop live, so you
+see the agent work as it happens. There you can take the controls: the agent's mouse and keys wait while you have
+them, and when you give them back, with a note if you like, the agent looks at the screen again before it goes on.
+"Private" stops its looks while you type something it should not see. An agent that needs your hands for one step,
+a login for example, can ask you to come to its desktop.
 
-Shellfiend knows nothing about any one program. The image of a machine brings the programs, with notes for each
-that say how to start it, what to watch out for and how to change it while it runs, and the agent reads those notes
-before it starts one. If your computer has an NVIDIA GPU, a machine can draw with it, which took one redraw of a 3D
-view from 579 ms to 30 ms here. That part is optional: `machine/install_gpu_drawing_for_machines.sh` sets it up, and
-without it a program draws with the processor.
+Shellfiend knows nothing about any one program. A machine starts with a desktop and no programs, and a program gets
+there from a recipe: a script that installs it, and notes that say how to start it, what to watch out for and how
+to change it while it runs. The agent reads those notes before it starts the program. Blender and PhotoCraft come
+with recipes. You name programs when you start agents, on the Spawn page or in a sentence to the Demiurge, and the
+first machine with a program takes a minute or so to put together while the next ones start at once.
+
+A program with no recipe is one sentence away. Say "install TextureCraft on the 3d modelling machine", and a setup
+agent gets a throwaway machine with the web, finds the release, installs it, starts it, looks at its window and
+writes the recipe. You get one card with the whole install script, because that script will run as root. When you
+allow it, the Demiurge checks that the script works on a clean machine, and then your machine stops for a moment,
+gets the program and starts again with its files where they were. Agents that were at work on it carry on. The
+throwaway machine removes itself.
+
+If your computer has an NVIDIA GPU, a machine can draw with it, which took one redraw of a 3D view from 579 ms to
+30 ms here. A machine gets it by itself when one of its programs draws with a graphics card. That part is optional:
+`machine/install_gpu_drawing_for_machines.sh` sets it up, and without it a program draws with the processor.
 
 ## And more
 

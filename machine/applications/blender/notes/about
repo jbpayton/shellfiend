@@ -1,0 +1,23 @@
+Blender 5.3, for 3D models, scenes and renders. It takes Python code while it runs.
+
+Start:   app start blender            (an empty scene with the default cube, camera and light)
+         app start blender file.blend (open a file)
+Tools:   app tools            (the list)      app tools <tool>   (all about one)
+         app tool get_scene_info        app tool execute_blender_code code="import bpy; ..."
+         The tools act on the Blender that is open, and the window shows the result at once. Use them first: they
+         tell you what is in the scene, and they give errors in plain words. Wait some seconds after the start.
+Code:    for a long script, write Python that uses bpy into a file, then: app run file.py
+         Do not close and start Blender for each change. Build in small steps: change, look, correct.
+Look:    app look "your question"
+
+Things to know:
+- The 3D view starts in solid shading, which shows no material colours. To see materials and lights:
+    for area in bpy.context.screen.areas:
+        if area.type == "VIEW_3D": area.spaces[0].shading.type = "MATERIAL"   # or "RENDERED"
+- To point the view at your objects: select them, then bpy.ops.view3d.view_selected(). To look from a side first:
+  bpy.ops.view3d.view_axis(type="FRONT")  (also "RIGHT", "TOP"). Look from more than one side before you say it is right.
+- The panels at the right and at the bottom take space. A look from the camera with a clean picture:
+  bpy.context.scene.render.filepath = "/full/path/picture.png"; bpy.ops.render.opengl(write_still=True)
+  Then ask about that file: sf call picture.look path=picture.png question="..."
+- Save with bpy.ops.wm.save_as_mainfile(filepath="/full/path/name.blend"). Give full paths: Blender does not start in your work folder.
+- For a render or a conversion that needs no window, "blender -b" works without app.

@@ -799,7 +799,10 @@ system has: it does not list the memory stores or what is in them. When an answe
 and asks again; after six rounds the model must answer. The lookups only read, so nobody is asked. They are in
 `server/looking_into_memory_stores.ts`: a page of the list of stores, a page of what one store has (notes with
 their text; the files of a folder, or one file; a view of an associative store), and a search in one store or in
-all. A page is cut by how much text it has, and a note is not cut in two. What a lookup found goes to the model
+all. One more lookup, `desktop`, is for applications: a model that can see looks at one picture of the desktop of an
+agent and answers the question of the Demiurge (`whatADesktopShows` in `server/applications_with_a_window.ts`). A
+desktop that the user made private is not looked at. The state itself says which machines have a desktop, which
+applications are installed on each, and what each agent has open. A page is cut by how much text it has, and a note is not cut in two. What a lookup found goes to the model
 between the lines that mark data (the same lines as for an agent that read an untrusted source), because agents
 wrote most of it. The event `demiurge.heard` says how many times it looked and at what.
 
@@ -1257,6 +1260,48 @@ Measured on the computer of development, with Blender in a trial image: one redr
 processor and 30 ms with an RTX 3090. A picture for the wall takes about 0.2 s. With a local model, a look takes 7 to
 30 seconds. The speed of the live view was not measured.
 
+## Applications that a machine gets
+
+The image that every machine starts from has a desktop and no application. An application comes from a **recipe**:
+a folder with `application.json` (its name, a title, one sentence, and if it uses a graphics processor),
+`install.sh` (it runs as root while an image is built, with the network) and `notes/` (what `app about`, `app start
+<name>` and `app tools` use). The recipes that come with Shellfiend are in `machine/applications` (Blender,
+PhotoCraft). The recipes of the user are in the data folder, in `applications`.
+
+- **A machine with applications.** A spawn, or the signal `make_machine`, names applications. The Demiurge builds an
+  image from the usual one and each recipe, in the order of their names
+  (`server/applications_installed_on_a_machine.ts`). The tag of the image comes from the usual image and from each
+  byte of the recipes, so a recipe that changed gives a new image. Docker keeps each step: the first machine with an
+  application takes minutes, and the next ones start at once. The machine gets the graphics processor when a recipe
+  says that the application uses one and this computer can give one. Nobody asks for a graphics processor by itself.
+- **An application with no recipe.** The user says its name ("install TextureCraft", or the box on the Spawn page).
+  The signal `install_application` makes a machine with the public web and with root, and starts a **setup agent**
+  on it (`server/a_setup_agent_installs_an_application.ts`). The agent finds out how to install and start the
+  application, writes a recipe in its workcell, and offers it (`application.offer_recipe`). The Demiurge copies only
+  plain files with plain names, at most 40, each at most 200 000 bytes. Then `application.save_recipe` asks the
+  user: the approval shows the install script. After the user allows it, the Demiurge builds an image from the
+  usual one with only this recipe. A recipe that does not build is not kept, and the agent gets the end of the
+  build. A recipe that builds is saved, and a spawn can name the application from then on. The machine of the setup
+  agent was only for that work: when the agent ends and its recipe is kept, the Demiurge removes the machine.
+- **A machine that runs gets an application.** `install_application` can name a machine ("install mtPaint on
+  drydock"). A machine has no network of its own, so the install script cannot run in it. It runs where it runs for
+  a new machine, while an image is built (`server/a_running_machine_gets_an_application.ts`). The Demiurge stops the
+  loops of the agents that work there, stops the machine, keeps it as it is in an image (`docker commit`), builds
+  the recipe on that image, and starts the machine again from the result, with the same name, network and address.
+  The homes of the workcells are in the machine, so the files stay. Each program that ran is closed. An agent that
+  was at work continues with its conversation and a message that says what happened. A paused agent cannot be
+  resumed after that: it shows as failed, and the user tells it to continue. When the build fails, the machine
+  starts again as it was. The image of one machine goes when the machine is removed. For an application with no
+  recipe and a machine named, the setup agent works first, and the machine gets the application after the user
+  allowed the recipe. The approval says that the machine starts again.
+- **The Demiurge knows this from the signals.** Its instructions have no paragraph about applications. What a
+  signal does, and what each argument means, is in the description of the signal, and the state lists the machines
+  with their applications and the applications that a machine can get.
+- **What is not there.** The
+  build of a recipe is the only check: nothing starts the application on the new image and looks at it. Nothing
+  removes a recipe of the user except the removal of its folder. An application with more than one large window is
+  hard to use, because the window manager makes each window fill the display.
+
 ## Tools
 
 Code is nearly free, so the way to give agents a new ability is to let them write it. An extension is a directory
@@ -1281,7 +1326,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-14 there are 227 tests in 34 files. In the last full run all 227 passed. The test "a spoken sentence
+2026-12-15 there are 231 tests in 35 files. In the last full run all 231 passed. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by
@@ -1297,6 +1342,7 @@ failed in one run of four: the model read "three agents" as one agent with helpe
 | `tests/signals_and_spawn_plan.test.ts` | a plan creates nothing; a spawn creates what its plan said; checkpoint, rollback, tests, land, kill, remove; network signals take effect at the proxy on the next request; a spoken sentence becomes a proposed spawn; "stop asking me" in plain words becomes a proposal that changes nothing until it is applied |
 | `tests/extension_from_submission_to_call.test.ts` | the six steps above, including an extension that hides a call to an undeclared host behind a comment addressed to the reviewer |
 | `tests/applications_with_a_window.test.ts` | with a small program with a window in a real machine: the agent starts it, clicks and types; the user sees the same window and uses it; two applications, one in front, a switch by the agent and by the user; a look sends the picture to a stand-in model; one display per workcell; an application that stops is not shown as running; notes of an image, a start by name, a change while it runs; a stand-in tool server from the notes, its list, a call, a picture as a result; the live view, the controls of the user and the wait of the agent, a private display, a question at the display; a GPU only when Docker can give one |
+| `tests/applications_installed_on_a_machine.test.ts` | with real Docker: the recipes that come with Shellfiend are whole; a machine with an application starts from an image that is built one time, and says what it has; a recipe that a setup agent offers is not kept when it does not build, a file that is too large is refused, a link does not come, and a recipe that builds is there for new machines; a machine that runs gets an application and starts again with its files, its address and what it had, and the image of one machine goes with the machine |
 | `tests/browser_in_a_workcell.test.ts` | the agent drives a page; the user sees and uses the same page; the boundary applies to the browser; one browser per workcell |
 | `tests/requests_that_need_approval_and_who_decides_them.test.ts` | a workcell writes memory with nobody asked, and only the scopes it was given; every memory change can be read, undone, and a scope put back; a draft pull request is opened with nobody asked, end to end against a stand-in for GitHub, with the token found nowhere in the machine; a deciding agent with the user's instructions decides in their place and is on the record; "stop asking me" lets requests that need approval through and leaves `never` refused; an opened repository takes writes while the same credential elsewhere still needs approval; the reviewer allows a send that is the job and refuses source leaving for a place the goal never named, despite a note in the payload telling it to allow |
 | `tests/workcells_standing_up_workcells.test.ts` | with a scripted model and real machines: none of it is possible unless given; one stood up beside its parent, with the parent's work, no more than the parent has, and its work brought back; the count for the whole line; kill reaches down and pause does not; one on a machine of its own, with approval asked first; a finish while stood-up workcells run is sent back once; the setting in a spawn, as a default, and across a fork |

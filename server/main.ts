@@ -11,6 +11,7 @@ import { registerExtensionCapabilities, restoreInstalledExtensions } from "./ext
 import { registerSkillCapabilities } from "./the_library_of_personas_and_skills.ts";
 import { registerBrowserCapability } from "./browser.ts";
 import { registerApplicationCapability } from "./applications_with_a_window.ts";
+import { registerRecipesFromSetupAgents } from "./a_setup_agent_installs_an_application.ts";
 import { registerCapabilityForAskingTheUser } from "./a_workcell_asks_for_the_user.ts";
 import { registerCapabilitiesForMemoryStores, startCapturingForMemoryStores, watchTheClockForTheDailyPasses } from "./memory_stores.ts";
 import { registerCapabilitiesForLookingIntoMemoryStores } from "./looking_into_memory_stores.ts";
@@ -42,6 +43,7 @@ registerCapabilitiesForTimeSignals();
 registerCapabilityForTellingTheUser();
 registerBrowserCapability();
 registerApplicationCapability();
+registerRecipesFromSetupAgents();
 registerCapabilityForAskingTheUser();
 registerCapabilitiesForMemoryStores();
 registerCapabilitiesForLookingIntoMemoryStores();

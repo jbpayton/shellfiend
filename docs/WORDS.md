@@ -134,6 +134,8 @@ name for the same thing.
 | dock | The panel on the right for approvals, questions and the signal console. |
 | application wall | The page that shows the browsers and the applications with a window that agents run. |
 | live view | The display of the applications of one agent, shown while the user watches. The wall shows pictures. |
+| recipe | What installs one application on a machine: a script and notes. The user allows a recipe before it is kept. |
+| setup agent | An agent that finds out how to install an application and writes its recipe. |
 | the controls | The mouse and the keyboard of a display. The agent has them unless the user takes them in a live view. |
 | alert | A message that Shellfiend sends out when an agent needs the user. |
 

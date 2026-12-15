@@ -15,6 +15,7 @@ function planFacts(plan: SpawnPlan): [string, React.ReactNode][] {
     ["Repository", plan.repo ? <span className="mono">{shortPath(plan.repo)}</span> : <span className="dim">none: an empty home directory</span>],
     ...(plan.more_repos?.length ? [["More repositories", <span><span className="mono">{plan.more_repos.map(shortPath).join(", ")}</span> <span className="dim">· each is a clone in a folder of its own, on a branch of its own</span></span>] as [string, React.ReactNode]] : []),
     ["Machines", <span>{plan.machines}{plan.shared && <span className="dim"> · separate Unix users, not separate machines</span>}</span>],
+    ...(plan.applications?.length ? [["Applications", <span>{plan.applications.map((one) => one.title).join(", ")}{plan.applications.some((one) => one.uses_a_gpu) && <span className="dim"> · with the graphics processor, when this computer can give one</span>}</span>] as [string, React.ReactNode]] : []),
     ["Root", plan.cells_have_root ? "root inside the machine" : "no root: an ordinary Unix user"],
     ["Network", <span><Profile profile={network.profile} /> <span className="dim">{plan.network_says}</span></span>],
     ...(network.approved_domains.length ? [["Domains", <span className="mono">{network.approved_domains.join(", ")}</span>] as [string, React.ReactNode]] : []),

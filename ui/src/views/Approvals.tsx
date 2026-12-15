@@ -50,7 +50,7 @@ export function ApprovalCard({ approval, cell, compact }: { approval: Approval; 
       {crossing.explanation && <div className="approval-explanation" title={compact ? crossing.explanation : undefined}>{crossing.explanation}</div>}
       <dl className="approval-crossing">
         <div><dt>To</dt><dd>{crossing.destination || "stays inside Shellfiend"}</dd></div>
-        {crossing.payload_sample && <div><dt>Carries</dt><dd>{crossing.payload_sample}</dd></div>}
+        {crossing.payload_sample && <div><dt>Carries</dt><dd className={!compact && crossing.payload_sample.split("\n").length > 8 ? "long" : undefined}>{crossing.payload_sample}</dd></div>}
         <div><dt>Risk</dt><dd>{String(crossing.risk).replace(/_/g, " ")}</dd></div>
         {!compact && rows.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
       </dl>

@@ -1,7 +1,7 @@
 // Spawning workcells. The left side is what is asked for; the right side is what would exist, computed by the control
 // plane before anything is created. Nothing here is a second source of policy: the plan is the server's answer.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { post, type KindOfStore, type MemoryStore, type Signal, type SpawnPlan, type StoreAttachment, type ToolsOfAStore } from "../api.ts";
+import { get, post, type Recipe, type KindOfStore, type MemoryStore, type Signal, type SpawnPlan, type StoreAttachment, type ToolsOfAStore } from "../api.ts";
 import { go, say, set, toast, useStore } from "../store.ts";
 import { Button, Empty, Field, Icon, PROFILE_LABEL, Panel, Tags, shortPath } from "../bits.tsx";
 import { GateSelect } from "./Workcell.tsx";
@@ -10,6 +10,8 @@ import { PlanView } from "./Plan.tsx";
 interface Draft {
   useRepo: boolean; /** The paths of the other repositories that each workcell gets. */ moreRepos: string[]; count: number; each: boolean; goal: string; goals: string[];
   network: string; domains: string[]; placement: string; root: "default" | "yes" | "no";
+  /** The names of the applications with a window that the new machine gets. */
+  applications: string[];
   credentials: string[]; gates: Record<string, string>; model: string;
   /** "" for the standing rules, or who approves every request of these workcells that needs approval. */
   asked: string;
@@ -34,7 +36,7 @@ interface Draft {
   names: string[];
 }
 const EMPTY: Draft = {
-  useRepo: true, moreRepos: [], count: 1, each: false, goal: "", goals: [], network: "public_web_via_proxy", domains: [], placement: "shared_machine", root: "default",
+  useRepo: true, moreRepos: [], count: 1, each: false, goal: "", goals: [], network: "public_web_via_proxy", domains: [], placement: "shared_machine", root: "default", applications: [],
   credentials: [], gates: {}, model: "", asked: "", group: "", openOrigin: "", openRepositories: [], minutes: "", tokens: "", start: true, standUp: "", standUpAtMost: "",
   stores: [], newStore: null, persona: "", skills: [], stays: false, names: [],
 };
@@ -74,6 +76,7 @@ function fromSignal(signal: Signal): Draft {
     count: Math.min(8, Math.max(1, goals.length || Number(signal.count) || 1)), each: goals.length > 1 && !same,
     goal: same ? goals[0] : String(signal.goal ?? goals[0] ?? ""), goals,
     network: network || EMPTY.network, domains: [...(signal.approved_domains ?? []), ...(signal.network?.approved_domains ?? [])],
+    applications: Array.isArray(signal.applications) ? signal.applications.map(String) : [],
     placement: signal.placement || "shared_machine", root: signal.cells_have_root === true ? "yes" : signal.cells_have_root === false ? "no" : "default",
     credentials: signal.credentials ?? [], gates: { ...(signal.capabilities ?? {}) }, model: signal.model ?? "",
     ...fromWhoDecides(signal.who_decides), ...fromOpen(signal.open_repositories), group: typeof signal.group === "string" ? signal.group : "",
@@ -108,6 +111,7 @@ function requestOf(draft: Draft, repoPath: string, existing: boolean, forPlan: b
       ? { goals: Array.from({ length: draft.count }, (_, n) => fill(draft.goals[n] ?? "")) }
       : { goal: fill(draft.goal), count: draft.count }),
     placement: draft.placement,
+    ...(!existing && draft.applications.length ? { applications: draft.applications } : {}),
     ...(existing ? {} : { network: draft.network, approved_domains: draft.network === "approved_domains" ? draft.domains : undefined }),
     cells_have_root: existing || draft.root === "default" ? undefined : draft.root === "yes",
     credentials: draft.credentials,
@@ -154,6 +158,19 @@ export function SpawnView() {
 
   const machines = snapshot?.machines.filter((m) => m.state === "running" && !m.extension_id) ?? [];
   const existing = machines.find((m) => m.id === draft.placement);
+  // The applications that a new machine can get, and the box for one that has no recipe.
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [another, setAnother] = useState("");
+  useEffect(() => { void get<{ applications: Recipe[] }>("/api/applications").then((answer) => setRecipes(answer.applications)).catch(() => {}); }, [snapshot?.cells.length]);
+  const installAnother = async () => {
+    const name = another.trim();
+    if (!name) return;
+    try {
+      const made = await post<{ machine: string; agent: string }>("/api/applications/install", { name });
+      setAnother("");
+      toast("ok", `The setup agent ${made.agent} installs ${name}. It asks you before the recipe is kept.`);
+    } catch (error) { toast("bad", error instanceof Error ? error.message : String(error)); }
+  };
   const planRequest = useMemo(() => requestOf(draft, repoPath, !!existing, true), [draft, repoPath, existing]);
   const key = JSON.stringify(planRequest);
   useEffect(() => {
@@ -315,6 +332,23 @@ export function SpawnView() {
                   {machines.map((machine) => <option key={machine.id} value={machine.id}>Running machine {machine.name} ({PROFILE_LABEL[machine.network.profile] ?? machine.network.profile})</option>)}
                 </select>
               </Field>
+              {existing
+                ? <Field label="Applications"><span className="dim">{!existing.applications ? "This machine has no desktop." : existing.applications.length ? `This machine has ${existing.applications.join(", ")}.` : "This machine has a desktop, with no application installed."}</span></Field>
+                : <div className="field">
+                    <span className="field-label">Applications</span>
+                    {recipes.map((recipe) => (
+                      <label key={recipe.name} className="check" style={{ alignItems: "baseline", height: "auto", padding: "3px 0" }}>
+                        <input type="checkbox" checked={draft.applications.includes(recipe.name)}
+                          onChange={(e) => change({ applications: e.target.checked ? [...draft.applications, recipe.name] : draft.applications.filter((name) => name !== recipe.name) })} />
+                        <span style={{ minWidth: 0 }}><span>{recipe.title}</span><span className="field-hint" style={{ display: "block" }}>{recipe.about}</span></span>
+                      </label>
+                    ))}
+                    <form className="row tight" style={{ marginTop: 6 }} onSubmit={(e) => { e.preventDefault(); void installAnother(); }}>
+                      <input className="input small grow" placeholder="Another application: its name" value={another} onChange={(e) => setAnother(e.target.value)} />
+                      <button type="submit" className="button small" disabled={!another.trim()} title="A setup agent gets a machine of its own, installs the application and writes a recipe. You read its install script before the recipe is kept.">Install it</button>
+                    </form>
+                    <span className="field-hint">Applications with a window, for the new machine. The Demiurge installs them, and the first time takes some minutes. For an application that is not in the list, a setup agent finds out how to install it.</span>
+                  </div>}
               {!existing && (
                 <Field label="Network profile" hint={snapshot.vocabulary.network_profiles[draft.network]}>
                   <select value={draft.network} onChange={(e) => change({ network: e.target.value })}>

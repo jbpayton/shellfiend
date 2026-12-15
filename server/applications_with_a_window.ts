@@ -11,7 +11,8 @@ import { PassThrough } from "node:stream";
 import Docker from "dockerode";
 import type { WebSocket } from "ws";
 import { emit, now } from "./store.ts";
-import { cells, machines } from "./registry.ts";
+import { cells, machines, models } from "./registry.ts";
+import { endpointThatLooksAtPictures, lookAtAPicture } from "./an_agent_looks_at_a_picture.ts";
 import { registerCapability } from "./broker.ts";
 import { execIn } from "./docker.ts";
 import { answerQuestion, askTheUser, questions } from "./a_workcell_asks_for_the_user.ts";
@@ -114,6 +115,17 @@ export async function setControls(cell: Cell, body: { who?: unknown; private?: u
     else if (note) tell(cell.id, `[the user had the mouse and the keyboard of your display, and gave them back with this note] ${note}`);
   } catch { /* the agent was stopped: nobody is there to read it */ }
   return { controls: "agent", private: false };
+}
+
+/** What the desktop of a workcell shows, in words, for the Demiurge. A model that can see looks at one picture of it. */
+export async function whatADesktopShows(cell: Cell, question: string): Promise<{ applications: string[]; in_front: string; who_has_the_mouse_and_the_keyboard: string; what_the_model_saw: string }> {
+  const frame = await applicationFrame(cell);
+  if (frame.private) throw new Error(`the user made the desktop of ${cell.name} private: nobody looks at it until the user gives the mouse and the keyboard back`);
+  if (!frame.jpeg) throw new Error(`${cell.name} has no application open`);
+  const looks = models.get(endpointThatLooksAtPictures()) ?? models.get(cell.model);
+  if (!looks) throw new Error("there is no model endpoint that can look at the picture");
+  const saw = await lookAtAPicture(looks, { type: "image/jpeg", bytes: Buffer.from(frame.jpeg, "base64") }, `This is a screenshot of the desktop of an agent, with the application ${frame.in_front || "that it runs"} in front. ${question.trim().slice(0, 600) || "Describe what is on the screen."}`, { who: "the Demiurge", cell_id: cell.id });
+  return { applications: frame.applications ?? [], in_front: frame.in_front ?? "", who_has_the_mouse_and_the_keyboard: frame.controls === "user" ? "the user" : "the agent", what_the_model_saw: saw };
 }
 
 export async function applicationCommand(cell: Cell, command: string, args: unknown[]): Promise<string> {

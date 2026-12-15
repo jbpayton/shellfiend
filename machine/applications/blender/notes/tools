@@ -1,0 +1,3 @@
+#!/bin/sh
+# The tool server for the Blender of this workcell: "MCP for Blender", which talks to the add-on in the open Blender.
+exec env DISABLE_TELEMETRY=true BLENDERMCP_NO_UPDATE_CHECK=1 BLENDER_PORT=$((20000 + $(id -u) % 20000)) /opt/blender-mcp/bin/mcp-for-blender

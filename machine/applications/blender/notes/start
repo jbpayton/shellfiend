@@ -1,0 +1,3 @@
+#!/bin/sh
+# On a display with no monitor, Blender works with OpenGL. at_start.py opens the two ways in for the agent: the tools and "app run".
+exec /opt/blender/blender --gpu-backend opengl --python "$(dirname "$0")/at_start.py" "$@"

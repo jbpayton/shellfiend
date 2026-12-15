@@ -156,6 +156,7 @@ function Entry({ entry, snapshot }: { entry: ConsoleEntry; snapshot: Snapshot })
               <span className="console-hint">The Demiurge applies nothing until you confirm. You can also type or say “yes” or “no”.</span>
             </div>
           )}
+          {entry.status === "applying" && <div className="dim working">The Demiurge does it now.</div>}
           {entry.status === "dismissed" && <div className="dim">Dismissed. The Demiurge applied nothing.</div>}
           {entry.results?.map((result, index) => (
             <div key={index} className={result.ok ? "result-ok" : "result-bad"}><Icon name={result.ok ? "check" : "x"} size={13} />{result.ok ? result.did : `Not done${result.did ? `: ${result.did}` : ""}. ${result.error}`}</div>

@@ -1,0 +1,7 @@
+#!/bin/bash
+# Give a file of Python code to the Blender that runs, and print what it said.
+inbox="$APPLICATION_STATE/code"; id="$(date +%s%N)"
+[ -d "$inbox" ] || { echo "Blender does not listen for code yet. Wait some seconds and try again." >&2; exit 1; }
+cp "$1" "$inbox/$id.tmp" && mv "$inbox/$id.tmp" "$inbox/$id.py"
+for _ in $(seq 1200); do [ -f "$inbox/$id.out" ] && { cat "$inbox/$id.out"; rm -f "$inbox/$id.out"; exit 0; }; sleep 0.1; done
+echo "Blender did not finish the code in 2 minutes. It can be busy: look at the window." >&2; exit 1

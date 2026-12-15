@@ -14,7 +14,7 @@ Three things follow from that, and they are the reason to look at this:
   read something from the web waits at the wall until you say yes, and you see where it is going and what it carries.
 - **Attacks on the wall are stopped, and tests prove it.** Twelve tests attack the wall the way a turned agent would:
   with a name that changes its address at the last moment, a WebSocket disguised as an ordinary read, a raw tunnel,
-  and fifteen sends at once against one budget. The wall stops every one. They are part of 227 tests that run on real
+  and fifteen sends at once against one budget. The wall stops every one. They are part of 231 tests that run on real
   containers behind the real proxy, and [the proof page](docs/PROOF.md) says which test proves which claim.
 
 The part that stands outside the cells is called the Demiurge, and it is two things. One is a program: it makes the
@@ -82,6 +82,26 @@ of them it does at once, which it asks you about first, and which it never does.
 
 ![The boundary page of one workcell: its posture, and three columns for what is allowed, gated and denied.](docs/pictures/the_boundary_and_the_seal_of_one_workcell.png)
 
+**Give an agent a desktop.** An agent here is not stuck in a terminal. Each workcell has a desktop of its own inside
+the machine, and the agent runs real programs on it: Blender, a picture editor, a texture painter, or something it
+wrote ten minutes ago. It looks at its screen by asking a model that can see, it uses the program's own tools and
+scripting when the program has them, and it has a mouse and a keyboard for everything else. All of it happens behind
+the same wall as its shell.
+
+![The application wall: two agents with Blender open, on a lighthouse and on a spaceship, and two with a browser on a page they built.](docs/pictures/the_application_wall.png)
+
+You watch any desktop live, and you take the mouse and the keyboard whenever you want them. While you have them the
+agent's own hands wait, and it looks again when you give them back. The Demiurge can look too, so "what does the
+shipwright have on its screen?" gets an answer in words.
+
+A machine starts with no programs on it, and you put one there by saying so. "Give me an agent on a machine with
+Blender that builds a spaceship" is one sentence to the Demiurge, and the machine gets your graphics card if the
+program draws with one. "Install TextureCraft on that machine" works for a program that Shellfiend has never heard
+of: an agent works out the install in a throwaway machine with the web, you read the install script it wrote, and
+when you say yes the program is on your machine and every later machine can have it by name. This ran here on a
+model on this computer. One agent worked out the install of a texture painter, and the next one modelled an elven
+sword in Blender and textured it with the program that had just arrived.
+
 **And the rest:**
 
 - Any model service works, whether it is hosted, a gateway, or a server under your desk, and you can use many at
@@ -103,9 +123,6 @@ of them it does at once, which it asks you about first, and which it never does.
 - Pictures work end to end. You hand the Demiurge a sketch with a sentence, it reads the sketch and passes it to the
   agent it starts. An agent that made a page takes a screenshot and asks a model that can see how it turned out, and
   its memory keeps the picture with what the model said.
-- An agent can run a program with a window, such as Blender, inside its machine. You see it on the application wall
-  next to the browsers, you can open it live, and you can take the controls. While you have them, the agent's mouse
-  and keys wait for you, and it looks again when you give them back.
 - After an agent read something from outside, a model reads what it reads next and warns it about text that tries to
   give it orders. That is a help and not the wall, and the wall does not lean on it.
 - MCP servers, plugins, personas, skills and the tools that agents write are all here, each one behind a gate.
@@ -152,7 +169,7 @@ Shellfiend prints an address with a token. Open it in a browser. Then give it a 
 | --- | --- |
 | [**The tour**](docs/tour/README.md) | Every feature, with pictures: [command the operation](docs/tour/command_the_operation.md), [agents and their work](docs/tour/agents_and_their_work.md), [connect models, tools and people](docs/tour/connect_models_tools_and_people.md). |
 | [**The security model**](docs/SECURITY_MODEL.md) | What the wall is made of, what counts as untrusted content, what the Demiurge can and cannot do, and what is not protected. |
-| [**Proof**](docs/PROOF.md) | 227 tests, most of them on real containers behind the real proxy, with a list of which test proves which claim. |
+| [**Proof**](docs/PROOF.md) | 231 tests, most of them on real containers behind the real proxy, with a list of which test proves which claim. |
 | [**Status**](docs/STATUS.md) | What was run and what was not, stated exactly and without the noise. |
 | [**Design**](docs/DESIGN.md) | The full design, for people who read those. The words of the product are in [WORDS](docs/WORDS.md), the API in [API](docs/API.md). |
 

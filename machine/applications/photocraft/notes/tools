@@ -1,0 +1,3 @@
+#!/bin/sh
+# The tool server of PhotoCraft, joined to the PhotoCraft window of this workcell.
+exec photocraft-cli mcp --bridge 127.0.0.1:$((40000 + $(id -u) % 20000)) --control-token-file "$APPLICATION_STATE/control-token"

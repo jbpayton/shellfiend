@@ -123,7 +123,7 @@ function Tile({ cell, kind, machine, driving, onDrive }: { cell: Cell; kind: Kin
 
   const url = isBrowser ? frame?.url ?? cell.browser?.url : frame?.command ?? cell.application?.command;
   const title = frame?.title ?? reported?.title;
-  const trust = !isBrowser ? { tone: "", label: "application", says: "An application with a window. It runs in the machine of this workcell." }
+  const trust = !isBrowser ? { tone: "", label: "desktop", says: "The desktop of this workcell, with the applications that the agent opened. They run in the machine of this workcell." }
     : frame?.running || cell.browser ? trustOf(url) : { tone: "", label: "no browser", says: "This agent has no browser open." };
   const showing = frame?.running && frame.jpeg;
   const userHasTheControls = !isBrowser && cell.application?.controls === "user";
@@ -214,9 +214,22 @@ export function BrowsersView({ watching }: { /** The agent whose applications th
         <div><Button kind="primary" onClick={() => go("spawn")}>Spawn agents</Button></div></Empty></div>}
       {cells.length > 0 && open === 0 && <div className="note" style={{ marginBottom: 12 }}>No agent has a browser or an application open. An agent opens them with the <span className="mono">browser</span> and <span className="mono">app</span> commands. You can also open a browser on a tile below.</div>}
       {watching && <div className="live-over"><LiveApplication cellId={watching} onClose={() => go("browsers")} /></div>}
-      <div className="wall">
-        {shown.map(({ cell, kind }) => <Tile key={`${kind} ${cell.id}`} cell={cell} kind={kind} machine={machineOf(cell)} driving={driving === `${kind} ${cell.id}`} onDrive={(on) => setDriving(on ? `${kind} ${cell.id}` : "")} />)}
-      </div>
+      {/* One group for each machine: an application is installed on a machine, and it is open on the desktop of a workcell there. */}
+      {[...new Set(shown.map(({ cell }) => cell.machine_id))].map((machineId) => {
+        const machine = snapshot.machines.find((one) => one.id === machineId);
+        return (
+          <section key={machineId} className="wall-machine">
+            <div className="wall-machine-head">
+              <Icon name="server" size={14} />
+              {machine ? <button type="button" className="linklike mono" onClick={() => go("machines", machine.id)} title="Open the page of this machine">{machine.name}</button> : <span className="dim">machine gone</span>}
+              {machine?.applications && <span className="dim small-text">{machine.applications.length ? `installed: ${machine.applications.join(", ")}` : "no application installed"}</span>}
+            </div>
+            <div className="wall">
+              {shown.filter(({ cell }) => cell.machine_id === machineId).map(({ cell, kind }) => <Tile key={`${kind} ${cell.id}`} cell={cell} kind={kind} machine={machine} driving={driving === `${kind} ${cell.id}`} onDrive={(on) => setDriving(on ? `${kind} ${cell.id}` : "")} />)}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }

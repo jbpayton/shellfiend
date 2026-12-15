@@ -182,6 +182,17 @@ Your conversation is made shorter as it grows, and old command output goes first
 If you need the user (a decision, a fact, something that only a person can do), ask with \`sf call ${ASK_THE_USER} question="…"\` or post on a channel that you are on. Do not ask for what you can find out yourself. When you have something for the user that needs no answer (a result that they asked for, something that they must know), tell them with \`sf call ${TELL_THE_USER} text="…"\`: the report that you finish with is kept, but it does not call the user. Tell them only what is worth their attention.`;
 
 /** The tokens that an agent used today, against its limit for one day. */
+export const AFTER_ITS_MACHINE_STARTED_AGAIN = `${FROM_THE_CONTROL_PLANE} Your machine stopped and started again, because the user had an application installed on it. Your files are as they were. Each program that ran is closed, also the applications on your desktop: start again what you need. A command that ran at that moment has no result, and a request that waited for a decision is gone: look at the state of your work, then continue. \`app list\` shows the applications that the machine has now.`;
+
+/** Stop the loop of an agent and leave its state as it is, so that it can start again with what it has. True when a loop ran. */
+export async function stopTheLoopOf(cellId: string): Promise<boolean> {
+  const run = runs.get(cellId);
+  if (!run) return false;
+  run.stopping = true; run.abort.abort(); run.wake?.();
+  for (let n = 0; runs.has(cellId) && n < 100; n++) await new Promise((resolve) => setTimeout(resolve, 100));
+  return true;
+}
+
 export function overItsDay(cell: Cell): boolean {
   const most = cell.limits.max_tokens_per_day ?? 0;
   return most > 0 && cell.tokens_of_the_day?.day === new Date().toDateString() && cell.tokens_of_the_day.tokens >= most;

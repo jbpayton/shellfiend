@@ -1,0 +1,6 @@
+#!/bin/sh
+# PhotoCraft with its control channel on, on a port of this computer that comes from the number of the Unix user.
+# The token for the channel is in a file that only this Unix user can read. The program "tools" beside this file uses both.
+export XDG_RUNTIME_DIR="$APPLICATION_STATE/runtime"; mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+exec photocraft --new-instance --control $((40000 + $(id -u) % 20000)) --control-token-file "$APPLICATION_STATE/control-token" \
+  --automation-read-root "$HOME" --automation-write-root "$HOME" "$@"

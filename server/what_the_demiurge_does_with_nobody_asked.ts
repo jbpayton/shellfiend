@@ -24,7 +24,7 @@ export const HOW_THE_DEMIURGE_DOES_IT: HowTheDemiurgeDoesIt[] = ["at_once", "ask
 export interface KindOfAction { id: string; name: string; what: string; signals: string[] }
 /** The kinds of action, each with the signals in it. Each signal is in one kind. */
 export const KINDS_OF_ACTION: KindOfAction[] = [
-  { id: "start_agents", name: "Start agents", what: "It starts new agents, starts an agent again, and makes a copy of an agent.", signals: ["spawn", "start", "resume", "fork"] },
+  { id: "start_agents", name: "Start agents", what: "It starts new agents, starts an agent again, and makes a copy of an agent. It makes a machine, and it starts a setup agent that installs an application.", signals: ["spawn", "start", "resume", "fork", "make_machine", "install_application"] },
   { id: "talk_to_agents", name: "Talk to agents", what: "It gives an agent a message from you, and it gives an agent your answer to a question.", signals: ["tell", "answer_question"] },
   { id: "pause_and_test_agents", name: "Pause, save and test agents", what: "It pauses an agent, saves the state of its work, and runs the tests on its work.", signals: ["pause", "checkpoint", "run_tests"] },
   { id: "stop_and_remove_agents", name: "Stop and remove agents", what: "It stops an agent, removes an agent or a machine, and puts work back to a saved state.", signals: ["kill", "remove", "rollback", "remove_machine"] },

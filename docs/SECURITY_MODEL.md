@@ -66,6 +66,19 @@ workcell, its network goes through the proxy, and only that Unix user can connec
 no part of it on your computer: it takes a picture from the machine, and for the live view it carries a connection
 to the display, which stops when you stop watching. The live view sends nothing until you push "Take the controls".
 
+An application gets on a machine through a recipe, and the install script of a recipe runs as root while the Demiurge
+builds an image. That build has the network of Docker, not the proxy of a machine, so no gate of a machine applies
+to it. The recipes that come with Shellfiend pin each download and check it. A recipe that a setup agent wrote is
+text from an agent that read the web: the approval shows you the whole install script, and nothing is built before
+you allow it. Read it. A script that you allow can put anything in the image, and each agent on a machine with
+that application runs what it installed.
+
+A machine that runs gets an application in the same way, because no install script runs inside a machine: the
+Demiurge stops the machine, builds the recipe on an image of the machine as it was, and starts it again. The network
+profile of the machine does not change for it, and no agent gets root or the web for it. A setup agent has root and
+the public web, and for that reason it works on a machine of its own, never on a machine with your work. That
+machine is removed when the recipe is kept and the agent ended.
+
 While you have the controls, the mouse and the keys of the agent wait, and "Private" stops its looks at the display.
 The `app` command in the machine keeps these rules, so that you and the agent do not use one mouse at the same
 time. They are not part of the wall. The display is the agent's own: its tools for the application continue, and a

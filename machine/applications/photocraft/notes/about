@@ -1,0 +1,11 @@
+PhotoCraft 0.24, an editor for pictures with layers, in the way of Photoshop. It gives tools that act on the open window.
+
+Start:   app start photocraft              (or with a file: app start photocraft picture.png)
+Tools:   app tools            (the list)      app tools <tool>   (all about one)
+         Use the tools first. They run the same commands as the menus, they tell you what is on the screen, and they
+         give errors in plain words. Wait some seconds after the start before the first tool.
+Look:    app look "your question"
+
+Things to know:
+- PhotoCraft reads and writes files only under your home folder. Give full paths.
+- It is a young program: when a tool fails, read the error, and try the command a different way before the mouse.

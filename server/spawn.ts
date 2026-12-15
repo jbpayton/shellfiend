@@ -1,6 +1,7 @@
 // Spawning: from "this repository, these goals, this much reach" to running workcells. The same request can be
 // planned first: the plan is the capability map and the posture the workcells would have, computed by the same
 // code that computes them for running workcells, so what the user approves is what they get.
+import { recipesFor, type Recipe } from "./applications_installed_on_a_machine.ts";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { basename, resolve } from "node:path";
@@ -71,6 +72,8 @@ export interface SpawnRequest {
   pictures?: string[];
   /** "shared_machine": one new machine for all of them. "machine_each": a machine per workcell. Or the id of a running machine. */
   placement?: string;
+  /** Applications with a window for the new machines: the names of recipes. With a machine that runs, it must have them. */
+  applications?: string[];
   network?: NetworkProfile | Partial<NetworkShape>;
   approved_domains?: string[];
   cells_have_root?: boolean;
@@ -108,7 +111,7 @@ export interface SpawnRequest {
 }
 
 interface Settled {
-  goals: string[]; names: (string | undefined)[]; repo: string | undefined; more_repos: string[]; model: string; placement: string; existing: Machine | undefined;
+  goals: string[]; names: (string | undefined)[]; repo: string | undefined; more_repos: string[]; model: string; placement: string; existing: Machine | undefined; applications: Recipe[];
   network: NetworkShape; cells_have_root: boolean; credentials: string[]; capabilities: Record<string, GateLevel>;
   persona: string | null; skills: string[]; stays: boolean; no_own_memory: string;
   who_decides: Cell["who_decides"]; group: string | null; open_repositories: Cell["open_repositories"]; memory: Cell["memory"];
@@ -138,6 +141,9 @@ async function settle(request: SpawnRequest): Promise<Settled> {
     existing = machines.get(placement) ?? machines.all().find((m) => m.name === placement && m.state === "running");
     if (!existing || existing.state !== "running" || existing.extension_id) throw new Error(`the machine "${placement}" is not running`);
   }
+  const applications = recipesFor(request.applications);
+  const missing = existing ? applications.filter((recipe) => !existing!.applications?.includes(recipe.name)) : [];
+  if (missing.length) throw new Error(`the machine ${existing!.name} does not have ${missing.map((recipe) => recipe.title).join(" and ")}. Use a new machine, or add the application to that machine first`);
   const asked = typeof request.network === "string" ? { profile: request.network } : request.network ?? {};
   if (asked.profile && !(asked.profile in PROFILE_TEXT)) throw new Error(`"${asked.profile}" is not a network profile`);
   const base = defaultNetwork(asked.profile);
@@ -195,7 +201,7 @@ async function settle(request: SpawnRequest): Promise<Settled> {
     skills: [...new Set([...skillsForNewAgents(), ...(Array.isArray(request.skills) ? request.skills : []).map((skill) => findSkill(skill).id)])],
     who_decides, group, open_repositories, memory, new_store: newStore ? { ...newStore, attachment: attachmentOfNew } : null,
     goals, names: goals.map((goal, n) => request.names?.[n] || (goals.filter((g) => g === goal).length > 1 ? `attempt-${n + 1}` : undefined)),
-    repo, more_repos, model, placement, existing, network,
+    repo, more_repos, model, placement, existing, network, applications,
     // A workcell alone on its machine may have root: the machine is the wall. Workcells that share a machine do not,
     // because root there could read the others' files and speak with their identity.
     cells_have_root: existing ? existing.cells_have_root : request.cells_have_root ?? (placement === "machine_each"),
@@ -257,6 +263,8 @@ export async function planSpawn(request: SpawnRequest) {
     repo: settled.repo ?? null, more_repos: settled.more_repos, model: settled.model,
     machines: settled.existing ? `on the running machine ${settled.existing.name}` : machineCount === 1 ? (settled.goals.length > 1 ? "one new machine for all of them" : "one new machine") : `${machineCount} new machines, one for each agent`,
     shared: (settled.existing ? 1 : 0) + settled.goals.length > 1 && settled.placement !== "machine_each",
+    /** The applications that the new machines get, and whether a build comes first. */
+    applications: settled.existing ? [] : settled.applications.map((recipe) => ({ name: recipe.name, title: recipe.title, uses_a_gpu: recipe.uses_a_gpu })),
     cells_have_root: settled.cells_have_root,
     network: machine.network, network_says: PROFILE_TEXT[machine.network.profile],
     credentials: settled.credentials, limits: planned.limits,
@@ -283,7 +291,7 @@ export async function spawn(request: SpawnRequest): Promise<{ cells: ReturnType<
     put("setting", "recent_repos", { value: [settled.repo, ...recent.filter((path) => path !== settled.repo)].slice(0, 12) });
   }
   for (const path of [settled.repo, ...(settled.more_repos ?? [])]) if (path) anAgentWorksOn(path);
-  const newMachine = () => createMachine({ network: settled.network, cells_have_root: settled.cells_have_root, limits: settled.machine_limits });
+  const newMachine = () => createMachine({ applications: settled.applications.map((recipe) => recipe.name), network: settled.network, cells_have_root: settled.cells_have_root, limits: settled.machine_limits });
   const shared = settled.existing ?? (settled.placement === "machine_each" ? undefined : await newMachine());
   // A new memory store is made one time, before the workcells, and attached to each of them.
   if (settled.new_store) {

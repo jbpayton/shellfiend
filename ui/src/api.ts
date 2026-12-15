@@ -16,7 +16,7 @@ export interface NetworkShape {
 export interface Machine {
   id: string; name: string; image: string; container: string; subnet: string; address: string;
   network: NetworkShape; cells_have_root: boolean; limits: { cpus: number; memory_gb: number; pids: number };
-  state: "starting" | "running" | "stopped" | "failed"; created_at: string; error?: string; extension_id?: string; gpu?: boolean;
+  state: "starting" | "running" | "stopped" | "failed"; created_at: string; error?: string; extension_id?: string; gpu?: boolean; /** Set when the image has a desktop: the names of the applications that are installed with notes. */ applications?: string[];
 }
 export interface Workspace { repo_path: string; repo_name: string; base_commit: string; base_branch: string; branch: string; path: string }
 export interface Cell {
@@ -179,6 +179,8 @@ export interface WaysToBeTold {
   repeat_unanswered: { every_minutes: number; times: number };
 }
 export interface CapabilityInfo { name: string; description: string; arguments: Record<string, string>; risk: string; default_gate: GateLevel; extension_id: string | null }
+/** An application that a new machine can get. */
+export interface Recipe { name: string; title: string; about: string; uses_a_gpu: boolean; from: "shellfiend" | "user" }
 export interface SignalInfo { type: string; target: string; what: string; arguments: Record<string, string> }
 export interface Gateway { id: string; kind: "telegram"; credential: string; chat: string; state?: string; /** For a group: the one person who counts as the user. */ owner?: { id: string; name: string } }
 export interface ChannelPost { channel: string; n: number; at: string; from: { kind: "user" | "cell" | "gateway" | "demiurge"; id: string; name: string }; text: string }
@@ -271,7 +273,7 @@ export interface RepositoryInTheList {
 }
 export interface Signal { type: string; [argument: string]: any }
 export interface SpawnPlan {
-  request: Signal; workcells: { goal: string; name: string }[]; repo: string | null; /** The other repositories of each workcell. */ more_repos?: string[]; model: string; machines: string; shared: boolean;
+  request: Signal; workcells: { goal: string; name: string }[]; repo: string | null; /** The other repositories of each workcell. */ more_repos?: string[]; model: string; machines: string; shared: boolean; /** The applications that the new machines get. */ applications?: { name: string; title: string; uses_a_gpu: boolean }[];
   cells_have_root: boolean; network: NetworkShape; network_says: string; credentials: string[];
   limits: { max_turns: number; max_minutes: number; max_tokens: number; max_workcells_stood_up: number }; capability_map: CapabilityMap; posture: Posture;
   /** Where these workcells may stand up workcells of their own, each with its gate; both null when they may not. */

@@ -4,6 +4,7 @@
 // its own token (see the_cockpit_on_other_devices.ts).
 // No workcell can reach either: a machine has no route to the host at all, and the proxy refuses the control plane's
 // port on this computer whatever a machine's private allow list says.
+import { recipes } from "./applications_installed_on_a_machine.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { PLUGIN_FOLDERS, answerOfAPlugin, cockpitPartOf, fileOfAPlugin, findPlugins, setPlugin } from "./plugins.ts";
 import { createServer as createSecureServer } from "node:https";
@@ -212,6 +213,8 @@ const routes: Route[] = [
   ["POST", /^\/api\/repositories$/, ({ body }) => body.address ? addRepositoryFromAnAddress(body.address, body.name) : body.path ? addRepositoryFromAFolder(body.path) : makeRepository(body.name)],
   ["POST", /^\/api\/repositories\/(repo_[0-9a-f]{12})\/take-off-the-list$/, ({ params }) => takeOffTheList(params[0])],
   ["GET", /^\/api\/directories$/, ({ query }) => listDirectories(query.get("path") || "")],
+  ["GET", /^\/api\/applications$/, () => ({ applications: recipes().map(({ folder: _folder, ...one }) => one) })],
+  ["POST", /^\/api\/applications\/install$/, async ({ body }) => (await applySignal({ type: "install_application", name: body.name, machine: body.machine, how: body.how, model: body.model }, "button")).result],
   ["POST", /^\/api\/spawn\/plan$/, ({ body }) => planSpawn(body)],
   ["POST", /^\/api\/spawn$/, async ({ body }) => (await applySignal({ ...body, type: "spawn" }, body.source || "button")).result],
 
