@@ -21,6 +21,11 @@ export interface Recipe {
   name: string; title: string; about: string;
   /** The machine gets the graphics processor of this computer, when the computer can give one. */
   uses_a_gpu: boolean;
+  /**
+   * The application shows what a person who is not the user wrote: a web browser, a program for mail. A workcell
+   * that starts it gets the mark of a workcell that read untrusted data. Not set for most applications.
+   */
+  shows_content_from_outside?: boolean;
   from: "shellfiend" | "user"; folder: string;
 }
 
@@ -34,7 +39,7 @@ function recipesIn(folder: string, from: Recipe["from"]): Recipe[] {
     if (name !== nameOfARecipe(name) || !existsSync(join(at, "install.sh")) || !existsSync(join(at, "application.json"))) continue;
     try {
       const says = JSON.parse(readFileSync(join(at, "application.json"), "utf8")) as Record<string, unknown>;
-      found.push({ name, title: String(says.title || name).slice(0, 60), about: String(says.about ?? "").slice(0, 300), uses_a_gpu: says.uses_a_gpu === true, from, folder: at });
+      found.push({ name, title: String(says.title || name).slice(0, 60), about: String(says.about ?? "").slice(0, 300), uses_a_gpu: says.uses_a_gpu === true, ...(says.shows_content_from_outside === true ? { shows_content_from_outside: true } : {}), from, folder: at });
     } catch { /* a recipe that cannot be read is not offered */ }
   }
   return found;

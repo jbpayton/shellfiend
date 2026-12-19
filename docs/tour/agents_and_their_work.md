@@ -191,6 +191,13 @@ name. In a run on a local
 model, an agent with a goal of two sentences found Blender on its machine, read the notes for it, started it once
 and built the spaceship in the picture, checking its own renders as it went.
 
+When there is no tool for the job, the agent uses the mouse, and it does not stop to think between clicks. It hands
+over the steps in one command, something like "click the File menu", "click Export", "type sword.glb", "press
+Return", and a model that can see finds each thing on a fresh screenshot and clicks it about a second later. If a
+button is not where the agent expected, or a dialog nobody planned for is in the way, the steps stop there and the
+agent is told what the screen shows. On three small tasks this took a local model about 40 seconds where looking
+and clicking one step at a time took about 95.
+
 "Drive" on a tile gives you the mouse and the keyboard of that window, and the timeline records each click as
 yours. Until you press it, nothing you do on the wall reaches the program. "Watch" opens the desktop live, so you
 see the agent work as it happens. There you can take the controls: the agent's mouse and keys wait while you have

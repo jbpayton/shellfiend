@@ -30,7 +30,7 @@ ${how ? `What the user said about it: ${how}\n\n` : ""}You have root (sudo) and 
 3. Start it with \`app start <command>\`, wait, and look with \`app look\`. Its window must show. If it needs a flag to work on a display with no monitor, find the flag.
 4. See if it gives an agent a better way in than the mouse: a tool server (MCP), a scripting interface, a command line for work with no window. Try what you find.
 5. Write the recipe in the folder ~/recipe:
-   - application.json: {"name": "${name}", "title": "${title}", "about": "<one sentence: what it is for>", "uses_a_gpu": <true when it draws with a graphics processor, else false>}
+   - application.json: {"name": "${name}", "title": "${title}", "about": "<one sentence: what it is for>", "uses_a_gpu": <true when it draws with a graphics processor, else false>}. Add "shows_content_from_outside": true only when its work is to show what other people wrote (a web browser, a program for mail or chat)
    - install.sh: a script for sh that installs it as root on a new machine, from nothing, with no question to a person. Begin with "set -eu". Give each download a version and check it with sha256sum. Remove the files that are only for the install.
    - notes/about: plain text for the agents that will use it. The first line says what the application is. Then how to start it, and the things to know that cost you time. Write only what you saw work.
    - notes/start (optional, executable): a script that starts it in the right way, when a plain command is not enough. \`app start ${name}\` runs it.
@@ -85,14 +85,14 @@ async function takeTheRecipeFrom(cell: Cell, folder: string): Promise<Recipe> {
   const name = nameOfARecipe(says.name);
   if (!name || name !== says.name) throw new Error('application.json needs "name": lower case letters, digits and "-"');
   if (!String(says.title ?? "").trim() || !String(says.about ?? "").trim()) throw new Error('application.json needs "title" and "about"');
-  return { name, title: String(says.title).slice(0, 60), about: String(says.about).slice(0, 300), uses_a_gpu: says.uses_a_gpu === true, from: "user", folder: staged };
+  return { name, title: String(says.title).slice(0, 60), about: String(says.about).slice(0, 300), uses_a_gpu: says.uses_a_gpu === true, ...(says.shows_content_from_outside === true ? { shows_content_from_outside: true } : {}), from: "user", folder: staged };
 }
 
 function staged(cell: Cell): Recipe {
   const folder = stagedFor(cell);
   if (!existsSync(join(folder, "application.json"))) throw new Error(`there is no offered recipe. Offer one first: sf call ${OFFER_A_RECIPE} folder=<folder>`);
   const says = JSON.parse(readFileSync(join(folder, "application.json"), "utf8")) as Record<string, unknown>;
-  return { name: String(says.name), title: String(says.title), about: String(says.about), uses_a_gpu: says.uses_a_gpu === true, from: "user", folder };
+  return { name: String(says.name), title: String(says.title), about: String(says.about), uses_a_gpu: says.uses_a_gpu === true, ...(says.shows_content_from_outside === true ? { shows_content_from_outside: true } : {}), from: "user", folder };
 }
 
 export function registerRecipesFromSetupAgents(): void {
@@ -123,7 +123,7 @@ export function registerRecipesFromSetupAgents(): void {
       const goesTo = machines.get(get<ItsWork>(WORK_OF_A_SETUP_AGENT, cell.id)?.for_machine ?? "");
       return {
         title: `Keep a recipe that installs ${recipe.title}`,
-        explanation: `${cell.name} wrote how to install ${recipe.title}: ${recipe.about} If you allow it, the Demiurge runs the install script below as root in a new machine image, to see that it works. Then each new machine can get ${recipe.title}${recipe.uses_a_gpu ? ", with the graphics processor of this computer" : ""}.${again ? ` This takes the place of the recipe for ${again.title} that ${again.from === "user" ? "you have" : "comes with Shellfiend"}.` : ""}${goesTo?.state === "running" ? ` Then the machine ${goesTo.name} gets it: that machine stops for some minutes and starts again.` : ""} The script comes from an agent that read the web: read it before you allow it.`,
+        explanation: `${cell.name} wrote how to install ${recipe.title}: ${recipe.about} If you allow it, the Demiurge runs the install script below as root in a new machine image, to see that it works. Then each new machine can get ${recipe.title}${recipe.uses_a_gpu ? ", with the graphics processor of this computer" : ""}.${recipe.shows_content_from_outside ? ` The recipe says that ${recipe.title} shows content from outside: after an agent starts it, the sends of that agent off this computer need approval.` : ""}${again ? ` This takes the place of the recipe for ${again.title} that ${again.from === "user" ? "you have" : "comes with Shellfiend"}.` : ""}${goesTo?.state === "running" ? ` Then the machine ${goesTo.name} gets it: that machine stops for some minutes and starts again.` : ""} The script comes from an agent that read the web: read it before you allow it.`,
         destination: `the recipes on this computer (${readdirSync(join(recipe.folder, "notes")).length} files of notes)`,
         payload_sample: readFileSync(join(recipe.folder, "install.sh"), "utf8").slice(0, 6000),
       };

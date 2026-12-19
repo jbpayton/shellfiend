@@ -21,7 +21,8 @@ const { recipes, recipesFor, RECIPES_OF_THE_USER } = await import("../server/app
 const { registerRecipesFromSetupAgents, OFFER_A_RECIPE, SAVE_A_RECIPE } = await import("../server/a_setup_agent_installs_an_application.ts");
 const { describeSignal } = await import("../server/signals.ts");
 const { addApplicationsTo } = await import("../server/a_running_machine_gets_an_application.ts");
-const { machines } = await import("../server/registry.ts");
+const { machines, cells } = await import("../server/registry.ts");
+const { registerApplicationCapability } = await import("../server/applications_with_a_window.ts");
 type Cell = import("../server/types.ts").Cell;
 type Machine = import("../server/types.ts").Machine;
 
@@ -34,10 +35,11 @@ const images = async () => (await docker(["images", "--format", "{{.Repository}}
 before(async () => {
   registerBuiltInCapabilities();
   registerRecipesFromSetupAgents();
+  registerApplicationCapability();
   await startChannel();
   rmSync(RECIPES_OF_THE_USER, { recursive: true, force: true });
   mkdirSync(join(LAMP, "notes"), { recursive: true });
-  writeFileSync(join(LAMP, "application.json"), JSON.stringify({ name: "signal-lamp", title: "Signal Lamp", about: "A lamp with one button.", uses_a_gpu: false }));
+  writeFileSync(join(LAMP, "application.json"), JSON.stringify({ name: "signal-lamp", title: "Signal Lamp", about: "A lamp with one button.", uses_a_gpu: false, shows_content_from_outside: true }));
   writeFileSync(join(LAMP, "install.sh"), "#!/bin/sh\nset -eu\nprintf '#!/bin/sh\\necho lamp\\n' > /usr/local/bin/signal-lamp\nchmod 755 /usr/local/bin/signal-lamp\n");
   writeFileSync(join(LAMP, "notes", "about"), "Signal Lamp, a lamp with one button.\n");
 });
@@ -107,6 +109,11 @@ test("a setup agent offers a recipe: one that does not build is not kept, and on
   assert.deepEqual(machine.applications, ["signal-lamp", "tide-bell"]);
   const cell = await createCell({ machine_id: machine.id, goal: "Ring the bell" });
   assert.equal((await cellShell(cell, "tide-bell && signal-lamp")).output.trim(), "bell\nlamp");
+  // Only an application whose recipe says that it shows content from outside marks the workcell that starts it.
+  assert.equal((await callCapability(cell, "application.report", { command: "tide-bell --loud", title: "Tide Bell" })).status, "ok");
+  assert.ok(!cells.get(cell.id)!.read_untrusted_data, "an application does not mark a workcell");
+  await callCapability(cell, "application.report", { command: "tide-bell --loud, signal-lamp", title: "Signal Lamp" });
+  assert.deepEqual(cells.get(cell.id)!.read_untrusted_data?.from, ["the application Signal Lamp"]);
 });
 
 test("a machine that runs gets an application: it starts again from itself with the application, and its files stay", { timeout: 600_000 }, async () => {

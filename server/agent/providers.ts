@@ -19,6 +19,8 @@ export interface ChatMessage {
   content: string;
   /** Pictures that go with a user message, for a model that takes pictures: the type (image/png) and the bytes in base64. */
   pictures?: { type: string; base64: string }[];
+  /** The path of the picture in this message, when it stays in the conversation of an agent until the agent lets it go. */
+  picture_that_stays?: string;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   /**
@@ -55,6 +57,11 @@ export interface ChatOptions {
    * "pictures", "deciding_agent:<id>" or "store:<id>". The map shows the request on the line of that part.
    */
   part?: string;
+  /**
+   * The answer is short and needs no reasoning first (where a thing is in a picture, yes or no). The settings of the
+   * endpoint for reasoning are left out of this one request. An endpoint that refuses that is asked as it is set.
+   */
+  without_reasoning?: boolean;
 }
 
 export async function chat(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions = {}): Promise<ChatResult> {
@@ -246,7 +253,7 @@ const hostOf = (url: string): string => { try { return new URL(url).hostname; } 
 const cachedOf = (tokens: unknown): { cached_prompt_tokens?: number } => (Number(tokens) > 0 ? { cached_prompt_tokens: Math.floor(Number(tokens)) } : {});
 
 /** What an endpoint refused, learned from its answer, so that the next request does not ask for it again. */
-const learned = new Map<string, { max_completion_tokens?: boolean; no_temperature?: boolean; no_cache_control?: boolean; no_prompt_cache_key?: boolean }>();
+const learned = new Map<string, { max_completion_tokens?: boolean; no_temperature?: boolean; no_cache_control?: boolean; no_prompt_cache_key?: boolean; reasons_always?: boolean }>();
 
 async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions): Promise<ChatResult> {
   const about = learned.get(`${model.base_url} ${model.model}`) ?? {};
@@ -272,6 +279,10 @@ async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: To
     if (/claude|anthropic/i.test(model.model) && !about.no_cache_control) body.cache_control = { type: "ephemeral" };
     if (options.cell_id && /(^|\.)(openai\.com|openrouter\.ai)$/.test(hostOf(model.base_url)) && !about.no_prompt_cache_key) body.prompt_cache_key = options.cell_id;
     Object.assign(body, model.extra_body);
+    if (options.without_reasoning && !about.reasons_always) {
+      for (const field of ["reasoning_effort", "reasoning", "thinking"]) delete body[field];
+      body.chat_template_kwargs = { ...(body.chat_template_kwargs as object | undefined), enable_thinking: false };
+    }
     if (tools.length) body.tools = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
     return body;
   };
@@ -284,6 +295,7 @@ async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: To
       else if ("temperature" in body && !("temperature" in model.extra_body) && /temperature/i.test(error.body)) about.no_temperature = true;
       else if ("prompt_cache_key" in body && !("prompt_cache_key" in model.extra_body) && /prompt_cache_key/.test(error.body)) about.no_prompt_cache_key = true;
       else if ("cache_control" in body && !("cache_control" in model.extra_body) && /cache_control/.test(error.body)) about.no_cache_control = true;
+      else if (options.without_reasoning && !about.reasons_always) about.reasons_always = true;
       else throw error;
     }
   }

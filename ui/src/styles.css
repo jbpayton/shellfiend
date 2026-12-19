@@ -216,6 +216,7 @@ select.input { width: auto; padding-right: 4px; }
 .segmented { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; }
 .segmented button { height: 26px; padding: 0 10px; border: 0; border-right: 1px solid var(--line-2); background: var(--ground); color: var(--dim); cursor: pointer; font-size: 12px; }
 .segmented button:last-child { border-right: 0; }
+.segmented button:disabled { cursor: default; }
 .segmented button.on { background: var(--accent); color: var(--accent-ink); }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; min-height: 28px; background: var(--ground); border: 1px solid var(--line-2); border-radius: var(--radius); }
 .tags input { flex: 1; min-width: 120px; height: 20px !important; border: 0 !important; background: none !important; padding: 0 4px !important; outline: none; }

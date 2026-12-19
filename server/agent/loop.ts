@@ -15,7 +15,8 @@ import { outputAfterTheCheck } from "../a_check_of_untrusted_data_with_a_model.t
 import { aboutItsPersonaAndSkills, putItsSkillsInItsMachine, rememberToldAboutPersonaAndSkills, skillsOfItWithChangedFiles, skillsPathOf, toldAboutPersonaAndSkills } from "../the_library_of_personas_and_skills.ts";
 import { PROFILE_TEXT } from "../policy.ts";
 import { aboutWebSearch } from "../web_search_through_a_search_provider.ts";
-import { aboutLookingAtPictures } from "../an_agent_looks_at_a_picture.ts";
+import { FOLDER_IN_A_WORKCELL as FOLDER_OF_PICTURES_FROM_THE_USER } from "../pictures_from_the_user.ts";
+import { aboutLookingAtPictures, agentsAtWorkAreKnownWith, picturesThatWaitFor, theEndpointRefusedThePicture } from "../an_agent_looks_at_a_picture.ts";
 import { aboutApplications } from "../applications_with_a_window.ts";
 import { aboutToolsOfMcpServers } from "../tools_of_mcp_servers.ts";
 import { linesOfPluginsAfterShortening, linesOfPluginsFor, pluginsTellAgentsWith, pluginsSizeMessagesWith } from "../plugins.ts";
@@ -369,8 +370,28 @@ async function runBash(cell: Cell, machine: Machine, run: Run, command: string, 
 }
 
 function record(cell: Cell, n: number, message: ChatMessage): void {
-  saveTranscriptEntry(cell.id, n, { ...message, at: now() });
-  publish("transcript", { n, ...message }, cell.id);
+  // The record of the conversation is text. A picture that the agent saw is not kept in it: the file is in the workcell.
+  const { pictures, ...text } = message;
+  if (pictures?.length) text.content += "\n[The picture itself is not in the record of the conversation.]";
+  saveTranscriptEntry(cell.id, n, { ...text, at: now() });
+  publish("transcript", { n, ...text }, cell.id);
+}
+
+/**
+ * Take the pictures out of the conversation, with a line in their place. Only the pictures of the newest look of an
+ * agent stay: a picture is large, and the words of the agent about it are what it keeps.
+ */
+function takeOutThePictures(messages: ChatMessage[], why: string, which: (message: ChatMessage) => boolean = () => true): void {
+  let changed = false;
+  for (const message of messages) {
+    if (!message.pictures?.length || !which(message)) continue;
+    delete message.pictures;
+    delete message.picture_that_stays;
+    message.content += `\n[The picture is no longer in this conversation: ${why}]`;
+    changed = true;
+  }
+  // A signed reasoning block is bound to the messages before it.
+  if (changed) dropReasoningBlocks(messages);
 }
 
 /** Start (or continue) the agent for a workcell. Returns at once; the loop runs on its own. */
@@ -547,6 +568,19 @@ async function loop(cellId: string, run: Run): Promise<void> {
       if (!text.startsWith(FROM_THE_CONTROL_PLANE) && !text.startsWith("[on the channel #")) await giveRelatedLines(text);
     }
     remove(MESSAGES_THAT_WAIT, cellId);
+    // The pictures that the agent asked to see at its last step. They take the place of those that it saw before.
+    const toSee = picturesThatWaitFor(cellId);
+    if (toSee.length) {
+      // A picture that stays is taken out only when the agent lets it go or looks at the same file again. Each other one goes.
+      const paths = new Set(toSee.map((one) => one.path));
+      takeOutThePictures(messages, "a newer look took its place, or you let it go. What you said about it then is what you have. To see it again: sf call picture.see path=<file>", (message) => !message.picture_that_stays || paths.has(message.picture_that_stays));
+      for (const one of toSee) {
+        if (one.let_go) continue;
+        const fromTheUser = one.path.split("/").includes(FOLDER_OF_PICTURES_FROM_THE_USER), stays = one.keep ?? fromTheUser;
+        const howLong = stays ? `${one.keep ? "It stays" : "The user gave it, so it stays"} in your conversation while your other looks come and go. To let it go: sf call picture.see path=${one.path} keep=false` : "It stays until your next look, so say what you see. To keep it in view for longer: sf call picture.see path=<file> keep=true";
+        push({ role: "user", content: `${FROM_THE_CONTROL_PLANE} This is the picture ${one.path}, as you asked. You see it yourself. ${howLong}.${one.question ? ` You asked: ${one.question}` : ""}`, pictures: [{ type: one.type, base64: one.base64 }], ...(stays ? { picture_that_stays: one.path } : {}) });
+      }
+    }
     const minutes = minutesWorked();
     // The limits of a persistent agent are for one piece of work, from one signal to the rest after it, and it has a limit for one day.
     const tokensToday = cell.tokens_of_the_day?.day === new Date().toDateString() ? cell.tokens_of_the_day.tokens : 0;
@@ -598,6 +632,12 @@ async function loop(cellId: string, run: Run): Promise<void> {
       } catch (error) {
         if (run.abort.signal.aborted) return;
         const status = error instanceof ModelCallError ? error.status : -1;
+        // An endpoint that does not take the pictures in the conversation: they are taken out, and the agent asks a model that can see.
+        if (messages.some((message) => message.pictures?.length) && theEndpointRefusedThePicture(model, error)) {
+          takeOutThePictures(messages, `your model does not take pictures. Ask a model that can see: sf call picture.look path=<file> question="…"`);
+          attempt -= 1;
+          continue;
+        }
         // A conversation that is too long for the endpoint is made shorter, and the agent asks again at once.
         const tooLong = /context/i.test((error as Error).message);
         // An endpoint that cannot read the command the model wrote is not down: the reply was bad, and to wait does not
@@ -622,7 +662,10 @@ async function loop(cellId: string, run: Run): Promise<void> {
         if (!(notTheAgent || tooLong) || (!notTheAgent && attempt >= WAITS_FOR_THE_MODEL_SECONDS.length)) throw error;
         const wait = tooLong && status < 500 ? 1 : WAITS_FOR_THE_MODEL_SECONDS[Math.min(attempt, WAITS_FOR_THE_MODEL_SECONDS.length - 1)];
         emit("model.waited_for", `${cell.name} waits ${wait} seconds for its model and then asks again: ${String((error as Error).message).slice(0, 200)}`, { machine_id: machine.id, cell_id: cellId }, { attempt: attempt + 1, status });
-        // When the endpoint has no room for the conversation, less of the old output goes with the next request.
+        // When the endpoint has no room for the conversation, less of the old output goes with the next request, and
+        // the picture that stayed for the longest time is taken out.
+        const oldestThatStays = tooLong ? messages.find((message) => message.picture_that_stays && message.pictures?.length) : undefined;
+        if (oldestThatStays) takeOutThePictures(messages, "there was no room for it in your conversation. Keep fewer pictures", (message) => message === oldestThatStays);
         if (tooLong) shrink(messages, model.context_tokens, Math.floor(model.context_tokens / (attempt + 1)));
         const began = Date.now();
         await new Promise<void>((resolve) => { const timer = setTimeout(resolve, wait * 1000); run.abort.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true }); });
@@ -890,6 +933,7 @@ export function noteForTheAgent(cellId: string, text: string): void {
   record(cell, before, { role: "user", content: said });
 }
 pluginsTellAgentsWith(noteForTheAgent);
+agentsAtWorkAreKnownWith(isRunning);
 pluginsSizeMessagesWith(roomForOneMessage);
 
 /**

@@ -45,6 +45,8 @@ before(async () => {
   for (const n of [1, 2, 3, 4, 5]) writeNote({ scope: "tide-tables", name: `high-water-${n}`, text: `High water number ${n} at the mole. ${"The lamp of the mole was lit. ".repeat(130)}` }, "user");
   writeNote({ scope: "harbour-log", name: "the-pilot", text: "The pilot of the harbour is Ruth Calder. She knows the bar at low water." }, "user");
   writeFileSync(join(vault, "charts.md"), "# Charts\n\nThe chart of the outer bar is in drawer four.\n");
+  // A run that was stopped can leave the store.
+  for (const left of stores.listMemoryStores().filter((one) => one.name === "Chart room")) await stores.removeMemoryStore(left.id);
   vaultStore = await stores.createMemoryStore({ kind: "folder_of_markdown_files", name: "Chart room", folder: vault });
   server = createServer((request, response) => {
     const chunks: Buffer[] = [];

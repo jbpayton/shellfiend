@@ -11,7 +11,7 @@ services, the line of requests, the lookups in the memory stores.
 npm test
 ```
 
-231 tests in 35 files. Some of the claims they prove:
+233 tests in 35 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |
@@ -30,9 +30,10 @@ npm test
 | A raw tunnel carries bytes only for the profile that has it, and not to a private address | `tests/attacks_on_the_network_boundary.test.ts` |
 | A proxy that cannot ask the Demiurge refuses each request | `tests/attacks_on_the_network_boundary.test.ts` |
 | No machine can be pointed at the Demiurge, whatever its lists say (a test of the check, with no container) | `tests/the_cockpit_on_other_devices.test.ts` |
-| After a workcell read a web page, its next send to the web waits for you, and a read does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
+| When you set that sends are asked about after untrusted data: after a workcell read a web page, its next send to the web waits for you, and a read does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
 | A request that says no workcell gets no way around the mark or the count of bytes, and a GET that carries data is a send | `tests/a_workcell_that_read_untrusted_data.test.ts` |
-| After the mark, output with an order for an AI in it reaches the agent with a warning, or waits for you if you set that; the text cannot name the letters of the answer or the end of the data, and a result lowers no gate | `tests/a_check_of_untrusted_data_with_a_model.test.ts` |
+| When you turned the check on: after the mark, output with an order for an AI in it reaches the agent with a warning, or waits for you if you set that; the text cannot name the letters of the answer or the end of the data, and a result lowers no gate | `tests/a_check_of_untrusted_data_with_a_model.test.ts` |
+| An agent at work sees a picture itself, also after it read the web, a new look takes the place of the look before it, a picture of the user and a picture that the agent keeps stay, and when you set that a model checks untrusted data, a model looks for a marked workcell | `tests/an_agent_looks_at_a_picture.test.ts` |
 | An agent asks about a picture in its workcell, a model that takes pictures gets it in a request with no tools, in the OpenAI and the Anthropic format, and the answer comes back as data | `tests/an_agent_looks_at_a_picture.test.ts` |
 | A new repository gets a first commit, only a public https address is fetched, the work of an agent with no repository becomes one and lands after that, and an agent that asks for a repository needs approval by default | `tests/the_repositories_of_the_user.test.ts` |
 | A picture that you give with a sentence reaches the model of the Demiurge, the spawn or the tell that it proposes says if the picture goes with it, and the agent gets it as a file of its own before it starts; a model that takes no pictures gets the words of one that does | `tests/pictures_from_the_user.test.ts` |
@@ -40,11 +41,12 @@ npm test
 | The Demiurge and the agents read the memory stores a page at a time, and an agent sees only the stores that it was given | `tests/looking_into_memory_stores.test.ts` |
 | A capability that each agent has shows on the seal with the gate that a call gets, and when you deny it for one agent, the call of that agent is refused | `tests/an_agent_looks_at_a_picture.test.ts` |
 | An agent starts a program with a window, clicks and types in it, and the user sees and uses the same window; each workcell has a display that the others cannot reach | `tests/applications_with_a_window.test.ts` |
+| An agent gives some steps in one command: a model finds each thing on a new screenshot and the click comes at once, a thing that is not there stops the steps, and a dialog that nobody named is left alone | `tests/applications_with_a_window.test.ts` |
 | The user watches a display live and takes the mouse and the keyboard: those of the agent wait and are not sent after the wait, a private display gives no picture, an agent asks for the user at its display, and a live view that stops gives the controls back | `tests/applications_with_a_window.test.ts` |
 | A machine gets its applications from recipes: the image is built one time, a recipe from a setup agent is kept only when it builds, and only plain small files come out of the workcell | `tests/applications_installed_on_a_machine.test.ts` |
 | A machine that runs gets an application: it starts again from itself with the application, with its files, its address and what it had | `tests/applications_installed_on_a_machine.test.ts` |
 | A program that stops is not shown as running, and a machine gets a GPU only when Docker can give one | `tests/applications_with_a_window.test.ts` |
-| What an untrusted MCP server gives back reaches the agent marked as data; a tool that writes needs approval after that, a tool that only reads does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
+| What an untrusted MCP server gives back reaches the agent marked as data; with the same setting, a tool that writes needs approval after that, and a tool that only reads does not | `tests/a_workcell_that_read_untrusted_data.test.ts` |
 | The boundary applies to the browser in a workcell too | `tests/browser_in_a_workcell.test.ts` |
 | A signal that widens access is marked by the code, not by the model | `tests/signals_and_spawn_plan.test.ts` |
 | A sentence makes a proposal, and nothing is created until you apply it | `tests/signals_and_spawn_plan.test.ts` |

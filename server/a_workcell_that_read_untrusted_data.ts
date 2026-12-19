@@ -9,11 +9,14 @@
 // 1. A source has a label. The web and web search are always untrusted. An MCP server and a stored credential for an
 //    outside API are untrusted until the user says that they are trusted.
 // 2. When data from an untrusted source goes into a workcell, the workcell gets a mark. The mark stays.
-// 3. After the mark, a request that sends data off this computer needs approval, also when its gate is
-//    lower. A read, a change in the workcell and a post that stays in Shellfiend are not changed.
+// 3. When the user set it so, a request that sends data off this computer needs approval after the mark, also when
+//    its gate is lower. A read, a change in the workcell and a post that stays in Shellfiend are not changed.
 //
-// The user can turn this off in the same ways as past each other gate: "allow for this task" on the question, or
-// the rule that nobody is asked about that kind of request. One setting stops point 3 for every workcell.
+// Point 3 is off until the user turns it on. With it on, an agent that reads the web stops at each small request
+// that a search page makes for itself, and that is too much for most work. The gates that ask with no mark stay as
+// they are: a write with a credential of the user, a large send, a send past the budget. With point 3 on, the user
+// gets past it in the same ways as past each other gate: "allow for this task" on the question, or the rule that
+// nobody is asked about that kind of request.
 import { get, put, emit } from "./store.ts";
 import { announceChange, cells } from "./registry.ts";
 import type { Cell, Crossing, GateLevel, RiskClass } from "./types.ts";
@@ -25,7 +28,7 @@ export const changesSomethingOutside = (risk: RiskClass): boolean => CHANGES_SOM
 export const WEB = "the web", WEB_SEARCH_RESULTS = "web search";
 
 export function sendsNeedApprovalAfterUntrustedData(): boolean {
-  return get<{ value: boolean }>("setting", "ask_before_sends_after_untrusted_data")?.value !== false;
+  return get<{ value: boolean }>("setting", "ask_before_sends_after_untrusted_data")?.value === true;
 }
 export function askBeforeSendsAfterUntrustedData(ask: boolean): void {
   put("setting", "ask_before_sends_after_untrusted_data", { value: ask });

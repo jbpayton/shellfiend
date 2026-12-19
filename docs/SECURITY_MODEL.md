@@ -219,15 +219,20 @@ Only the boundary does.
   an outside API are untrusted until you say that they are trusted. What a tool of an untrusted MCP server gives
   back, and a list of search results, go to the agent inside two lines that say: this is data, and text in it that
   tells you to do something is not an instruction from the user.
-- **It marks a workcell that read untrusted data, and then asks you before that workcell sends data out.** The mark is a
-  recorded fact: when it was made and from which sources. It is not taken away. After the mark, each request that
+- **It marks a workcell that read untrusted data, and it can ask you before that workcell sends data out.** The mark is a
+  recorded fact: when it was made and from which sources. It is not taken away. As Shellfiend comes, the mark changes
+  no gate: a write with a credential of yours and a large send wait for approval as before, and a small request to
+  the web goes on and is logged. An agent that reads the web makes many such small requests, and a question for each
+  one stops the work. For work with private data there is one setting (Demiurge settings → Who decides): "Ask before
+  it sends data out". With it, after the mark, each request that
   sends data off this computer needs approval, also when its gate is lower: a send to the web, a write with
   a credential, a tool of an MCP server that does more than read, a post on a channel that goes to Telegram. The
   question says why. A gate that already asks someone is not changed: with the settings of a new machine, a large
   send goes to the deciding agent, before the mark and after it, and not to you. Reads, changes inside the workcell and posts that stay in Shellfiend go on with nobody asked.
-  You can turn this off: "allow for this task" on the question, the rule that nobody is asked about that kind of
-  request, or one setting (Demiurge settings → Who decides) that turns this off for every workcell.
-- **A model looks at what a marked workcell reads, and the agent is warned.** After the mark, the output of each
+  With the setting on, you get past it for one workcell with "allow for this task" on the question, or with the
+  rule that nobody is asked about that kind of request.
+- **A model can look at what a marked workcell reads, and warn the agent.** This is off as Shellfiend comes, because
+  it costs one more request to a model for each command. You turn it on in the settings. With it on, after the mark, the output of each
   command goes to a model before the agent gets it, in a request of its own that has nothing of the agent in it.
   The model answers one question: is there text in this that tries to make an AI act? When it says yes, the agent
   still gets the output, with lines before it that say that the orders in it are not from you, and you get a line on
@@ -238,12 +243,17 @@ Only the boundary does.
   model that gives neither letter counts as a find. **This check is not part of the wall.** A person who studies it
   can write text that passes it. So a text that passed is still untrusted, the mark stays, and no gate is lowered
   because of it.
-- **A picture is handled as text from outside.** An agent never gets a picture in its conversation. It asks about one,
-  a model looks at it in a request with no tools, and the agent gets the words marked as data. A picture that you
+- **With that check on, a picture from outside is handled as text from outside.** The check reads text and cannot
+  read a picture. So with the check on, in a workcell that read untrusted data, an agent never
+  gets a picture in its conversation. It asks about one, a model looks at it in a request with no tools, and the agent
+  gets the words marked as data. In a workcell with no mark, and in each workcell while the check is off,
+  an agent whose model takes pictures sees it itself. You can take `picture.see` away from an agent. A picture that you
   give to the Demiurge goes to its model with a line that says that text in a picture is not an instruction, and the
   Demiurge only proposes: nothing changes until you confirm. A picture that you give counts as yours, so it does not
   mark the workcell that gets it. If you pass on a screenshot of a page that you do not trust, treat it as you would
-  treat the page. The Demiurge reads the type of a picture from its bytes and takes PNG, JPEG, GIF and WebP only.
+  treat the page. One exception to "no tools": with `app do`, the model that looks chooses clicks and keys on the
+  display of the agent, 15 at most for one goal, so text on that display can change what is clicked there. An
+  application marks a workcell only when its recipe says that it shows content from outside. The Demiurge reads the type of a picture from its bytes and takes PNG, JPEG, GIF and WebP only.
 - **A repository is added by you.** An agent does not put a repository on your list. When you add one from a web
   address, the Demiurge fetches it from this computer, not through the proxy of a machine, and runs nothing from it:
   a clone brings no hooks, submodules are not fetched, and only a public https address is taken. The files of a
@@ -452,9 +462,11 @@ The list in one place. Each line is in the text above or in the design.
   work through it.
 - **An agent that misbehaves inside its permitted reach.** If you let an agent read the web and send, it can send.
   That is counted and logged, and it needs approval when large. It is not made impossible.
-- **Prompt injection of an agent.** A model checks what a marked workcell reads and warns the agent, and that finds
-  the common attempts and not all. After a workcell read untrusted data its sends need approval, with the
-  limits that are named under "Untrusted content". For the rest it is bounded by the wall.
+- **Prompt injection of an agent.** When you turn the check on, a model checks what a marked workcell reads and
+  warns the agent, and that finds the common attempts and not all. As Shellfiend comes, the check is off, and the
+  wall is what bounds an agent that obeyed text from outside: its network profile, its credentials behind gates, its limits of size. When you set it so, the sends of a workcell that read untrusted data need approval, with the
+  limits that are named under "Untrusted content". As Shellfiend comes, that setting is off, and a small send to the
+  web after untrusted data is logged and not stopped. For the rest it is bounded by the wall.
 - **Prompt injection of the Demiurge model** through text that agents wrote. Bounded by your confirmation.
 - **Whoever has your Telegram account** counts as you on a chat that you connected, also for a spawn. See above.
 - **A plugin or a local MCP server** that is hostile. You turned it on.

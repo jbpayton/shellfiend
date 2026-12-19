@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""app do: some steps on the display in one command, with no step of the agent between them.
+
+You write the steps. For each step that needs the eyes, a model that can see gets a new screenshot and a short
+question, and the click or the keys come at once. The time from the screenshot to the click is about one second, so
+a thing that moves faster than half of its size in a second can be missed.
+
+  app do "<step>" ["<step>" ...] [expect "<what must be true at the end>"]
+
+A step is one of:
+  click <the thing>         also: doubleclick, rightclick. The model finds the thing on a new screenshot.
+  type <text>               text for the field that has the keyboard. No look.
+  press <keys>              Return, Tab, ctrl+s. No look.
+  <any other sentence>      a small goal. The model chooses the clicks and the keys for it, one for each screenshot.
+
+The model only finds what you named, and for a small goal it chooses only the mouse and the keys of this display.
+When the thing is not there, or when something that the step did not name is in the way (a dialog that asks a
+question), the command stops and says what the display shows. You decide then. (The "app" command uses this file.)
+"""
+import hashlib, json, os, re, struct, subprocess, sys, time
+
+STATE = os.path.expanduser("~/.shellfiend/application")
+PICTURE = STATE + "/do.png"
+# The actions that the model can choose for one small goal. More than this is a goal that is too large for one step.
+MOST_ACTIONS = int(os.environ.get("APP_DO_MOST_ACTIONS", "15"))
+# A model that can see gives a place best on a scale of its own. This program changes it to the points of the display.
+SCALE = "Each number of a box is from 0 to 1000: 0 is the left or the top edge of the picture, and 1000 is the right or the bottom edge."
+began = time.time()
+looks = 0
+
+
+def app(*args):
+    ran = subprocess.run(["app", *args], capture_output=True, text=True)
+    return ran.returncode, (ran.stdout + ran.stderr).strip()
+
+
+def stop(code, said):
+    print(said)
+    print(f"({looks} look{'' if looks == 1 else 's'}, {time.time() - began:.0f} seconds)")
+    sys.exit(code)
+
+
+def picture():
+    """A new screenshot. Gives a mark that is the same when the display did not change."""
+    code, said = app("screenshot", PICTURE)
+    if code != 0:
+        stop(code, said)
+    return hashlib.md5(open(PICTURE, "rb").read()).hexdigest()
+
+
+def settle():
+    """Wait until the display stops changing, for a short time at most: a display that always moves is not waited for."""
+    before, until = picture(), time.time() + 1.5
+    while time.time() < until:
+        time.sleep(0.25)
+        now = picture()
+        if now == before:
+            return
+        before = now
+
+
+def ask(question):
+    """The answer of the model that can see to a question about the newest screenshot: one JSON object."""
+    global looks
+    looks += 1
+    ran = subprocess.run(["sf", "call", "picture.look", f"path={PICTURE}", "short=true", f"question={question} Answer with the JSON object only."], capture_output=True, text=True)
+    said = (ran.stdout + ran.stderr).strip()
+    # The object is on one line, or it is all from the first brace to the last one.
+    for found in [*reversed(re.findall(r"\{.*\}", said)), said[said.find("{"):said.rfind("}") + 1]]:
+        try:
+            answer = json.loads(found)
+            if isinstance(answer, dict):
+                return answer
+        except ValueError:
+            pass
+    stop(2, f"The model that looks gave no answer that this command can read: {said[-300:]}")
+
+
+def point(box):
+    """The middle of a box on the scale of the model, in the points of the display."""
+    with open(PICTURE, "rb") as file:
+        width, height = struct.unpack(">II", file.read(24)[16:24])
+    return round((box[0] + box[2]) / 2 * width / 1000), round((box[1] + box[3]) / 2 * height / 1000)
+
+
+def act(kind, box=None, text=""):
+    if kind in ("click", "doubleclick", "rightclick"):
+        x, y = point(box)
+        code, said = app("click", str(x), str(y), *(["right"] if kind == "rightclick" else []))
+        if code == 0 and kind == "doubleclick":
+            code, said = app("click", str(x), str(y))
+    else:
+        code, said = app("type" if kind == "type" else "key", text)
+    if code != 0:
+        stop(code, said)
+    settle()
+
+
+def has_a_box(answer):
+    box = answer.get("box")
+    return isinstance(box, list) and len(box) == 4 and all(isinstance(one, (int, float)) for one in box)
+
+
+def find(thing):
+    question = (f'Find this on the screenshot: {thing}. If it is there, answer {{"found": true, "name": "<its name or text as the picture shows it>", "box": [<left>, <top>, <right>, <bottom>]}} with the box around it. {SCALE} '
+                'If it has a different name or place now but is clearly the same thing, give that one. '
+                'If it is not there, or a dialog or a message that covers it is in the way, answer {"found": false, "see": "<what is there, with the text of a dialog, in 30 words at most>"}.')
+    picture()
+    where = ask(question)
+    if not (where.get("found") and has_a_box(where)):
+        # A display that was not ready gets one more look.
+        time.sleep(1)
+        picture()
+        where = ask(question)
+    return where
+
+
+def small_goal(goal):
+    did = []
+    for _ in range(MOST_ACTIONS):
+        picture()
+        said = ask(f'You control the application on this screenshot, for one small goal: {goal}. Actions that you did before for it, in order: {json.dumps(did) if did else "none"}. Choose the one next action. Answer with one of: '
+                   f'{{"action": "click", "what": "<the thing>", "box": [<left>, <top>, <right>, <bottom>]}} with the box around the thing ({SCALE}), the same with "doubleclick" or "rightclick", '
+                   '{"action": "type", "text": "<text for the field that has the keyboard>"}, {"action": "key", "keys": "<for example Return, Tab, ctrl+s>"}, '
+                   '{"action": "done", "shows": "<what on the screenshot shows that the goal is reached>"} when the screenshot shows that the goal is reached, or '
+                   '{"action": "stuck", "why": "<why, with the text of a dialog>"} when you cannot go on. When a dialog or a question that the goal did not name is open, do not answer it and do not close it: that is "stuck", with its text.')
+        kind = said.get("action")
+        if kind == "done":
+            return did, f'reached. The model says: {said.get("shows", "")}'
+        if kind in ("click", "doubleclick", "rightclick") and has_a_box(said):
+            act(kind, said["box"])
+            did.append(f'{kind} {said.get("what", "")}'.strip())
+        elif kind == "type":
+            act("type", text=str(said.get("text", "")))
+            did.append(f'type "{said.get("text", "")}"')
+        elif kind == "key":
+            act("key", text=str(said.get("keys", "")))
+            did.append(f'press {said.get("keys", "")}')
+        else:
+            return did, None if kind != "stuck" else f'The model says: {said.get("why", "")}'
+    return did, f"not reached after {MOST_ACTIONS} actions. Give smaller steps"
+
+
+def main(steps):
+    expect = ""
+    if "expect" in steps:
+        at = steps.index("expect")
+        expect, steps = " ".join(steps[at + 1:]), steps[:at]
+    if not steps and not expect:
+        stop(1, __doc__.strip())
+    later = "No later step was done."
+    for number, step in enumerate(steps, 1):
+        verb, _, rest = step.strip().partition(" ")
+        verb = verb.lower()
+        if verb in ("type", "press", "key") and rest:
+            act("type" if verb == "type" else "key", text=rest)
+            print(f"{number}. {step}: done")
+        elif verb in ("click", "doubleclick", "rightclick") and rest:
+            where = find(rest)
+            if not (where.get("found") and has_a_box(where)):
+                stop(2, f'{number}. {step}: NOT DONE. It is not on the display. The model that looks sees: {where.get("see", "nothing that it can name")}\n{later}')
+            act(verb, where["box"])
+            x, y = point(where["box"])
+            print(f'{number}. {step}: done, on "{where.get("name", "")}" at {x} {y}')
+        else:
+            did, end = small_goal(step.strip())
+            actions = "; ".join(did) or "no action"
+            if end is None or not end.startswith("reached"):
+                stop(2, f'{number}. {step}: NOT DONE. Actions before it stopped: {actions}. {end or "The model that looks gave no action."}\n{later}')
+            print(f"{number}. {step}: {end} Actions: {actions}")
+    if not expect:
+        stop(0, "The steps were done. Nothing checked the result: give an expect, or look.")
+    picture()
+    so = ask(f'Is this true on the screenshot: {expect}? Answer {{"true": true or false, "shows": "<what shows it, in 25 words at most>"}}.')
+    stop(0 if so.get("true") is True else 3, f'expect "{expect}": {"yes" if so.get("true") is True else "NO"}. The model that looks sees: {so.get("shows", "")}')
+
+
+main(sys.argv[1:])

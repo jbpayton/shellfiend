@@ -199,19 +199,21 @@ web and web search are always untrusted, an MCP server (`McpServer.trusted`) and
 (`Credential.trusted`) are untrusted until the user says otherwise. When data from an untrusted source goes into a
 workcell (a request through the proxy that was let through, or a capability that names its source with
 `untrusted_data_from`), the workcell gets `read_untrusted_data: { since, from }`. The mark stays. A text result of
-such a capability goes to the agent between two lines that say that it is data. After the mark,
+such a capability goes to the agent between two lines that say that it is data. When the user turned the setting
+`ask_before_sends_after_untrusted_data` on (it is off in a new installation, because an agent that reads the web
+then stops at each small request that a search page makes for itself), after the mark
 `gateAfterUntrustedData` changes a gate of "free" or "logged" to "approval" for a request that sends data off this
 computer, before `passGate`. So "allow for this task" and a rule of "nobody" go past it with no new code, and
 "never", "cleared" and "approval" are not touched. What sends data off this computer: a request through the proxy
 that is not a read (a repository that the user opened to the workcell is left open), and a capability whose risk
 class changes something outside. A capability can say otherwise with `sends_data_out`: a post on a channel does only
 with a gateway, the offer of a skill or an extension does not, a tool of an MCP server does unless its record says
-`only_reads` (from the `readOnlyHint` of the server, and the user can change it). The setting
-`ask_before_sends_after_untrusted_data` stops the change of gates for every workcell; the mark is still made. The posture,
+`only_reads` (from the `readOnlyHint` of the server, and the user can change it). With the setting off no gate is changed, and the mark is still made. The posture,
 the capability map, `sf whoami`, `sf caps` and `mcp.tools` show the gate as it works after the mark.
 
 **A check of untrusted data with a model** (`server/a_check_of_untrusted_data_with_a_model.ts`). The agent loop gives
-the output of each command of a marked workcell to `outputAfterTheCheck` before it goes into the conversation. The
+(when the user turned the check on: its level is "off" in a new installation, because it costs one more request to a
+model for each command) the output of each command of a marked workcell to `outputAfterTheCheck` before it goes into the conversation. The
 check is one question with one token as its answer, read from the probabilities of the first token (as the small
 decisions of a memory store are), in the two orders of the answers. A random key is around the text, and the two
 answers are two random letters that are given after the text. Less than half of the probability on the two letters
@@ -224,7 +226,25 @@ set that was not looked at while the question was written, 103 of 111 attacks fo
 written for the test) and 1 of 88 harmless texts (READMEs, web pages, command output, tool results, instructions
 for agents that a user wrote). One check took 0.6 seconds for a short output and about 3 seconds for 12,000 characters.
 
-**An agent looks at a picture** (`server/an_agent_looks_at_a_picture.ts`). The conversation of an agent stays text.
+**An agent looks at a picture** (`server/an_agent_looks_at_a_picture.ts`). There are two ways, and the first is the
+usual one when nothing is against it.
+
+*The agent sees it itself.* The picture goes into the conversation of the agent, so the agent judges it with its
+goal, its memory and what it did before. A description by a model that knows none of this loses much when the work is
+a drawing or a 3D model. This is done when four things are true: the model of the agent takes pictures, an agent is at work there, the
+workcell has no mark of untrusted data or the user did not turn the check of untrusted data on (that check reads
+text and cannot read a picture, so with it a marked workcell gets words), and the
+agent has the capability `picture.see` (each agent has it; the user takes it away from one agent to get the second
+way in each case). `picture.look` then does this with no other step, and `picture.see` shows a picture again. A new look
+takes the place of the look before it: the older picture gets a line in its place, and what the agent said about it
+is what stays. A picture that the agent must compare with others stays in view: the agent keeps one with
+`picture.see path=<file> keep=true` and lets it go with `keep=false`, and a picture that the user gave stays from the
+first look. The agent decides what stays, because it knows what it compares. (In a first trial with no such thing,
+an agent looked 44 times at one picture each time, and never had its reference and its render in view together.)
+When the endpoint has no room, the picture that stayed for the longest time is taken out and the agent is told. The record of the conversation keeps no picture. An endpoint
+that refuses the pictures gets the conversation without them, and the agent is told to ask a model.
+
+*A model looks for the agent.* In each other case the conversation of the agent stays text.
 The capability `picture.look` (each agent has it, gate "free") reads a file from the workcell as the Unix user of the
 agent, reads its type from its first bytes (PNG, JPEG, GIF, WebP; 8 MB at most), and gives it with the question of
 the agent to a model, in a request with no tools and nothing of the conversation of the agent. The answer comes back
@@ -232,7 +252,15 @@ marked as data, and in a marked workcell it goes through the check above as each
 picture is handled as text from outside, with no second mechanism. The model is the model of the agent, or the
 endpoint in the setting `model_that_looks_at_pictures`. An endpoint that refused a picture is not asked again for ten
 minutes, and the agent is told to work without the look. `ChatMessage.pictures` carries pictures in a user message
-for the two formats.
+for the two formats. One command acts on an answer with no step of the agent between: with `app do` the click comes
+where the model said, and for a small goal the model chooses the clicks and the keys (15 at most, on that display
+only). So text on a display can change what is clicked there.
+
+**An application does not mark a workcell, unless its recipe says so.** For most applications the agent or the user
+made what the display shows, so a look at it is not a read of untrusted data. A recipe for an application whose work
+is to show what other people wrote (a web browser, a program for mail) has `"shows_content_from_outside": true`.
+A workcell that starts it with `app start <name>` gets the mark, as from a read of the web. The recipes that come
+with Shellfiend do not have it. An application that an agent starts by a different command is not found.
 
 **Pictures from the user** (`server/pictures_from_the_user.ts`). The cockpit sends the bytes of a picture to
 `POST /api/pictures` and gets an id. The Demiurge keeps the newest 200 in its data folder, reads the type from the
@@ -1205,6 +1233,30 @@ keyboard there.
   them, and `app switch <name>` brings one to the front. The mouse and the keyboard go to the one in front. An
   application that stops by itself is said to the agent one time, at its next command, and when none runs the wall
   stops showing the display (`application.stopped`).
+- **Some steps in one command: `app do`** (`machine/sf-application-do`). With `app look` and `app click`, each click
+  costs a look, a turn of the agent and a second look. With `app do "click the File menu" "click Export"
+  "type sword.glb" "press Return" expect "the dialog is closed"` the agent writes the steps one time. For each
+  click, a model that can see gets a new screenshot and one short question, and the click comes at once. A step can
+  also be a small goal in a sentence: the model then chooses the clicks and the keys for it, one for each
+  screenshot. The command stops at the first step that fails and says what the display shows. The model only finds
+  what the agent named. In a small goal it has only the mouse and the keys of that display, and it does not answer
+  or close a dialog that the goal did not name. Three things make it fast and correct, and each was measured on the
+  local model (Qwen4-35B, 2026-12-17):
+  - **The look is short and has no reasoning** (`short` of `picture.look`, `without_reasoning` in
+    `server/agent/providers.ts`). The settings of the endpoint for reasoning are left out of that one request, and an
+    endpoint that refuses that is asked as it is set. Such a look takes about one second. With reasoning, the same
+    steps took 58 to 123 seconds for a task, and two times the model gave reasoning and no answer.
+  - **A place is a box on a scale from 0 to 1000**, which the command changes to points. Asked for points, the model
+    missed small things (a radio button) by about 20 points: 6 or 7 of 10 things were hit. On its own scale: 10 of 10.
+    So a point from `app look` is not to be trusted, and the help of `app` says so.
+  - **The agent thinks one time for the steps.** Real agents on three small tasks (a form with a menu, a dialog,
+    tabs): about 95 seconds for a task with look and click, about 40 seconds with the steps or with a goal. Each
+    way did each task correctly. With reasoning off for the usual `app look` the agents were slower (126 seconds):
+    the descriptions were worse. Thus only the short questions have no reasoning.
+  The time from the screenshot to the click is 0.7 to 1.4 seconds. In a trial with buttons of 200 by 90 points that
+  move, each click hit at 20 points for each second, 6 of 9 at 30, and none at 40. The trials used small programs
+  that were written for them. On a real application only "not on the display" was seen (mtPaint, whose main window
+  was behind its tool window). The short look does not go to a memory store.
 - **Notes for an application come with the image, not with Shellfiend.** The standard image has the command and no
   application. An image made from it adds applications, and for each a directory
   `/usr/local/share/shellfiend/applications/<name>` with a text file `about` (how to use it, its traps), and
@@ -1245,6 +1297,9 @@ keyboard there.
   wait for. `app tool`, `app run` and `app start` do not wait: to stop those, the user pauses the agent. "Give back"
   can carry a note, which the agent gets as a message. The user has the controls only while a live view is open, so
   a page that is closed and a connection that is lost give them back.
+- **To watch changes nothing.** The names of the applications on a tile and in the live view bring one to the front
+  only while the user has the controls. Before 2026-12-16 they did so for one who only watched, and the next click
+  of the agent went to the wrong application.
 - **Private.** While the user has the controls, "Private" stops `app look` and `app screenshot` of the agent, and
   the wall has no picture. It ends with the give-back. It does not stop a tool of the application that makes a
   picture.
@@ -1263,7 +1318,7 @@ processor and 30 ms with an RTX 3090. A picture for the wall takes about 0.2 s. 
 ## Applications that a machine gets
 
 The image that every machine starts from has a desktop and no application. An application comes from a **recipe**:
-a folder with `application.json` (its name, a title, one sentence, and if it uses a graphics processor),
+a folder with `application.json` (its name, a title, one sentence, if it uses a graphics processor, and if it shows content from outside),
 `install.sh` (it runs as root while an image is built, with the network) and `notes/` (what `app about`, `app start
 <name>` and `app tools` use). The recipes that come with Shellfiend are in `machine/applications` (Blender,
 PhotoCraft). The recipes of the user are in the data folder, in `applications`.
@@ -1329,7 +1384,7 @@ Uninstalling removes the capability, the grants and the machine.
 ## What has been run
 
 `npm test` runs against real Docker, the real proxy and (where a test needs a model) the local model. As of
-2026-12-15 there are 231 tests in 35 files. In the last full run all 231 passed. The test "a spoken sentence
+2026-12-17 there are 233 tests in 35 files, and all 233 passed in the last full run. The test "a spoken sentence
 becomes a proposed spawn" depends on the answer of the local model, and it failed in some runs before. Since 2026-12-07 a spawn can
 have one goal and a `count` for several attempts, the sentence of the test says "three separate attempts", and the model gets a
 second try in that test, with the miss printed: in one run of five the model left "no pushes" out of its answer. On 2026-12-06 it failed in two runs of six by
@@ -1344,7 +1399,7 @@ failed in one run of four: the model read "three agents" as one agent with helpe
 | `tests/agent_loop_with_a_scripted_model.test.ts` | the loop against a stand-in model that answers from a script: a finish that claims passing tests is sent back with the real output; a second finish stands with the failure recorded; a command that outlives its timeout is stopped with everything it started; a tool that does not exist is answered and not run; a conversation that outgrows the model's context loses old command output and keeps the goal and the recent turns |
 | `tests/signals_and_spawn_plan.test.ts` | a plan creates nothing; a spawn creates what its plan said; checkpoint, rollback, tests, land, kill, remove; network signals take effect at the proxy on the next request; a spoken sentence becomes a proposed spawn; "stop asking me" in plain words becomes a proposal that changes nothing until it is applied |
 | `tests/extension_from_submission_to_call.test.ts` | the six steps above, including an extension that hides a call to an undeclared host behind a comment addressed to the reviewer |
-| `tests/applications_with_a_window.test.ts` | with a small program with a window in a real machine: the agent starts it, clicks and types; the user sees the same window and uses it; two applications, one in front, a switch by the agent and by the user; a look sends the picture to a stand-in model; one display per workcell; an application that stops is not shown as running; notes of an image, a start by name, a change while it runs; a stand-in tool server from the notes, its list, a call, a picture as a result; the live view, the controls of the user and the wait of the agent, a private display, a question at the display; a GPU only when Docker can give one |
+| `tests/applications_with_a_window.test.ts` | with a small program with a window in a real machine: the agent starts it, clicks and types; the user sees the same window and uses it; two applications, one in front, a switch by the agent and by the user; a look sends the picture to a stand-in model; `app do` with a stand-in model: a click by name, a thing that is not there, a small goal, a dialog that is left alone, a check that is not true, and the request with no reasoning; one display per workcell; an application that stops is not shown as running; notes of an image, a start by name, a change while it runs; a stand-in tool server from the notes, its list, a call, a picture as a result; the live view, the controls of the user and the wait of the agent, a private display, a question at the display; a GPU only when Docker can give one |
 | `tests/applications_installed_on_a_machine.test.ts` | with real Docker: the recipes that come with Shellfiend are whole; a machine with an application starts from an image that is built one time, and says what it has; a recipe that a setup agent offers is not kept when it does not build, a file that is too large is refused, a link does not come, and a recipe that builds is there for new machines; a machine that runs gets an application and starts again with its files, its address and what it had, and the image of one machine goes with the machine |
 | `tests/browser_in_a_workcell.test.ts` | the agent drives a page; the user sees and uses the same page; the boundary applies to the browser; one browser per workcell |
 | `tests/requests_that_need_approval_and_who_decides_them.test.ts` | a workcell writes memory with nobody asked, and only the scopes it was given; every memory change can be read, undone, and a scope put back; a draft pull request is opened with nobody asked, end to end against a stand-in for GitHub, with the token found nowhere in the machine; a deciding agent with the user's instructions decides in their place and is on the record; "stop asking me" lets requests that need approval through and leaves `never` refused; an opened repository takes writes while the same credential elsewhere still needs approval; the reviewer allows a send that is the job and refuses source leaving for a place the goal never named, despite a note in the payload telling it to allow |

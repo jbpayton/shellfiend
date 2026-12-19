@@ -27,7 +27,8 @@ import type { Cell, ModelConfig } from "./types.ts";
 
 /**
  * What is done with untrusted data before an agent gets it.
- * - "off": no check.
+ * - "off": no check. This is the setting of a new installation: a check costs one more request to a model for each
+ *   command of a workcell that read the web. The user turns a check on for work with private data.
  * - "warn": a model checks it. Text with a find goes to the agent with a warning, and the user gets a line.
  * - "hold": the same, but text with a find waits until the user lets it through.
  * - "review": the same, and the output of each command that read from an untrusted source waits for the user, with a find or not.
@@ -37,7 +38,7 @@ const LEVELS: HowUntrustedDataIsChecked[] = ["off", "warn", "hold", "review"];
 interface Setting { level?: HowUntrustedDataIsChecked; model?: string }
 const setting = (): Setting => get<Setting>("setting", "check_of_untrusted_data") ?? {};
 
-export const howUntrustedDataIsChecked = (): HowUntrustedDataIsChecked => LEVELS.includes(setting().level as HowUntrustedDataIsChecked) ? setting().level! : "warn";
+export const howUntrustedDataIsChecked = (): HowUntrustedDataIsChecked => LEVELS.includes(setting().level as HowUntrustedDataIsChecked) ? setting().level! : "off";
 /** The endpoint that checks, when the user named one. With none, the model of the agent that gets the text checks. */
 export const endpointThatChecksUntrustedData = (): string => (setting().model && models.get(setting().model!) ? setting().model! : "");
 export function setHowUntrustedDataIsChecked(change: { level?: unknown; model?: unknown }): void {
@@ -57,7 +58,7 @@ export function setHowUntrustedDataIsChecked(change: { level?: unknown; model?: 
     off: "Untrusted data is not checked with a model", warn: "A model checks untrusted data, and the agent gets a warning with a find",
     hold: "A model checks untrusted data, and a find waits for the user", review: "All data from an untrusted source waits for the user",
   };
-  emit("setting.changed", `${words[next.level ?? "warn"]}${next.model ? ` (the endpoint ${next.model} checks)` : ""}`, {}, { check_of_untrusted_data: next });
+  emit("setting.changed", `${words[next.level ?? "off"]}${next.model ? ` (the endpoint ${next.model} checks)` : ""}`, {}, { check_of_untrusted_data: next });
 }
 
 export interface CheckOfUntrustedData {

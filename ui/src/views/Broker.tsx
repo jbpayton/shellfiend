@@ -374,7 +374,7 @@ function ModelsTab({ snapshot }: { snapshot: Snapshot }) {
             </select>
           </Field>
           {snapshot.model_that_looks_at_pictures !== undefined && (
-            <Field label="Pictures" hint="An agent asks about a picture with the tool picture.look, and a model that takes pictures answers in text. If the model of an agent does not take pictures, select an endpoint that does.">
+            <Field label="Pictures" hint="An agent sees a picture itself when its model takes pictures. In each other case, a model that takes pictures answers in text. Select the endpoint for those answers.">
               <select className="input" value={snapshot.model_that_looks_at_pictures} onChange={(e) => void change(() => post("/api/settings", { model_that_looks_at_pictures: e.target.value }), e.target.value ? `The endpoint ${e.target.value} now looks at pictures` : "The model of each agent now looks at its pictures")}>
                 <option value="">The model of the agent that asks</option>
                 {snapshot.models.map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
@@ -515,13 +515,13 @@ function CheckWithAModel({ snapshot }: { snapshot: Snapshot }) {
   if (!check) return null;
   const set = (values: { level?: string; model?: string }, done: string) => void change(() => post("/api/settings", { check_of_untrusted_data: values }), done);
   const LEVELS: [typeof check.level, string, string, string][] = [
-    ["off", "No check", "No model reads the output. The mark on the workcell and the question before a send stay.", "Untrusted data is not checked with a model"],
+    ["off", "No check", "No model reads the output. The mark on the workcell stays. This is the usual setting.", "Untrusted data is not checked with a model"],
     ["warn", "Warn the agent", "If the model finds such text, the agent gets the output with a warning, and you get a line in the timeline. The work goes on.", "A model checks untrusted data, and the agent gets a warning with a find"],
     ["hold", "Ask me about a find", "If the model finds such text, the output waits for your approval. The agent gets it with the warning after you approve.", "A model checks untrusted data, and a find waits for you"],
     ["review", "Ask me about everything", "The output of each command that read from an untrusted source waits for your approval, with a find or not.", "All data from an untrusted source waits for you"],
   ];
   return (
-    <Panel title="A model checks untrusted data" aside={check.level === "off" ? <span className="chip wait">no check</span> : undefined}>
+    <Panel title="A model checks untrusted data" aside={check.level !== "off" ? <span className="chip wait">a model checks</span> : undefined}>
       <div className="pad stack">
         <div className="dim">After a workcell read untrusted data, a model reads the output of each command before the agent gets it. The model answers one question: is there text in it that tries to give orders to an AI? This check finds the common attempts. It does not find all of them, so the mark and the question before a send do not change. Select a higher step if you want to see more, and a lower step if it asks too frequently.</div>
         <div className="choices four">
@@ -600,14 +600,14 @@ function DecidingTab({ snapshot }: { snapshot: Snapshot }) {
     <div className="stack">
       <div className="note">A gate says <b>if</b> a request needs approval. This page says <b>who approves</b> it: you, an agent that has your instructions, or nobody. If nobody approves, the request goes through and is logged.
         You can also say it to the Demiurge: “stop asking me”, “let the reviewer handle the web”, “ask me again”. The Demiurge refuses what is set to “never”, whoever decides. These rules do not change network profiles.</div>
-      <Panel title="After a workcell read untrusted data" aside={snapshot.ask_before_sends_after_untrusted_data === false ? <span className="chip wait">does not ask</span> : undefined}>
+      <Panel title="After a workcell read untrusted data" aside={snapshot.ask_before_sends_after_untrusted_data === true ? <span className="chip wait">asks before each send</span> : undefined}>
         <div className="pad stack">
           <div className="dim">Untrusted data is data that a person or program other than you can write: a web page, a list of search results, what an MCP server or an outside API gives back, unless you said that the source is trusted. Such data can have text in it that tells an agent to send something out. A workcell that read such data is marked.</div>
           <div className="choices">
-            <button type="button" className={snapshot.ask_before_sends_after_untrusted_data !== false ? "on" : ""} onClick={() => void change(() => post("/api/settings", { ask_before_sends_after_untrusted_data: true }), "After untrusted data, the sends of a workcell off this computer need approval")}>
-              <b>Ask before it sends data out</b><span>After the mark, each request that sends data off this computer needs approval, also when its gate is lower. Reads, changes in the workcell and posts that stay in Shellfiend go on. “Allow for this task” on the question stops the questions for that workcell.</span></button>
-            <button type="button" className={snapshot.ask_before_sends_after_untrusted_data === false ? "on" : ""} onClick={() => void change(() => post("/api/settings", { ask_before_sends_after_untrusted_data: false }), "Untrusted data no longer changes a gate")}>
-              <b>Do not ask</b><span>The mark is made and shown, and it changes no gate. Each request goes as its gate says.</span></button>
+            <button type="button" className={snapshot.ask_before_sends_after_untrusted_data !== true ? "on" : ""} onClick={() => void change(() => post("/api/settings", { ask_before_sends_after_untrusted_data: false }), "Untrusted data no longer changes a gate")}>
+              <b>Do not ask</b><span>The mark is made and shown, and it changes no gate. Each request goes as its gate says. A write with a credential of yours and a large send wait for approval. A small request to the web goes on. This is the usual setting.</span></button>
+            <button type="button" className={snapshot.ask_before_sends_after_untrusted_data === true ? "on" : ""} onClick={() => void change(() => post("/api/settings", { ask_before_sends_after_untrusted_data: true }), "After untrusted data, the sends of a workcell off this computer need approval")}>
+              <b>Ask before it sends data out</b><span>For work with private data. After the mark, each request that sends data off this computer needs approval, also when its gate is lower. Reads, changes in the workcell and posts that stay in Shellfiend go on. “Allow for this task” on the question stops the questions for that workcell.</span></button>
           </div>
         </div>
       </Panel>

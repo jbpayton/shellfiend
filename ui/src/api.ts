@@ -180,7 +180,7 @@ export interface WaysToBeTold {
 }
 export interface CapabilityInfo { name: string; description: string; arguments: Record<string, string>; risk: string; default_gate: GateLevel; extension_id: string | null }
 /** An application that a new machine can get. */
-export interface Recipe { name: string; title: string; about: string; uses_a_gpu: boolean; from: "shellfiend" | "user" }
+export interface Recipe { name: string; title: string; about: string; uses_a_gpu: boolean; shows_content_from_outside?: boolean; from: "shellfiend" | "user" }
 export interface SignalInfo { type: string; target: string; what: string; arguments: Record<string, string> }
 export interface Gateway { id: string; kind: "telegram"; credential: string; chat: string; state?: string; /** For a group: the one person who counts as the user. */ owner?: { id: string; name: string } }
 export interface ChannelPost { channel: string; n: number; at: string; from: { kind: "user" | "cell" | "gateway" | "demiurge"; id: string; name: string }; text: string }

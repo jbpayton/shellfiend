@@ -45,6 +45,21 @@ let machine: Machine, keeper: Cell, neighbour: Cell;
 let model: Server;
 const asked: any[] = [];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// What the stand-in says. For "app do" it answers as a model that sees the gauge: the horn button is the top of the
+// window (600 by 200 points of a display of 1280 by 800), the field is below it, and there is no anchor button.
+// A place is a box on a scale from 0 to 1000.
+function answerOfTheModel(question: string): string {
+  if (/Find this on the screenshot: the horn button/.test(question)) return '{"found": true, "name": "Sound the horn", "box": [100, 50, 300, 200]}';
+  if (/Find this on the screenshot/.test(question)) return '{"found": false, "see": "A window with the button Sound the horn and a field"}';
+  if (/Is this true on the screenshot/.test(question)) return /the horn sounded/.test(question) ? '{"true": true, "shows": "The button was pushed"}' : '{"true": false, "shows": "There is no anchor"}';
+  if (/for one small goal: answer the dialog/.test(question)) return '{"action": "stuck", "why": "A dialog asks: Delete the log?"}';
+  if (/for one small goal/.test(question)) {
+    const before = /in order: (none|\[.*\])\. Choose/.exec(question)?.[1] ?? "none";
+    const did = before === "none" ? 0 : (JSON.parse(before) as string[]).length;
+    return ['{"action": "click", "what": "the field", "box": [100, 260, 400, 300]}', '{"action": "type", "text": "Faro"}', '{"action": "key", "keys": "Return"}', '{"action": "done", "shows": "The field has the text"}'][did];
+  }
+  return 'Yes. The button says "Sound the horn".';
+}
 
 before(async () => {
   registerBuiltInCapabilities();
@@ -57,7 +72,7 @@ before(async () => {
     request.on("end", () => {
       asked.push(JSON.parse(Buffer.concat(chunks).toString() || "{}"));
       response.writeHead(200, { "Content-Type": "application/json" });
-      response.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: "Yes. The button says \"Sound the horn\"." } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }));
+      response.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: answerOfTheModel(asked.at(-1).messages.map((one: any) => typeof one.content === "string" ? one.content : one.content.map((part: any) => part.text ?? "").join("")).join("\n")) } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }));
     });
   });
   await new Promise<void>((resolve) => model.listen(0, "127.0.0.1", resolve));
@@ -144,6 +159,32 @@ test("a look gives the picture of the display to a model, in one step", { timeou
   assert.match(sent, /data:image\/png;base64,iVBOR/, "and it gets the picture of the display");
 });
 
+test("some steps in one command: a model finds each thing on a new screenshot, and the click comes at once", { timeout: 120_000 }, async () => {
+  const lines = async () => (await cellShell(keeper, "wc -l < done.txt")).output.trim();
+  const before = Number(await lines());
+  // A click on a thing by its name, keys with no look, and a check at the end.
+  const did = await cellShell(keeper, 'app do "click the horn button" "press Return" expect "the horn sounded" 2>&1; echo code $?; tail -2 done.txt', { timeout_ms: 60_000 });
+  assert.match(did.output, /^1\. click the horn button: done, on "Sound the horn" at 256 100\n2\. press Return: done\nexpect "the horn sounded": yes\. The model that looks sees: The button was pushed\n\(2 looks, \d+ seconds\)\ncode 0\nhorn\ntyped Lisbon\n$/, did.output);
+  // The question is short, the place is on the scale of the model, and the model is asked not to reason first.
+  const sent = asked.at(-2);
+  assert.match(JSON.stringify(sent.messages), /Find this on the screenshot: the horn button\..*from 0 to 1000.*Answer with the JSON object only\./);
+  assert.match(sent.messages[0].content, /^You look at one picture for a program\./);
+  assert.deepEqual(sent.chat_template_kwargs, { enable_thinking: false });
+  assert.ok(sent.max_tokens <= 400);
+  // A thing that is not on the display: the command stops there, says what the model sees, and does no later step.
+  const missed = await cellShell(keeper, 'app do "click the anchor button" "click the horn button" 2>&1; echo code $?', { timeout_ms: 60_000 });
+  assert.match(missed.output, /^1\. click the anchor button: NOT DONE\. It is not on the display\. The model that looks sees: A window with the button Sound the horn and a field\nNo later step was done\.\n\(2 looks, \d+ seconds\)\ncode 2\n$/, missed.output);
+  assert.equal(Number(await lines()), before + 2, "the step after the one that failed was not done");
+  // A step that is a small goal: the model chooses the actions, one for each screenshot.
+  const goal = await cellShell(keeper, 'app do "put a second town in the field and send it" 2>&1; tail -1 done.txt', { timeout_ms: 60_000 });
+  assert.match(goal.output, /^1\. put a second town in the field and send it: reached\. The model says: The field has the text Actions: click the field; type "Faro"; press Return\n/, goal.output);
+  assert.match(goal.output, /typed LisbonFaro\n$/);
+  // The model does not answer a dialog that the goal did not name, and a check that is not true is said.
+  assert.match((await cellShell(keeper, 'app do "answer the dialog" 2>&1; echo code $?')).output, /NOT DONE\. Actions before it stopped: no action\. The model says: A dialog asks: Delete the log\?\nNo later step was done\.\n\(1 look, \d+ seconds\)\ncode 2\n$/);
+  assert.match((await cellShell(keeper, 'app do "press F8" expect "the anchor is down" 2>&1; echo code $?')).output, /expect "the anchor is down": NO\. The model that looks sees: There is no anchor\n\(1 look, \d+ seconds\)\ncode 3\n$/);
+  assert.match((await cellShell(keeper, "app do")).output, /^app do: some steps on the display in one command/);
+});
+
 /** The live view of a workcell, as the page of the user opens it: a socket, and the first bytes that came through it. */
 async function openLiveView(cell: Cell): Promise<{ socket: InstanceType<typeof WebSocket>; first: string; closed: Promise<string> }> {
   const door = new WebSocketServer({ port: 0, host: "127.0.0.1" });
@@ -212,7 +253,7 @@ test("each workcell on a machine has its own display", { timeout: 60_000 }, asyn
   assert.deepEqual(await applicationFrame(neighbour), { running: false });
   assert.match((await cellShell(neighbour, "app click 300 100 2>&1")).output, /no application runs/);
   assert.match((await cellShell(neighbour, `ls /home/${keeper.unix_user}/.shellfiend/ 2>&1`)).output, /Permission denied/);
-  assert.equal((await cellShell(keeper, "grep -c horn done.txt")).output.trim(), "3", "the click of the neighbour went nowhere");
+  assert.equal((await cellShell(keeper, "grep -c horn done.txt")).output.trim(), "4", "the click of the neighbour went nowhere");
 });
 
 test("an application that stops by itself is not shown as running", { timeout: 60_000 }, async () => {

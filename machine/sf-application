@@ -5,13 +5,16 @@
 #   app about <name>          the notes for one application: how to start it, its traps, what "app run" takes
 #   app start <name|command>  start an application from the list, or any command that opens a window
 #   app look [question]       a model that can see answers a question about the display. You get text.
+#   app do "<step>" ...       do some steps in one command: app do "click the File menu" "click Export" "type sword.glb"
+#                             "press Return" expect "the dialog is closed". It finds each thing by itself on a new
+#                             screenshot, and stops at the first step that fails. See: app do
 #   app tools [tool]          the tools that the applications that run give you. With a name: all about that tool
 #   app tool <tool> [key=value ...]   use a tool. A value is text unless it is JSON. One JSON object gives all of them
 #   app run <file> [name]     give a file of code to an application that runs, with no new start (see its notes)
 #   app windows               the applications that run, and which one is in front
 #   app switch <name>         bring an application to the front
 #   app screenshot [file]     save a PNG of the display (default: ./screenshot.png)
-#   app click <x> <y>         click at a point of the display; "app click <x> <y> right" uses the right button
+#   app click <x> <y>         click at a point that you know; "app click <x> <y> right" uses the right button
 #   app type <text>           type text into the window that has the keyboard
 #   app key <keys>            press keys, e.g. Return, Tab, ctrl+s, shift+a
 #   app scroll <lines>        turn the wheel: a positive number goes down
@@ -19,11 +22,11 @@
 #   app close [name]          close one application, or all of them and the display
 #   app ask_user <text>       ask the user to do a step on the display that only a person can do (to log in)
 #
-# The display is 1280 by 800, and a point is "x y" from its top left corner. To find a point, ask: app look "Where
-# is the Save button? Give the point in pixels." Each application fills the display, and its dialogs are on top of
-# it. You see the one that is in front. When the machine has a GPU, an application draws with it. The user can see
+# The display is 1280 by 800, and a point is "x y" from its top left corner. To click a thing that you can name, use
+# app do: a look does not give a point that you can trust. Each application fills the display, and its dialogs are
+# on top of it. You see the one that is in front. When the machine has a GPU, an application draws with it. The user can see
 # the display on the wall of the cockpit, and can take its mouse and keyboard. While the user has them, your click,
-# type, key, scroll and switch wait. Your tools and "app run" do not wait. Look again when the user gives them back.
+# type, key, scroll, switch and do wait. Your tools and "app run" do not wait. Look again when the user gives them back.
 #
 # The one who makes the image of a machine can add notes for an application: a directory NOTES/<name> with a text
 # file "about", and optional programs: "start" (it starts the application), "run" (it gets a file of code and gives
@@ -187,6 +190,8 @@ case "$command" in
     import -silent -window root "$STATE/look.png" || { echo "app: the picture of the display could not be made" >&2; exit 1; }
     sf call picture.look path="$STATE/look.png" question="This is a screenshot, ${WIDTH} by ${HEIGHT} pixels, of an application that I control. ${*:-Describe what is on the screen.}"
     ;;
+  do) [ $# -ge 1 ] || { sed -n '2,/^"""$/p' /usr/local/lib/shellfiend/sf-application-do | sed '$d; s/^"""//'; exit 0; }
+    need_display; not_private; exec /usr/local/lib/shellfiend/sf-application-do "$@" ;;
   run) need_display; [ -f "${1:-}" ] || { echo "app: app run <file> [name]" >&2; exit 1; }
     [ -n "$(those_with run)" ] || { echo "app: no application that runs has a way to take code. Change it with clicks and keys, or close it and start it again." >&2; exit 1; }
     choose run "${2:-}"
@@ -282,5 +287,5 @@ while data := ours.recv(65536):
     display_is_up && use_display
     report wait
     echo "$said" ;;
-  *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$command" ] || [ "$command" = help ] || exit 1 ;;
+  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$command" ] || [ "$command" = help ] || exit 1 ;;
 esac

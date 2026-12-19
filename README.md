@@ -14,7 +14,7 @@ Three things follow from that, and they are the reason to look at this:
   read something from the web waits at the wall until you say yes, and you see where it is going and what it carries.
 - **Attacks on the wall are stopped, and tests prove it.** Twelve tests attack the wall the way a turned agent would:
   with a name that changes its address at the last moment, a WebSocket disguised as an ordinary read, a raw tunnel,
-  and fifteen sends at once against one budget. The wall stops every one. They are part of 231 tests that run on real
+  and fifteen sends at once against one budget. The wall stops every one. They are part of 233 tests that run on real
   containers behind the real proxy, and [the proof page](docs/PROOF.md) says which test proves which claim.
 
 The part that stands outside the cells is called the Demiurge, and it is two things. One is a program: it makes the
@@ -85,8 +85,10 @@ of them it does at once, which it asks you about first, and which it never does.
 **Give an agent a desktop.** An agent here is not stuck in a terminal. Each workcell has a desktop of its own inside
 the machine, and the agent runs real programs on it: Blender, a picture editor, a texture painter, or something it
 wrote ten minutes ago. It looks at its screen by asking a model that can see, it uses the program's own tools and
-scripting when the program has them, and it has a mouse and a keyboard for everything else. All of it happens behind
-the same wall as its shell.
+scripting when the program has them, and it has a mouse and a keyboard for everything else. It does not have to
+think between clicks either: it writes the steps once ("click the File menu", "click Export", "type sword.glb"), and
+each click lands about a second after the screenshot it was found on. All of it happens behind the same wall as its
+shell.
 
 ![The application wall: two agents with Blender open, on a lighthouse and on a spaceship, and two with a browser on a page they built.](docs/pictures/the_application_wall.png)
 
@@ -169,7 +171,7 @@ Shellfiend prints an address with a token. Open it in a browser. Then give it a 
 | --- | --- |
 | [**The tour**](docs/tour/README.md) | Every feature, with pictures: [command the operation](docs/tour/command_the_operation.md), [agents and their work](docs/tour/agents_and_their_work.md), [connect models, tools and people](docs/tour/connect_models_tools_and_people.md). |
 | [**The security model**](docs/SECURITY_MODEL.md) | What the wall is made of, what counts as untrusted content, what the Demiurge can and cannot do, and what is not protected. |
-| [**Proof**](docs/PROOF.md) | 231 tests, most of them on real containers behind the real proxy, with a list of which test proves which claim. |
+| [**Proof**](docs/PROOF.md) | 233 tests, most of them on real containers behind the real proxy, with a list of which test proves which claim. |
 | [**Status**](docs/STATUS.md) | What was run and what was not, stated exactly and without the noise. |
 | [**Design**](docs/DESIGN.md) | The full design, for people who read those. The words of the product are in [WORDS](docs/WORDS.md), the API in [API](docs/API.md). |
 

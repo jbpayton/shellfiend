@@ -61,8 +61,8 @@ export function LiveApplication({ cellId, alone, onClose }: { cellId: string; /*
         <Seal legs={legsOfCell(cell)} level={cell.posture_level} size={22} />
         <button type="button" className="card-name linklike" onClick={() => { if (!alone) go("workcell", cell.id); }} title={alone ? undefined : "Open the page of this agent"}>{cell.name}</button>
         <StateMark state={cell.state} stays={cell.stays} />
-        {names.all.length > 1 && <div className="segmented" title="The applications that this agent runs. Push a name to bring that application to the front.">
-          {names.all.map((name) => <button type="button" key={name} className={name === names.front ? "on" : ""} onClick={() => void command("switch", [name])}>{name}</button>)}
+        {names.all.length > 1 && <div className="segmented" title={mine ? "The applications that this agent runs. Push a name to bring that application to the front." : "The applications that this agent runs. The bright one is in front. To change that, take the controls."}>
+          {names.all.map((name) => <button type="button" key={name} disabled={!mine} className={name === names.front ? "on" : ""} onClick={() => void command("switch", [name])}>{name}</button>)}
         </div>}
         <span className="mono dim live-command" title={cell.application?.command}>{cell.application?.command}</span>
         <span className="grow" />

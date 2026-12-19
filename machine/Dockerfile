@@ -32,8 +32,9 @@ COPY sf /usr/local/bin/sf
 COPY sf-browser /usr/local/bin/browser
 COPY sf-application /usr/local/bin/app
 COPY sf-application-tools /usr/local/lib/shellfiend/sf-application-tools
+COPY sf-application-do /usr/local/lib/shellfiend/sf-application-do
 COPY window_manager_for_the_display.xml /usr/local/share/shellfiend/window_manager_for_the_display.xml
 COPY profile.sh /etc/profile.d/shellfiend.sh
-RUN chmod 755 /usr/local/bin/sf /usr/local/bin/browser /usr/local/bin/app /usr/local/lib/shellfiend/sf-application-tools && mkdir -p /usr/local/share/shellfiend/applications && mkdir -p /etc/shellfiend /import /export && chmod 1777 /export
+RUN chmod 755 /usr/local/bin/sf /usr/local/bin/browser /usr/local/bin/app /usr/local/lib/shellfiend/sf-application-tools /usr/local/lib/shellfiend/sf-application-do && mkdir -p /usr/local/share/shellfiend/applications && mkdir -p /etc/shellfiend /import /export && chmod 1777 /export
 
 CMD ["sleep", "infinity"]

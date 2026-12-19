@@ -14,6 +14,8 @@ import { emit, now } from "./store.ts";
 import { cells, machines, models } from "./registry.ts";
 import { endpointThatLooksAtPictures, lookAtAPicture } from "./an_agent_looks_at_a_picture.ts";
 import { registerCapability } from "./broker.ts";
+import { recipes } from "./applications_installed_on_a_machine.ts";
+import { theWorkcellReadUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
 import { execIn } from "./docker.ts";
 import { answerQuestion, askTheUser, questions } from "./a_workcell_asks_for_the_user.ts";
 import { tell } from "./agent/loop.ts";
@@ -23,7 +25,7 @@ const dockerApi = new Docker();
 
 /** What an agent is told when the image of its machine has the "app" command. Text for a model. */
 export const aboutApplications = (machine: Machine): string | null => !machine.applications ? null :
-  `Applications with a window: the \`app\` command runs applications on a display of your own, and the user sees the same display. Each application fills the display: \`app windows\` lists those that run, and \`app switch <name>\` brings one to the front. ${machine.applications.length ? `This machine has notes for: ${machine.applications.join(", ")}. Read \`app about <name>\` before you start one.` : "`app start <command>` starts any command that opens a window."} \`app look "question"\` shows the display to a model that can see and gives you its answer, in one step. \`app tools\` lists the tools that an application gives you, and \`app tool <tool> key=value\` uses one: use its tools before the mouse and the keys. \`app run <file>\` gives an application a file of code with no new start, when its notes say so. \`app click\`, \`app type\` and \`app key\` are the mouse and the keyboard (see \`app help\`). Look after each change, and do not say that something is on the screen unless a look showed it. The user can take the mouse and the keyboard of the display: your clicks and keys then wait, and you look again when the user gives them back. When a step on the display needs a person (to log in, for example), ask with \`app ask_user "what to do"\`.`;
+  `Applications with a window: the \`app\` command runs applications on a display of your own, and the user sees the same display. Each application fills the display: \`app windows\` lists those that run, and \`app switch <name>\` brings one to the front. ${machine.applications.length ? `This machine has notes for: ${machine.applications.join(", ")}. Read \`app about <name>\` before you start one.` : "`app start <command>` starts any command that opens a window."} \`app look "question"\` shows the display to a model that can see and gives you its answer, in one step. \`app tools\` lists the tools that an application gives you, and \`app tool <tool> key=value\` uses one: use its tools before the mouse and the keys. \`app run <file>\` gives an application a file of code with no new start, when its notes say so. For the mouse and the keyboard, give the steps that you can foresee in one command: \`app do "click the File menu" "click Export" "type sword.glb" "press Return" expect "the dialog is closed"\`. It finds each thing on a new screenshot by itself, so you need no look before it, and it stops at the first step that fails and says what the display shows. A step can also be a small goal in a sentence (see \`app do\`). \`app click <x> <y>\`, \`app type\` and \`app key\` are for a point that you know (see \`app help\`). Look after each change, and do not say that something is on the screen unless a look showed it. The user can take the mouse and the keyboard of the display: your clicks and keys then wait, and you look again when the user gives them back. When a step on the display needs a person (to log in, for example), ask with \`app ask_user "what to do"\`.`;
 
 export interface ApplicationFrame { running: boolean; stopped?: boolean; /** The names of the applications that run, and the one that is in front. */ applications?: string[]; in_front?: string; command?: string; title?: string; jpeg?: string; width?: number; height?: number; /** Who has the mouse and the keyboard. */ controls?: "user" | "agent"; /** The user made the display private: there is no picture. */ private?: boolean }
 
@@ -156,7 +158,13 @@ export function registerApplicationCapability(): void {
       const command = String(args.command ?? "").slice(0, 500), before = (current.application?.command ?? "").split(", ");
       current.application = command ? { ...current.application, command, title: String(args.title ?? "").slice(0, 300), at: now() } : null;
       cells.save(current);
-      for (const one of command.split(", ").filter((one) => one && !before.includes(one))) emit("application.started", `${cell.name} started the application: ${one.slice(0, 200)}`, { machine_id: cell.machine_id, cell_id: cell.id }, { command: one });
+      for (const one of command.split(", ").filter((one) => one && !before.includes(one))) {
+        emit("application.started", `${cell.name} started the application: ${one.slice(0, 200)}`, { machine_id: cell.machine_id, cell_id: cell.id }, { command: one });
+        // An application whose recipe says that it shows content from outside marks the workcell, as a read of the web does.
+        // The recipe is found by the first word of the command, which is the name that "app start <name>" takes.
+        const recipe = recipes().find((other) => other.shows_content_from_outside && other.name === one.split(" ")[0].split("/").pop());
+        if (recipe) theWorkcellReadUntrustedData(cell.id, `the application ${recipe.title}`);
+      }
       return "noted";
     },
   });

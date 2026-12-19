@@ -147,9 +147,9 @@ function Tile({ cell, kind, machine, driving, onDrive }: { cell: Cell; kind: Kin
       </div>
       {!isBrowser && several.length > 0 && (
         <div className="tile-address">
-          {/* With more than one application, each fills the display. A name brings that one to the front. */}
-          {several.length > 0 && <div className="segmented" title="The applications that this agent runs. Push a name to bring that application to the front.">
-            {several.map((name) => <button type="button" key={name} className={name === frame?.in_front ? "on" : ""} onClick={() => send("switch", [name], "bringing to the front")}>{name}</button>)}
+          {/* With more than one application, each fills the display. A name brings that one to the front, only while the user has the controls. */}
+          {several.length > 0 && <div className="segmented" title={userHasTheControls ? "The applications that this agent runs. Push a name to bring that application to the front." : "The applications that this agent runs. The bright one is in front. To change that, open the live view and take the controls."}>
+            {several.map((name) => <button type="button" key={name} disabled={!userHasTheControls} className={name === frame?.in_front ? "on" : ""} onClick={() => send("switch", [name], "bringing to the front")}>{name}</button>)}
           </div>}
         </div>
       )}
