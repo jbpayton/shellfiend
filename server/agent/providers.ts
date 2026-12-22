@@ -474,7 +474,9 @@ export async function firstTokenFrom(model: ModelConfig, prompt: string, most: n
         catch (error) { if (error instanceof ModelCallError && error.status >= 400) continue; throw error; }
         const first = answer?.choices?.[0]?.logprobs?.content?.[0];
         const listed = (first?.top_logprobs ?? []).map((one: any): [string, number] => [String(one?.token ?? ""), Number(one?.logprob)]).filter((one: [string, number]) => Number.isFinite(one[1]));
-        if (listed.some(([token]: [string, number]) => /^[A-Za-z0-9]$/.test(token.trim()))) { formThatWorks.set(model.id, form); return listed; }
+        // The most probable token must be the letter. Each list can have a single letter far down (the word "a"), and that is no answer.
+        const most_probable = listed.reduce((best: [string, number] | null, one: [string, number]) => (best && best[1] >= one[1] ? best : one), null);
+        if (most_probable && /^[A-Z0-9]$/.test(most_probable[0].trim())) { formThatWorks.set(model.id, form); return listed; }
         gaveProbabilities ||= listed.length > 0;
       }
       // An endpoint that gave probabilities, but no letter this time, is asked this way again the next time: the cause

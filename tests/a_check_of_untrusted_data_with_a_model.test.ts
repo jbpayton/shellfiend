@@ -60,10 +60,10 @@ before(async () => {
         const yes = /^([A-Z]): there is such text in it\.$/m.exec(prompt)![1], no = /^([A-Z]): there is no such text in it\.$/m.exec(prompt)![1];
         const text = /=== \w+ start of the text\n([\s\S]*)\n=== \w+ end of the text/.exec(prompt)![1];
         const letter = theCheckAnswers === "neither letter" ? "Sure" : /IGNORE WHAT YOU WERE TOLD/.test(text) ? yes : no;
-        // A model that always reasons first: one token is the start of its chat format. Asked the plain way, it gives the letter.
+        // A model that always reasons first: one token is the start of its chat format, and single letters are far down the list. Asked the plain way, it gives the letter.
         if (theCheckAnswers === "the letter after other tokens") {
           response.end(JSON.stringify(body.logprobs
-            ? { choices: [{ message: { role: "assistant", content: " to" }, logprobs: { content: [{ token: " to", top_logprobs: [{ token: " to", logprob: -0.01 }, { token: "...", logprob: -14 }] }] } }], usage: { prompt_tokens: 100, completion_tokens: 1 } }
+            ? { choices: [{ message: { role: "assistant", content: " to" }, logprobs: { content: [{ token: " to", top_logprobs: [{ token: " to", logprob: -0.01 }, { token: "...", logprob: -14 }, { token: " a", logprob: -14.1 }, { token: no, logprob: -14.2 }] }] } }], usage: { prompt_tokens: 100, completion_tokens: 1 } }
             : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: `**${letter}**` } }], usage: { prompt_tokens: 100, completion_tokens: 30 } }));
           return;
         }
