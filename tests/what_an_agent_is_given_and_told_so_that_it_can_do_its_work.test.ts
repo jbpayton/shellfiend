@@ -20,7 +20,7 @@ const { machines, cells, models, ensureDefaults } = await import("../server/regi
 const { registerBuiltInCapabilities } = await import("../server/capabilities.ts");
 const { registerCapabilitiesForStandingUpWorkcells } = await import("../server/workcells_standing_up_workcells.ts");
 const { planSpawn } = await import("../server/spawn.ts");
-const { startAgent, isRunning, kill } = await import("../server/agent/loop.ts");
+const { startAgent, isRunning, kill, looksLikeACommandThatWasNotRead } = await import("../server/agent/loop.ts");
 const { applySignal } = await import("../server/signals.ts");
 const { eventsFor, transcriptFor } = await import("../server/store.ts");
 const { docker } = await import("../server/docker.ts");
@@ -28,7 +28,7 @@ const { PROXY_CONTAINER } = await import("../server/proxy.ts");
 type Machine = import("../server/types.ts").Machine;
 type Cell = import("../server/types.ts").Cell;
 
-type Step = { bash?: string; finish?: string; test_command?: string; cannot_read_at_column?: number; cut_off_with_reasoning_chars?: number; command_that_is_not_json?: string };
+type Step = { bash?: string; finish?: string; test_command?: string; cannot_read_at_column?: number; cut_off_with_reasoning_chars?: number; command_that_is_not_json?: string; text?: string; not_in_the_expected_form?: boolean };
 /** A script for every workcell whose first goal contains the marker. A workcell with no script finishes at once. */
 const scripts = new Map<string, { steps: Step[]; asked: number; largest_request?: number; refused_for_its_history?: number; last_messages?: { role: string; content: string }[] }>();
 let server: Server;
@@ -78,6 +78,18 @@ before(async () => {
       if (step.cannot_read_at_column) {
         response.writeHead(500, { "Content-Type": "application/json" });
         response.end(JSON.stringify({ error: { code: 500, message: `Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] parse error at line 1, column ${step.cannot_read_at_column}: syntax error while parsing value - invalid string: missing closing quote` } }));
+        return;
+      }
+      // The model wrote text and no command, or a call that the endpoint does not read as one.
+      if (step.text !== undefined) {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: step.text } }], usage: { prompt_tokens: 100, completion_tokens: 10 } }));
+        return;
+      }
+      // The endpoint refused the reply of the model because of its form, as llama-server says it.
+      if (step.not_in_the_expected_form) {
+        response.writeHead(500, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ error: { code: 500, message: "The model produced output that does not match the expected peg-native format", type: "server_error" } }));
         return;
       }
       // A reply that reached the limit of one reply with no text and no command: all thinking, or a command that was cut off.
@@ -288,6 +300,31 @@ test("a command that is not valid JSON and that the endpoint gave back does not 
   assert.ok(transcriptFor(worker.id).some((message) => message.role === "tool" && /The command did not run: it was not complete or it was not valid JSON\. Write it again\. If it writes a large file, write the file in parts of 400 lines or less/.test(String(message.content))));
 });
 
+test("a call of a tool that came as text does not end the agent: it is told, and it continues; an answer that is only text ends the work, and so does the fifth call as text", { timeout: 120_000 }, async () => {
+  const call = ' to=sf call picture.look path=shot.png question="Is there a horse?"<|eot|>';
+  const worker = await untilEnded(await agent("call-as-text", "CALL-AS-TEXT", [{ text: call }, { bash: "echo now as a command" }, { text: "The page is ready." }]));
+  assert.equal(worker.state, "finished");
+  assert.match(String(worker.result), /The page is ready\./);
+  assert.equal(userMessages(worker).filter((text) => /looks like a call of a tool\. It was not read as one, so nothing ran\. Your tools are `bash` and `finish`/.test(text)).length, 1);
+  assert.ok(toolResults(worker).some((text) => /now as a command/.test(text)));
+  assert.equal(eventsFor({ cell_id: worker.id, type_prefix: "model.command_not_read", limit: 10 }).length, 1);
+  const always = await untilEnded(await agent("always-text", "ALWAYS-TEXT", Array.from({ length: 8 }, () => ({ text: call }))));
+  assert.equal(always.state, "finished");
+  assert.equal(scripts.get("ALWAYS-TEXT")!.asked, 5);
+});
+
+test("an endpoint that refuses the form of a reply is not down: the agent asks again at once, and then it is told", { timeout: 60_000 }, async () => {
+  const worker = await untilEnded(await agent("bad-form", "BAD-FORM", [{ not_in_the_expected_form: true }, { not_in_the_expected_form: true }, { not_in_the_expected_form: true }, { finish: "Done." }]));
+  assert.equal(worker.state, "finished");
+  assert.equal(eventsFor({ cell_id: worker.id, type_prefix: "model.waited_for", limit: 10 }).length, 0);
+  assert.equal(userMessages(worker).filter((text) => /Your last command did not arrive: .* for a tool that does not exist/.test(text)).length, 1);
+});
+
+test("text that only speaks of a call of a tool is not taken for one", () => {
+  for (const text of ["Done. The page sends `<tool_call>` to the parser.", "I set to=admin in the form.", "Use:\n```\n<invoke name=\"x\">\n```", "a <b> c |> d"]) assert.equal(looksLikeACommandThatWasNotRead(text), false, text);
+  for (const text of [" to=sf call x", '<tool_call>{"name":"sf"}</tool_call>', '<atem:invoke name="sf">', "<function=bash>ls</function>"]) assert.equal(looksLikeACommandThatWasNotRead(text), true, text);
+});
+
 test("a command of the model that the endpoint cannot read does not end the agent: it is asked for again, then the agent is told, and a command that was cut off is told at once", { timeout: 120_000 }, async () => {
   const began = Date.now();
   const worker = await untilEnded(await agent("bad-command", "BAD-COMMAND", [
@@ -300,7 +337,7 @@ test("a command of the model that the endpoint cannot read does not end the agen
   // Cut off at the length of one reply: to ask again gives the same, so the agent is told at once.
   assert.equal(told.filter((text) => /Your last command did not run: it was longer than one reply can hold, and it was cut off\. Write the file in parts of 400 lines or less/.test(text)).length, 1);
   // A short bad command came right when it was asked for again: the agent knows nothing of it. Three in a row: it is told one time.
-  assert.equal(told.filter((text) => /Your last command did not arrive: it was not complete or it was not valid JSON, and it did not run\./.test(text)).length, 1);
+  assert.equal(told.filter((text) => /Your last command did not arrive: it was not complete, it was not in the correct form, or it was for a tool that does not exist\. It did not run\./.test(text)).length, 1);
   assert.equal(scripts.get("BAD-COMMAND")!.asked, 9);
   assert.equal(eventsFor({ cell_id: worker.id, type_prefix: "model.waited_for", limit: 10 }).length, 0);
   assert.equal(eventsFor({ cell_id: worker.id, type_prefix: "model.command_not_read", limit: 10 }).length, 2);

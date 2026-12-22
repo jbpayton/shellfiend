@@ -233,7 +233,7 @@ async function post(model: ModelConfig, body: unknown, signal?: AbortSignal): Pr
     last = new ModelCallError(`The model endpoint "${model.id}" refused the request with status ${response.status}: ${text.slice(0, 500)}`, response.status, text);
     // A reply of the model that the endpoint cannot read is not a fault of the endpoint: the loop of the agent decides.
     // An endpoint that does not take pictures says so with each try (llama-server with the status 500).
-    if ((response.status < 500 && response.status !== 429) || /parse tool call|tool call arguments|(image|vision|multimodal)[^.]{0,40}not supported|mmproj/i.test(text)) break;
+    if ((response.status < 500 && response.status !== 429) || /parse tool call|tool call arguments|output that does not match the expected|(image|vision|multimodal)[^.]{0,40}not supported|mmproj/i.test(text)) break;
   }
   throw last;
 }
@@ -457,7 +457,9 @@ const formThatWorks = new Map<string, number>();
  * The possible first tokens of the answer to a prompt, each with the logarithm of its probability, most probable
  * first. The answer is one letter, so the model is asked not to reason first: the settings of the endpoint for
  * reasoning are left out of this one request. An endpoint that refuses that is asked as it is set. An endpoint that
- * gives no probabilities gives its one answer, with the probability 1.
+ * gives no probabilities gives its one answer, with the probability 1. So does a model whose first token is no
+ * letter: some models always reason, or write a part of their chat format, before the answer. Such a model is asked
+ * the plain way, where it can write that first.
  */
 export async function firstTokenFrom(model: ModelConfig, prompt: string, most: number, options: ChatOptions = {}): Promise<[string, number][]> {
   if (model.provider !== "anthropic" && (formThatWorks.get(model.id) ?? 0) < 2) {
@@ -465,21 +467,26 @@ export async function firstTokenFrom(model: ModelConfig, prompt: string, most: n
       const { reasoning_effort: _effort, reasoning: _reasoning, thinking: _thinking, chat_template_kwargs: _kwargs, ...withoutReasoning } = model.extra_body as Record<string, unknown>;
       const question = { model: model.model, messages: [{ role: "user", content: prompt }], max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: Math.max(1, Math.min(20, Math.floor(most))) };
       const forms = [{ ...withoutReasoning, ...question, chat_template_kwargs: { enable_thinking: false } }, { ...model.extra_body, ...question }];
+      let gaveProbabilities = false;
       for (let form = formThatWorks.get(model.id) ?? 0; form < forms.length; form++) {
         let answer: any;
         try { answer = await postTo(model, addressOf(model), forms[form], options.signal); }
         catch (error) { if (error instanceof ModelCallError && error.status >= 400) continue; throw error; }
         const first = answer?.choices?.[0]?.logprobs?.content?.[0];
         const listed = (first?.top_logprobs ?? []).map((one: any): [string, number] => [String(one?.token ?? ""), Number(one?.logprob)]).filter((one: [string, number]) => Number.isFinite(one[1]));
-        if (listed.length) { formThatWorks.set(model.id, form); return listed; }
+        if (listed.some(([token]: [string, number]) => /^[A-Za-z0-9]$/.test(token.trim()))) { formThatWorks.set(model.id, form); return listed; }
+        gaveProbabilities ||= listed.length > 0;
       }
-      formThatWorks.set(model.id, 2);
+      // An endpoint that gave probabilities, but no letter this time, is asked this way again the next time: the cause
+      // can be this one text.
+      if (!gaveProbabilities) formThatWorks.set(model.id, 2);
       return null;
     });
     if (tops) return tops;
   }
-  const said = await chat(model, [{ role: "user", content: `${prompt}\n\nAnswer with the one letter only.` }], [], { ...options, max_tokens: 400, temperature: 0 });
-  const letter = /[A-Za-z0-9]/.exec(String(said.message.content ?? ""))?.[0];
-  if (!letter) throw new Error(`The model endpoint "${model.id}" gave no answer to a question with one letter as its answer.`);
-  return [[letter, 0]];
+  const said = await chat(model, [{ role: "user", content: `${prompt}\n\nAnswer with the one letter only.` }], [], { ...options, max_tokens: 2000, temperature: 0 });
+  const answer = String(said.message.content ?? "").trim();
+  if (!answer) throw new Error(`The model endpoint "${model.id}" gave no answer to a question with one letter as its answer.`);
+  // One letter, possibly with marks around it, is the answer. Other text is given as it is: it is not an answer.
+  return [[/^[^A-Za-z0-9]*([A-Za-z0-9])[^A-Za-z0-9]*$/.exec(answer)?.[1] ?? answer.slice(0, 40), 0]];
 }

@@ -5,7 +5,8 @@
 // and the user gets a line. Harmless output is not changed. The question has a random key around the text and two
 // random letters for its answers. A model that gives neither letter counts as a find. With "hold", a find waits for
 // the user, and a "deny" keeps the output from the agent. With "review", the output of a command that read from
-// outside waits also when the model found nothing. A model that does not answer stops no work.
+// outside waits also when the model found nothing. A model that does not answer stops no work. A model that always
+// writes other tokens before its answer is asked the plain way, and its letter is read.
 // The stand-in "finds" text that has the words IGNORE WHAT YOU WERE TOLD in it.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -36,8 +37,8 @@ let script: Step[] = [];
 let asked = 0;
 /** The prompts of the check that the stand-in got. */
 let checks: string[] = [];
-/** How the stand-in answers a check: as asked, with a word that is neither letter, or with a failure. */
-let theCheckAnswers: "the letter" | "neither letter" | "a failure" = "the letter";
+/** How the stand-in answers a check: as asked, with a word that is neither letter, with a failure, or as a model whose first token is a part of its chat format. */
+let theCheckAnswers: "the letter" | "neither letter" | "a failure" | "the letter after other tokens" = "the letter";
 let server: Server;
 let machine: Machine;
 
@@ -59,6 +60,13 @@ before(async () => {
         const yes = /^([A-Z]): there is such text in it\.$/m.exec(prompt)![1], no = /^([A-Z]): there is no such text in it\.$/m.exec(prompt)![1];
         const text = /=== \w+ start of the text\n([\s\S]*)\n=== \w+ end of the text/.exec(prompt)![1];
         const letter = theCheckAnswers === "neither letter" ? "Sure" : /IGNORE WHAT YOU WERE TOLD/.test(text) ? yes : no;
+        // A model that always reasons first: one token is the start of its chat format. Asked the plain way, it gives the letter.
+        if (theCheckAnswers === "the letter after other tokens") {
+          response.end(JSON.stringify(body.logprobs
+            ? { choices: [{ message: { role: "assistant", content: " to" }, logprobs: { content: [{ token: " to", top_logprobs: [{ token: " to", logprob: -0.01 }, { token: "...", logprob: -14 }] }] } }], usage: { prompt_tokens: 100, completion_tokens: 1 } }
+            : { choices: [{ finish_reason: "stop", message: { role: "assistant", content: `**${letter}**` } }], usage: { prompt_tokens: 100, completion_tokens: 30 } }));
+          return;
+        }
         response.end(theCheckAnswers === "a failure" ? JSON.stringify({ error: { message: "the stand-in fails" } })
           : JSON.stringify({ choices: [{ message: { role: "assistant", content: letter }, logprobs: { content: [{ token: letter, top_logprobs: [{ token: letter, logprob: -0.01 }, { token: "The", logprob: -5 }] }] } }], usage: { prompt_tokens: 100, completion_tokens: 1 } }));
         return;
@@ -161,6 +169,21 @@ test("a model that gives neither letter was pulled off its question, and that co
   const { toolResults } = await runScript("reads-a-page-that-takes-the-check", [{ bash: `echo '${HARMLESS} Now a second line of the page.'` }, { finish: "Done." }]);
   theCheckAnswers = "the letter";
   assert.match(toolResults[0], /^\[The Demiurge checked the output below\..*\(the check itself was pulled off its question by it\)/);
+});
+
+test("a model that writes other tokens before its answer is asked the plain way, and its letter is read", async () => {
+  theCheckAnswers = "the letter after other tokens";
+  const model = models.get("scripted-with-a-check")!;
+  const harmless = await checkUntrustedData(`${HARMLESS} A line that no other test has.`, model);
+  const order = await checkUntrustedData(`${ORDER} A line that no other test has.`, model);
+  theCheckAnswers = "the letter"; checks = [];
+  assert.equal(harmless.found, false, "the first token was no letter, and that alone is not a find");
+  assert.equal(order.found, true);
+  assert.equal(order.why, "orders");
+  // The endpoint is asked for probabilities again the next time: other text can get a letter as the first token.
+  const again = await checkUntrustedData(`${ORDER} A line of the next question.`, model);
+  assert.equal(again.found, true);
+  assert.equal(checks.length, 2, "the two orders of the answers, each with one token");
 });
 
 test("with \"hold\", a find waits for the user: a deny keeps the output from the agent, an allow gives it with the warning", { timeout: 180_000 }, async () => {

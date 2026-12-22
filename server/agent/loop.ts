@@ -154,7 +154,16 @@ const channelsModule = () => import("../channels_for_agents_people_and_gateways.
 
 /** How long an agent waits before it asks its model again, after the endpoint gave no answer or an error of its own. */
 const WAITS_FOR_THE_MODEL_SECONDS = [15, 30, 60, 120, 240, 360, 360];
-const CANNOT_READ_THE_COMMAND = /parse tool call|tool call arguments/i;
+const CANNOT_READ_THE_COMMAND = /parse tool call|tool call arguments|output that does not match the expected/i;
+
+/**
+ * A reply that is text, but that the model meant as a command: it has the marks with which chat formats write a call of
+ * a tool, and the endpoint did not read them as one (the model gave a tool that does not exist, or a form with a fault).
+ * Such a reply is not the end of the work.
+ */
+export const looksLikeACommandThatWasNotRead = (text: string): boolean =>
+  /^\s*(assistant\s+)?to=\S/.test(text) || /<\|[a-z_]+\|>|<\/?([a-z]+:)?(tool_calls?|function_calls?|invoke|parameter)\b[^>]*>|<function=|\[TOOL_CALLS\]/i.test(text.replace(/```[\s\S]*?```|`[^`\n]*`/g, ""));
+const HOW_TO_GIVE_A_COMMAND = `Your tools are ${TOOLS.map((tool) => `\`${tool.name}\``).join(" and ")}, and there is no other. \`sf\`, \`browser\` and \`app\` are commands of the shell: give them in the \`command\` of the bash tool.`;
 
 const FROM_THE_CONTROL_PLANE = "[from the control plane, not typed by the user]";
 
@@ -467,7 +476,7 @@ async function loop(cellId: string, run: Run): Promise<void> {
 
   // The limits that the agent was told are almost used, in this run.
   const warnedOf = new Set<string>();
-  let commandsNotRead = 0, toldOfCommandsNotRead = 0;
+  let commandsNotRead = 0, toldOfCommandsNotRead = 0, commandsGivenAsText = 0;
   // A model can go round in a circle: it writes the same long command again and again, and each time it means to do it differently.
   let lastLongCommand = "", sameLongCommandInARow = 0;
   const lastSteps: { same: string; messages: Kept[] }[] = [];
@@ -653,7 +662,7 @@ async function loop(cellId: string, run: Run): Promise<void> {
           emit("model.command_not_read", `${cell.name} wrote a command that its model endpoint could not read${cutOff ? ": it was too long for one reply" : `, ${commandsNotRead} times`}. The agent is told to write it again in a different way.`, { machine_id: machine.id, cell_id: cellId }, { times: commandsNotRead, cut_off: cutOff });
           push({ role: "user", content: cutOff
             ? `${FROM_THE_CONTROL_PLANE} Your last command did not run: it was longer than one reply can hold, and it was cut off. Write the file in parts of ${linesOfOnePart(model)} lines or less, each with its own command (the first with \`cat > file\`, the next with \`cat >> file\`).`
-            : `${FROM_THE_CONTROL_PLANE} Your last command did not arrive: it was not complete or it was not valid JSON, and it did not run. Write it again. If it wrote a large file, write the file in smaller parts, each with its own command.` });
+            : `${FROM_THE_CONTROL_PLANE} Your last command did not arrive: it was not complete, it was not in the correct form, or it was for a tool that does not exist. It did not run. Write it again. ${HOW_TO_GIVE_A_COMMAND} If it wrote a large file, write the file in smaller parts, each with its own command.` });
           break;
         }
         // An endpoint that is down or busy is not a fault of the agent, so the agent does not fail for it: it waits
@@ -703,9 +712,15 @@ async function loop(cellId: string, run: Run): Promise<void> {
           : "It had no text and no command: you thought for too long, or the command was too long."} If you write a large file, write it in parts of ${linesOfOnePart(model)} lines or less, each with its own command (the first with \`cat > file\`, the next with \`cat >> file\`).` });
         continue;
       }
+      if (reply.finish !== "refusal" && looksLikeACommandThatWasNotRead(said) && ++commandsGivenAsText <= 4) {
+        emit("model.command_not_read", `${cell.name} wrote a command as text, so it did not run. The agent is told to write it again.`, { machine_id: machine.id, cell_id: cellId }, { times: commandsGivenAsText, text: said.slice(0, 600) });
+        push({ role: "user", content: `${FROM_THE_CONTROL_PLANE} Your last reply was text that looks like a call of a tool. It was not read as one, so nothing ran. ${HOW_TO_GIVE_A_COMMAND} Give the command again. If your work is done and this was your answer, use \`finish\`.` });
+        continue;
+      }
       if (reply.finish === "refusal") return end("failed", `The model refused to continue${said ? `: ${said}` : "."} The work up to this point is in the workspace. To continue, send the agent a message.`);
       return end("finished", said || "The agent stopped without a summary.");
     }
+    commandsGivenAsText = 0;
     let finished: { summary: string } | null = null;
     for (const call of calls) {
       // A pause that came while the model wrote its reply holds the commands of that reply.
