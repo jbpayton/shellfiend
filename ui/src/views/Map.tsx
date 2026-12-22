@@ -138,8 +138,9 @@ export function partsThatUseAModel(snapshot: Snapshot): PartThatUsesAModel[] {
     parts.push({ id: `deciding_agent:${agent.id}`, name: agent.name, above: "Deciding agent", endpoint: agent.model, does: "It approves or refuses the requests that your rules give to it.", page: ["broker", "deciding"] });
   if (check && check.level !== "off")
     parts.push({ id: "check", name: "Checks untrusted data", above: "Demiurge", endpoint: check.model, does: "After a workcell read untrusted data, it reads each output for text that tries to give orders to an AI.", page: ["broker", "deciding"] });
-  if (snapshot.model_that_looks_at_pictures !== undefined)
-    parts.push({ id: "pictures", name: "Looks at pictures", above: "Demiurge", endpoint: snapshot.model_that_looks_at_pictures, does: "It answers the question of an agent about a picture, in text.", page: ["broker", "models"] });
+  // With no endpoint selected, the model of each agent looks at its pictures: there is no part to show.
+  if (snapshot.model_that_looks_at_pictures)
+    parts.push({ id: "pictures", name: "Looks at pictures", above: "Demiurge", endpoint: snapshot.model_that_looks_at_pictures, does: "It answers the question of an agent that cannot see a picture itself, in text.", page: ["broker", "models"] });
   return parts;
 }
 const PART_SPACE = 64, PART_W = 168, PART_H = 36;
