@@ -44,14 +44,26 @@ _FIRST_PERSON = re.compile(r"\b(i|i'm|i've|i'll|i'd|me|my|mine|myself|we|we're|w
 _SECOND_PERSON = re.compile(r"\b(you|you're|you've|you'll|you'd|your|yours|yourself)\b", re.I)
 _ROLE = re.compile(r"^(?:the |an? )?(?:ai |an ai )?(?:assistant|user|agent|chatbot|bot)$", re.I)
 _COPULA = re.compile(r"^(?:is|am|are|was|were|is called|is named|acts as|serves as)$", re.I)
-_NEG = re.compile(r"\b(not|never|no longer|isn't|aren't|won't|doesn't|don't|didn't|can't|n't)\b", re.I)
-ALL_STEPS = ["settle", "sort", "contextualize", "headroom", "relate", "integrate", "tasks", "index", "outcomes", "replay",
+_NEG = re.compile(r"\b(not|never|no longer|isn't|aren't|won't|doesn't|don't|didn't|can't|cannot|n't)\b", re.I)
+_DOES_NOT = re.compile(r"\b(?:do|does|did)(?: not\b|n't\b)", re.I)
+_SAYS_NO = re.compile(r"\b(?:no|not|never|none|nothing|nobody|without)\b", re.I)
+_CAN_TAKE_NOT = re.compile(r"^(is|are|am|was|were|can|could|will|would|should|must|may|might)\b\s*", re.I)
+ALL_STEPS = ["settle", "sort", "contextualize", "headroom", "relate", "integrate", "second_look", "tasks", "index", "outcomes", "replay",
              "rehearse", "calibrate", "promote", "views", "anticipate", "tidy"]
 
 
 # Measured on the conv-26 night (17 false supersessions, all "separate events") and 5 real changes, 9B, both orders:
 # SUPERSEDES scored false ones <= 0.74 and real ones >= 0.92; IS_STATE scored real ones >= 0.85.
 SUPERSEDES = ("The NEW fact means the OLD fact is no longer true. (If both can be true at the same time, this is false.)")
+# Two ways for a fact to go. How things are, a wish and a plan can end. What happened stays true for good, and can
+# only have been a mistake.
+CAN_END = ("The fact says how something is, what somebody wants or does regularly, or what is planned: that can stop being "
+           "so later. (This is false for something that happened at one time and is over, such as a visit, a purchase, "
+           "a move, a birth or a win.)")
+A_MISTAKE = ("The NEW lines say that the OLD fact was a mistake: it was never true. (This is false when both can be true, and "
+             "when the old fact was true once and things changed later.)")
+STILL_TRUE = ("Judging by all the lines and their dates, the statement is still true after the last line. "
+              "(A later line that says nothing against the statement leaves it true.)")
 IS_STATE = ("The OLD fact describes an ongoing state that holds one value at a time (where someone lives or works, what "
             "they are bringing, their relationship status, a current setting), not an event or an action that happened once.")
 
@@ -67,6 +79,17 @@ def norm_relation(r: str) -> str:
     r = (r or "").strip().lower()
     r = re.sub(r"\b(is|are|was|were|has been|have been|will be|am)\b\s*", "", r).strip()
     return re.sub(r"\s+", " ", r) or (r or "")
+
+
+def with_its_not(relation: str, obj: str, text: str) -> str:
+    """The relation of a negated fact, with "not" in its words. Every reader sees the words of a fact, and the words
+    are its identity: with the "not" beside them, "owns a car" and "does not own a car" were one fact.
+    text: what was said. With no "not" in it, a verb such as "refuses" says it already."""
+    if _NEG.search(relation) or _SAYS_NO.search(obj) or not (_NEG.search(text) or _SAYS_NO.search(text)):
+        return relation
+    if _CAN_TAKE_NOT.match(relation):
+        return _CAN_TAKE_NOT.sub(r"\1 not ", relation, count=1).strip()
+    return f"does not {relation}"
 
 
 def is_other_speaker(cfg: Dict[str, Any], speaker: str) -> bool:
@@ -121,6 +144,8 @@ class SleepRunner:
             self.teacher = Decider(self.client, self.model, permutations=1, timeout=self.cfg["sleep_call_timeout"])
         self.stats: Dict[str, Dict[str, Any]] = {}
         self.new_facts: List[str] = []
+        self.said_again: set = set()
+        self._vectors: Dict[str, np.ndarray] = {}
         self.snapshot = now or time.time()
         # What the night is doing right now, for the dashboard: kept in meta 'sleep_progress', written at each step
         # and at most every few seconds between (model calls counted; 'total' known inside a parallel batch).
@@ -157,6 +182,22 @@ class SleepRunner:
             return self.client.chat(self.model, prompt, max_tokens=max_tokens, timeout=self.cfg["sleep_call_timeout"])
         finally:
             self._progress(calls=1)
+
+    def _texts(self, prompts: List[Tuple[str, int]]) -> List[Optional[str]]:
+        """The answer to each (prompt, limit), or None where the model gave none: the lines of that batch then wait for the
+        next night. When no batch got an answer, the step fails."""
+        def one(p):
+            try:
+                return self.llm(p[0], max_tokens=p[1])
+            except Yielded:
+                raise
+            except Exception as e:
+                logger.warning("Sophia night: a batch got no answer and waits for the next night: %s", str(e)[:200])
+                return None
+        outs = self._pmap(one, prompts)
+        if prompts and all(o is None for o in outs):
+            raise RuntimeError(f"the model gave no answer to any of {len(prompts)} batches")
+        return outs
 
     def judge(self, state: Any, instructions: str, permutations: int = 1) -> float:
         """Probability the statement holds. If the model fails even after retries, the answer is "no" (0.0):
@@ -250,7 +291,33 @@ class SleepRunner:
         return {"night": self.night, "status": status, "stats": self.stats}
 
     # ============================================================ SETTLE
+    def _facts_of_corrected_lines(self) -> int:
+        """A line was dropped, or it was said by somebody else: the facts that only it gave do not hold any more. The
+        line is read again tonight, when it is still there, and gives its facts anew."""
+        seen = self.s.get_meta("corrections_seen", 0) or 0
+        lines, last = {r["id"] for r in self.s.q("SELECT id FROM windows WHERE flags LIKE '%dropped%'")}, seen
+        for r in self.s.q("SELECT id, kind, detail, undo FROM journal WHERE id>? AND kind IN ('speaker_corrected','undone')", (seen,)):
+            last = r["id"]
+            if r["kind"] == "undone":
+                r = self.s.one("SELECT undo FROM journal WHERE id=?", (json.loads(r["detail"])["journal_id"],))
+            undo = json.loads((r["undo"] if r else None) or "{}")
+            lines |= set(undo.get("windows") or []) if isinstance(undo, dict) else set()
+        gone = 0
+        for line in lines:
+            for f in self.s.q("""SELECT f.* FROM facts f JOIN fact_sources fs ON fs.fact_id=f.id WHERE fs.window_id=?
+                                 AND f.status IN ('active','unconfirmed','superseded','corrected')""", (line,)):
+                sources = {r["window_id"] for r in self.s.q("SELECT window_id FROM fact_sources WHERE fact_id=?", (f["id"],))}
+                if sources <= lines:
+                    self.s.x("UPDATE facts SET status='unsourced' WHERE id=?", (f["id"],))
+                    self.s.journal(self.night, "settle", "unsourced", [f["subject"], f["relation"], f["object"]],
+                                   undo={"fact": f["id"], "status": f["status"]})
+                    self.s.x(f"DELETE FROM jobs WHERE step='relate' AND item IN ({','.join('?' * len(sources))})", list(sources))
+                    gone += 1
+        self.s.set_meta("corrections_seen", last)
+        return gone
+
     def step_settle(self):
+        unsourced = self._facts_of_corrected_lines()
         wm = self.s.get_meta("last_sleep_ts", 0) or 0
         day = self.s.one("SELECT COUNT(*) AS n FROM windows WHERE said>? AND said<=?", (wm, self.snapshot))["n"]
         missing = self.s.q("""SELECT id, index_text FROM windows w WHERE NOT EXISTS (SELECT 1 FROM vectors v
@@ -261,7 +328,7 @@ class SleepRunner:
             vecs = self.e.embed([r["index_text"] for r in part], "document")
             self.s.set_vectors("window", [r["id"] for r in part], vecs, self.cfg["embed_model"])
             embedded += len(part)
-        return {"watermark": _d(wm), "day_windows": day, "embedded_missing": embedded,
+        return {"watermark": _d(wm), "day_windows": day, "facts_of_corrected_lines": unsourced, "embedded_missing": embedded,
                 "degraded": self.s.get_meta("degraded", {}) or {}}
 
     # ========================================================= UNDERSTAND
@@ -353,9 +420,11 @@ class SleepRunner:
                 prior = [{"speaker": r["speaker"], "text": r["text"]} for r in chunk[-3:]]
         if self.limit:
             jobs = jobs[:self.limit]
-        outs = self._pmap(lambda j: self.llm(j[1], max_tokens=90 * len(j[0]) + 100), jobs)
+        outs = self._texts([(prompt, 90 * len(batch) + 100) for batch, prompt in jobs])
         n_win, n_links = 0, 0
         for (batch, _), out in zip(jobs, outs):
+            if out is None:
+                continue
             headers, links = parse_context(out, len(batch))
             ids, texts = [], []
             for i, r in enumerate(batch):
@@ -376,7 +445,7 @@ class SleepRunner:
                     self.s.x("INSERT OR IGNORE INTO links(src,dst,kind,night_id) VALUES(?,?,?,?)",
                              (batch[src - 1]["id"], batch[dst - 1]["id"], kind, self.night))
                     n_links += 1
-        return {"sessions": len(sessions), "windows_headed": n_win, "links": n_links, "calls": len(jobs)}
+        return {"sessions": len(sessions), "windows_headed": n_win, "links": n_links, "calls": len(jobs), "unanswered": outs.count(None)}
 
     # ======================================================== CONSOLIDATE
     def step_headroom(self):
@@ -419,11 +488,15 @@ class SleepRunner:
                                                          lines=lines, others_note=note)))
         if self.limit:
             jobs = jobs[:self.limit]
-        outs = self._pmap(lambda j: self.llm(j[1], max_tokens=1600), jobs)
+        outs = self._texts([(prompt, 1600) for _, prompt in jobs])
         calls = len(jobs)
         for (batch, _), out in zip(jobs, outs):
+            if out is None:                          # not marked as done: the next night reads these lines again
+                continue
             for f in parse_facts(out, len(batch)):
                 w = batch[f["w"] - 1]
+                if f["modality"] == "negated":
+                    f["relation"] = with_its_not(f["relation"], f["object"], w["text"])
                 if "assistant" in (w["flags"] or "") and f["modality"] != "reported":
                     f["modality"] = "reported"
                 ok, why = self._validate(f)
@@ -441,7 +514,7 @@ class SleepRunner:
             self.s.xmany("INSERT OR REPLACE INTO jobs(night_id,step,item,status,attempts,updated_at) VALUES('*','relate',?,'done',1,?)",
                          [(r["id"], time.time()) for r in batch])
         return {"windows": len(cand), "calls": calls, "new_facts": facts_new, "reaffirmed": facts_seen,
-                "rejected": rejected, "rejected_by": dict(why_rejected)}
+                "rejected": rejected, "rejected_by": dict(why_rejected), "unanswered": outs.count(None)}
 
     @staticmethod
     def _context_of(r) -> str:
@@ -473,7 +546,7 @@ class SleepRunner:
     def _store_fact(self, f, w) -> Tuple[str, bool]:
         sn, rn, on = norm_entity(f["subject"]), norm_relation(f["relation"]), norm_entity(f["object"])
         fid = sha(sn, rn, on)
-        existing = self.s.one("SELECT id FROM facts WHERE id=?", (fid,))
+        existing = self.s.one("SELECT id, status, valid_to FROM facts WHERE id=?", (fid,))
         h_start = h_end = None
         happens = None
         if f.get("when") and f["when"].strip().lower() in (_d(w["said"]), "today", "now", "currently"):
@@ -495,7 +568,125 @@ class SleepRunner:
         self.s.x("INSERT OR IGNORE INTO fact_sources(fact_id,window_id) VALUES(?,?)", (fid, w["id"]))
         if existing:
             self.s.add_credit(fid, "fact", "replay", "reaffirmed", 0.25, self.night)
+            self.said_again.add(fid)
+            if existing["status"] == "unsourced" or existing["status"] in ("superseded", "corrected") and w["said"] > (existing["valid_to"] or 0):
+                self.s.x("UPDATE facts SET status='active', valid_from=?, valid_to=NULL, superseded_by=NULL WHERE id=?", (w["said"], fid))
+                self.s.journal(self.night, "relate", "so_again", [f["subject"], f["relation"], f["object"]],
+                               undo={"fact": fid, "status": existing["status"]})
         return fid, not existing
+
+    # ---- what integrate and the second look have in common
+    def _vector(self, text: str) -> np.ndarray:
+        if text not in self._vectors:
+            self._vectors[text] = self.e.embed([text], "document")[0]
+        return self._vectors[text]
+
+    def _last_said(self, f, not_in=()) -> float:
+        """A fact counts from the last time that it was said: "open", "not open" and "open" again on one day is open.
+        A message that states a change also names the old fact, so what it says about the old one does not count."""
+        return max([f["valid_from"] or 0] + [r["said"] for r in self._lines_of(f) if r["id"] not in not_in])
+
+    @staticmethod
+    def _lies_ahead(f, at: float) -> bool:
+        ends = f["h_end"] or f["h_start"]
+        return ends > at if ends else f["modality"] == "planned"
+
+    def _lines_of(self, f) -> List[Any]:
+        return self.s.q("""SELECT w.id, w.said, w.speaker, w.stream, w.text FROM fact_sources fs JOIN windows w ON w.id=fs.window_id
+                           WHERE fs.fact_id=? ORDER BY w.said""", (f["id"],))
+
+    def _closest(self, f, others, most: int) -> List[Any]:
+        """The facts nearest in meaning to one. A change often comes in other words: "is a vegetarian", "gave up being one"."""
+        near = self.s.index("fact", self.cfg["embed_model"]).score_ids(
+            self._vector(f"{f['subject']} {f['relation']} {f['object']}"), [g["id"] for g in others])
+        return sorted(others, key=lambda g: near.get(g["id"], 1.0), reverse=True)[:most]
+
+    def _pair_state(self, f, g) -> Dict[str, Any]:
+        words = lambda x: f"{x['subject']} | {x['relation']} | {x['object']}"
+        lines = lambda x: [f"{_d(r['said'])} {r['speaker']}: {r['text'][:400]}" for r in self._lines_of(x)[-2:]]
+        return {"old_fact": f"{words(g)} (believed since {_d(g['valid_from'])}, said last {_d(self._last_said(g))}, {len(self._lines_of(g))} times)",
+                "old_lines": lines(g), "new_fact": f"{words(f)} (said {_d(self._last_said(f))})", "new_lines": lines(f)}
+
+    def _said_by_a_person(self, f) -> bool:
+        return any(r["stream"] != "external" for r in self._lines_of(f))
+
+    def _can_end(self, facts: List[Any]) -> Dict[str, bool]:
+        """Which facts can stop being so. Each fact is asked about one time, and the answer is kept."""
+        known = {f["id"]: (self.s.one("SELECT status FROM jobs WHERE night_id='*' AND step='can_end' AND item=?", (f["id"],)) or {"status": ""})["status"]
+                 for f in facts}
+        ask = [f for f in {f["id"]: f for f in facts}.values() if not known[f["id"]]]
+        for f, p in zip(ask, self._pmap(lambda f: self.judge({"fact": f"{f['subject']} | {f['relation']} | {f['object']}",
+                                                              "line": (self._lines_of(f) or [{"text": ""}])[0]["text"][:400]}, CAN_END), ask)):
+            known[f["id"]] = "yes" if p >= 0.5 else "no"
+            self.s.job_mark("*", "can_end", f["id"], known[f["id"]])
+        return {i: status == "yes" for i, status in known.items()}
+
+    def _retire(self, g, f, p: float, step: str = "integrate", status: str = "superseded") -> None:
+        since = min(self.snapshot, max(self._last_said(f), f["h_start"] or 0))
+        self.s.x("UPDATE facts SET status=?, valid_to=?, superseded_by=? WHERE id=?", (status, since, f["id"], g["id"]))
+        self.s.add_credit(g["id"], "fact", "replay", "contradicted", -2.0, self.night)
+        self.s.journal(self.night, step, "superseded",
+                       {"old": [g["subject"], g["relation"], g["object"]], "new": [f["subject"], f["relation"], f["object"]],
+                        "p": round(p, 2), "pair": [g["id"], f["id"]], "how": "a mistake" if status == "corrected" else "ended"},
+                       undo={"fact": g["id"], "status": "active"})
+
+    def _settled_pairs(self) -> set:
+        """(old, new) pairs of which it is settled that the new one does not end the old one: the user undid it, or the second look did."""
+        undone, pairs = self.s.undone_ids(), set()
+        for r in self.s.q("SELECT id, kind, detail FROM journal WHERE kind IN ('superseded','still_true')"):
+            pair = json.loads(r["detail"]).get("pair")
+            if pair and (r["id"] in undone) == (r["kind"] == "superseded"):
+                pairs.add(tuple(pair))
+        return pairs
+
+    def step_second_look(self):
+        """Facts that were retired are looked at again: when what retired them does not hold any more, one time in the
+        night after, and when something new about the same comes in. Judged on the words that were said."""
+        retired = {g["id"]: g for g in self.s.q("SELECT * FROM facts WHERE status IN ('superseded','corrected') AND superseded_by IS NOT NULL")}
+        tonight = {json.loads(r["detail"])["pair"][0] for r in self.s.q(
+            "SELECT detail FROM journal WHERE night_id=? AND kind='superseded'", (self.night,))}
+        by = self.s.facts_by_ids(list({g["superseded_by"] for g in retired.values()}))
+        brought_back, again = 0, 0
+
+        def bring_back(g, kind, why):
+            self.s.x("UPDATE facts SET status='active', valid_to=NULL, superseded_by=NULL WHERE id=?", (g["id"],))
+            self.s.x("DELETE FROM credit_events WHERE item_id=? AND kind='contradicted'", (g["id"],))
+            self.s.journal(self.night, "second_look", kind, {"fact": [g["subject"], g["relation"], g["object"]], "why": why,
+                           "pair": [g["id"], g["superseded_by"]]}, undo={"fact": g["id"], "status": g["status"]})
+
+        # 1. What retired it was wrong: it comes back, unless something else that was said later ends it too.
+        for g in [g for g in retired.values() if (by.get(g["superseded_by"]) or {"status": "unsourced"})["status"] in ("retracted", "unsourced")]:
+            retired.pop(g["id"])
+            bring_back(g, "back", "the fact that replaced it does not hold")
+            brought_back += 1
+            later = [f for f in self.s.q("SELECT * FROM facts WHERE subject_norm=? AND status='active' AND id!=?", (g["subject_norm"], g["id"]))
+                     if self._last_said(f) > self._last_said(g)]
+            for f in self._closest(g, later, self.cfg["supersede_other_words"]) if self._can_end([g])[g["id"]] else []:
+                p = self.judge(self._pair_state(f, g), SUPERSEDES, permutations=2)
+                if p >= self.cfg["supersede_threshold"]:
+                    self._retire(g, f, p, "second_look")
+                    again += 1
+                    break
+        # 2. The other ones: which have a reason for a look?
+        look = {i: g for i, g in retired.items() if i not in tonight and not self.s.job_done("*", "second_look", f"{i}:{g['superseded_by']}")}
+        for f in self.s.facts_by_ids(self.new_facts).values():
+            same = [g for i, g in retired.items() if g["subject_norm"] == f["subject_norm"] and i not in tonight and i not in look
+                    and g["superseded_by"] != f["id"] and self._last_said(f) > (g["valid_to"] or 0)]
+            look.update({g["id"]: g for g in self._closest(f, same, 1)})
+        look = list(look.values())[:self.cfg["second_look_most"]]
+
+        def state(g):
+            lines = {r["id"]: r for f in [g, by[g["superseded_by"]], *self._closest(g, self.s.q(
+                "SELECT * FROM facts WHERE subject_norm=? AND status='active' AND valid_from>?", (g["subject_norm"], g["valid_to"] or 0)), 3)]
+                for r in self._lines_of(f)}
+            return {"statement": f"{g['subject']} {g['relation']} {g['object']}",
+                    "lines": [f"{_d(r['said'])} {r['speaker']}: {r['text'][:500]}" for r in sorted(lines.values(), key=lambda r: r["said"])]}
+        for g, p in zip(look, self._pmap(lambda g: self.judge(state(g), STILL_TRUE, permutations=2), look)):
+            self.s.job_mark("*", "second_look", f"{g['id']}:{g['superseded_by']}", "done")
+            if p >= self.cfg["supersede_threshold"]:
+                bring_back(g, "still_true", f"the lines say that it is still true ({p:.2f})")
+                brought_back += 1
+        return {"looked_at": len(look), "brought_back": brought_back, "retired_again": again}
 
     def step_integrate(self):
         # entities
@@ -512,51 +703,81 @@ class SleepRunner:
                     AND (f.subject_norm=entities.id OR lower(f.object)=entities.id))""")
         # supersession: only strictly older facts from other sources; negation retires a matching positive fact
         superseded, asked, state_asked = 0, 0, 0
-        new = sorted(self.s.facts_by_ids(self.new_facts).values(), key=lambda f: f["valid_from"] or 0)
+        last_said, rvec, settled = self._last_said, self._vector, self._settled_pairs()
+        due = {r["id"] for r in self.s.q("SELECT id FROM facts WHERE status='active' AND coalesce(h_end, h_start)>? AND coalesce(h_end, h_start)<=?",
+                                         (self.s.get_meta("last_sleep_ts", 0) or 0, self.snapshot))}     # their day has come since the last night
+        new = sorted(self.s.facts_by_ids(list({*self.new_facts, *self.said_again, *due})).values(), key=last_said)
         # Whether a relation is an ongoing state (one value at a time) or an event is mostly a property of the
         # relation: asked once, remembered across nights.
         states: Dict[str, float] = dict(self.s.get_meta("relation_states", {}) or {})
-        rel_vec_cache: Dict[str, np.ndarray] = {}
-
-        def rvec(text):
-            if text not in rel_vec_cache:
-                rel_vec_cache[text] = self.e.embed([text], "document")[0]
-            return rel_vec_cache[text]
 
         def core(rel):
-            return re.sub(r"\s+", " ", _NEG.sub(" ", rel or "")).strip() or (rel or "")
+            return re.sub(r"\s+", " ", _NEG.sub(" ", _DOES_NOT.sub(" ", rel or ""))).strip() or (rel or "")
 
         def similar(a, b, th=0.8):
             return a == b or float(rvec(a) @ rvec(b)) >= th
 
         # 1. candidate pairs, with the cheap filters only
-        pairs = []                                  # (f, g, f_neg, exclusive)
+        pairs, taken_back = [], set()               # (f, g, ask at once, exclusive); (g, f) when a line of f corrects a line of g
         for f in new:
             if f["status"] != "active" or f["modality"] in ("hypothetical", "reported"):
                 continue
             f_neg = bool(_NEG.search(f["relation"] or "")) or f["modality"] == "negated"
             f_src = {r["window_id"] for r in self.s.q("SELECT window_id FROM fact_sources WHERE fact_id=?", (f["id"],))}
-            olds = self.s.q("""SELECT * FROM facts WHERE subject_norm=? AND status='active' AND id!=? AND valid_from<?""",
-                            (f["subject_norm"], f["id"], f["valid_from"]))
+            f_said = last_said(f)
+            by_a_person = self._said_by_a_person(f)
+            takes_back = {r["fact_id"] for line in f_src for r in self.s.q(
+                "SELECT fs.fact_id FROM links l JOIN fact_sources fs ON fs.window_id=l.dst WHERE l.kind='corrects' AND l.src=?", (line,))}
+            taken_back |= {(i, f["id"]) for i in takes_back}
+            olds = self.s.q(f"""SELECT * FROM facts WHERE (subject_norm IN (?,?) OR id IN ({','.join('?' * len(takes_back))}))
+                                AND status='active' AND id!=? AND valid_from<?""",
+                            (f["subject_norm"], norm_entity(f["object"]), *takes_back, f["id"], f_said))
+            in_other_words, other_values = [], []
             for g in olds:
+                if (g["id"], f["id"]) in settled:
+                    continue
+                if not by_a_person and self._said_by_a_person(g):
+                    continue          # a page does not end what a person said
+                if self._lies_ahead(f, self.snapshot) and not self._lies_ahead(g, f_said):
+                    continue          # "is moving to Ghent in May" does not end "lives in Lyon" before May
+                if last_said(g, not_in=f_src) >= f_said:
+                    continue
                 g_src = {r["window_id"] for r in self.s.q("SELECT window_id FROM fact_sources WHERE fact_id=?", (g["id"],))}
                 if g_src and g_src <= f_src:
                     continue          # the old fact comes only from the same message: not a change over time
-                g_neg = bool(_NEG.search(g["relation"] or "")) or g["modality"] == "negated"
-                if g_neg:
+                if g["id"] in takes_back:
+                    pairs.append((f, g, True, False))
                     continue
-                if not similar(core(g["relation_norm"]), core(f["relation_norm"])):
+                g_neg = bool(_NEG.search(g["relation"] or "")) or g["modality"] == "negated"
+                if g["subject_norm"] != f["subject_norm"] or not similar(core(g["relation_norm"]), core(f["relation_norm"])):
+                    in_other_words.append(g)
+                    continue
+                if f_neg and g_neg:
                     continue
                 same_object = similar(norm_entity(g["object"]), norm_entity(f["object"]), 0.85)
-                if f_neg != same_object:
-                    continue          # positive new fact must name a different object; negated one the same object
+                opposite = f_neg != g_neg
+                if opposite != same_object:
+                    if not same_object:
+                        in_other_words.append(g)
+                    continue          # what is so and what is not so: the same object. Two things that are so: different ones
                 rel = self.s.one("SELECT exclusive FROM relations WHERE name=?", (f["relation_norm"],))
-                pairs.append((f, g, f_neg, bool(rel and rel["exclusive"] and not f_neg)))
-        # 2. is the old fact's relation an ongoing state? Once per relation, remembered across nights.
+                excl = bool(rel and rel["exclusive"] and not opposite)
+                if opposite or excl:
+                    pairs.append((f, g, opposite, excl))
+                else:
+                    other_values.append(g)
+            # "lives in Ghent" ends "lives in Lyon". Of many things that somebody did or has, the nearest are enough.
+            pairs += [(f, g, False, False) for g in self._closest(f, other_values, self.cfg["supersede_same_words"])]
+            pairs += [(f, g, True, False) for g in self._closest(f, in_other_words, self.cfg["supersede_other_words"])]
+        # 2. what happened cannot end, it can only have been a mistake. Is the old fact's relation an ongoing state?
+        # Once per relation, remembered across nights.
+        can_end = self._can_end([g for _, g, _, _ in pairs])
+        a_mistake = lambda f, g: (g["id"], f["id"]) in taken_back or not can_end[g["id"]]
+        pairs = [(f, g, at_once, excl and can_end[g["id"]]) for f, g, at_once, excl in pairs if at_once or can_end[g["id"]]]
         ask_state = {}
-        for f, g, f_neg, excl in pairs:
+        for f, g, at_once, excl in pairs:
             key = core(g["relation_norm"])
-            if not f_neg and not excl and key not in states and key not in ask_state:
+            if not at_once and not excl and key not in states and key not in ask_state:
                 ask_state[key] = f"{g['subject']} | {g['relation']} | {g['object']}"
         keys = list(ask_state)
         for key, p in zip(keys, self._pmap(lambda k: self.judge({"old_fact": ask_state[k]}, IS_STATE, permutations=2), keys)):
@@ -564,35 +785,24 @@ class SleepRunner:
         state_asked = len(keys)
         # 3. "does the new fact make the old one untrue?" -- one reading first, both orders only near the bar.
         # Wrongly retiring a fact hides a true memory; missing a change leaves both visible with dates.
-        todo = [(f, g, f_neg) for f, g, f_neg, excl in pairs
-                if not excl and (f_neg or states.get(core(g["relation_norm"]), 0.0) >= 0.5)]
+        todo = [(f, g, at_once) for f, g, at_once, excl in pairs
+                if not excl and (at_once or states.get(core(g["relation_norm"]), 0.0) >= 0.5)]
 
-        def pair_state(f, g):
-            src = self.s.one("""SELECT w.text FROM fact_sources fs JOIN windows w ON w.id=fs.window_id
-                                WHERE fs.fact_id=? LIMIT 1""", (f["id"],))
-            return {"old_fact": f"{g['subject']} | {g['relation']} | {g['object']} (believed since {_d(g['valid_from'])})",
-                    "new_fact": f"{f['subject']} | {f['relation']} | {f['object']} (said {_d(f['valid_from'])})",
-                    "new_evidence": src["text"] if src else ""}
-        states_of = [pair_state(f, g) for f, g, _ in todo]
-        first = self._pmap(lambda st: self.judge(st, SUPERSEDES, permutations=1), states_of)
+        states_of = [self._pair_state(f, g) for f, g, _ in todo]
+        asks = [A_MISTAKE if a_mistake(f, g) else SUPERSEDES for f, g, _ in todo]
+        first = self._pmap(lambda i: self.judge(states_of[i], asks[i], permutations=1), list(range(len(todo))))
         near = [i for i, p in enumerate(first) if p >= self.cfg["supersede_prescreen"]]
-        second = dict(zip(near, self._pmap(lambda i: self.judge(states_of[i], SUPERSEDES, permutations=2), near)))
+        second = dict(zip(near, self._pmap(lambda i: self.judge(states_of[i], asks[i], permutations=2), near)))
         asked = len(todo) + len(near)
         verdict = {(f["id"], g["id"]): second.get(i, 0.0) for i, (f, g, _) in enumerate(todo)}
         # 4. apply in date order
         retired = set()
-        for f, g, f_neg, excl in pairs:
+        for f, g, _, excl in pairs:
             if g["id"] in retired:
                 continue
             p = 1.0 if excl else verdict.get((f["id"], g["id"]), 0.0)
             if p >= self.cfg["supersede_threshold"]:
-                self.s.x("UPDATE facts SET status='superseded', valid_to=?, superseded_by=? WHERE id=?",
-                         (f["valid_from"], f["id"], g["id"]))
-                self.s.add_credit(g["id"], "fact", "replay", "contradicted", -2.0, self.night)
-                self.s.journal(self.night, "integrate", "superseded",
-                               {"old": [g["subject"], g["relation"], g["object"]],
-                                "new": [f["subject"], f["relation"], f["object"]], "p": round(p, 2)},
-                               undo={"fact": g["id"], "status": "active"})
+                self._retire(g, f, p, status="corrected" if not excl and a_mistake(f, g) else "superseded")
                 superseded += 1
                 retired.add(g["id"])
         # plan lifecycle
@@ -612,6 +822,13 @@ class SleepRunner:
         return TaskPass(self).run()
 
     def step_index(self):
+        # Facts from before the "not" was a part of the words get it here, and are indexed again with it.
+        for f in self.s.q("""SELECT f.id, f.relation, f.object, w.text FROM facts f JOIN fact_sources fs ON fs.fact_id=f.id
+                             JOIN windows w ON w.id=fs.window_id WHERE f.modality='negated' GROUP BY f.id"""):
+            relation = with_its_not(f["relation"], f["object"], f["text"])
+            if relation != f["relation"]:
+                self.s.x("UPDATE facts SET relation=?, relation_norm=? WHERE id=?", (relation, norm_relation(relation), f["id"]))
+                self.s.x("DELETE FROM vectors WHERE kind='fact' AND item_id=?", (f["id"],))
         rows = self.s.q("""SELECT f.id, f.subject, f.relation, f.object, (SELECT w.text FROM fact_sources fs JOIN windows w
                            ON w.id=fs.window_id WHERE fs.fact_id=f.id LIMIT 1) AS sentence FROM facts f
                            WHERE NOT EXISTS (SELECT 1 FROM vectors v WHERE v.kind='fact' AND v.item_id=f.id AND v.model=?)""",
@@ -816,6 +1033,8 @@ What to extract: who people are (identity, job, relationships, where they live o
 - subject/object: specific people, things, places, activities, values. Use real names: "I/me/my" means the speaker of that line, "you" means the other person. The user is {user}; the assistant is {agent}.
 - relation: a short verb phrase (1-4 words). The object is the thing, place, person or activity itself and is never empty or "-": write "attended | a support group", not "attended a support group | -".
 - wN: the line the fact comes from.
+- When the text says that something is not so, put the "not" in the relation: "does not own | a car", "no longer speaks to | her cousin".
+- Write what the text says, not that somebody said it: "Halina | rents a room from | her aunt", not "{user} | states that | Halina rents a room".
 - modality: asserted, planned, habitual, preferred, hypothetical, negated, or reported (reported = someone else's claim, including anything the assistant said).
 - when: the time the fact happens, copied from the TEXT (e.g. "yesterday", "second week of May", "2007", "last year"), or - if the text states no time. Never use the line's own date.
 - Extract only what the TEXT states. CONTEXT is there only to resolve words like "it", "that" or "yes"; never take facts from it. A "[shares a photo: ...]" note describes a photo the speaker shared.
@@ -903,6 +1122,8 @@ def parse_facts(out: str, n: int) -> List[Dict[str, Any]]:
         rel, obj = parts[1], parts[2]
         if _PLACEHOLDER.match(obj) or not obj.strip():
             rel, obj = _split_relation(rel)
+            if not obj and rel:                       # "Viktor | retired | -": some things are done to nothing
+                rel, obj = "has", rel
         facts.append({"subject": parts[0][:120], "relation": rel[:120], "object": obj[:200],
                       "w": int(m.group(1)), "modality": mod if mod in MODALITIES else "asserted",
                       "when": "" if when.strip() in ("-", "", "none", "n/a") else when[:80]})

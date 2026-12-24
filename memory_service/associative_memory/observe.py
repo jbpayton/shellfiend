@@ -270,11 +270,14 @@ def queue(path: str | Path, cfg: Dict[str, Any], plans: int = 12) -> Dict[str, A
     with reader(path) as c:
         undone, reviewed = _reviewed(c)
         last = _meta(c, "last_sleep", None) or {}
+        looked_at = {r["item"] for r in c.execute("SELECT item FROM jobs WHERE step='second_look'")}   # the night checked these itself
         for r in c.execute("""SELECT id, night_id, detail FROM journal WHERE kind='superseded' AND undo IS NOT NULL
                               ORDER BY id DESC LIMIT 20"""):
             if r["id"] in undone or f"j:{r['id']}" in reviewed:
                 continue
             d = _j(r["detail"], {}) or {}
+            if ":".join(d.get("pair") or []) in looked_at:
+                continue
             out.append({"key": f"j:{r['id']}", "type": "superseded", "journal_id": r["id"], "night_id": r["night_id"],
                         "old": d.get("old"), "new": d.get("new"), "p": d.get("p")})
         n_plans = 0

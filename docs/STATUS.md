@@ -22,7 +22,7 @@ Early software. No loud voice on this page, because this part has to be exact:
   image.
 - The engine of the associative memory store is a part of Shellfiend and uses the model endpoints that you
   configured. It is tested with stand-ins for the models: an agent whose work is kept, a second agent that gets the
-  lines, the history, and a daily consolidation pass that starts at its time. The engine has 98 tests of its own. On
+  lines, the history, and a daily consolidation pass that starts at its time. The engine has 136 tests of its own. On
   a local model, a store of 45 lines got a pass that made 88 facts and 47 entities in two minutes, and the map, the
   pages and a search showed them. The pass that starts by itself each day was not yet seen at its real time of
   night. A store was not tried on a hosted service, where the small decisions get no probabilities. In the base

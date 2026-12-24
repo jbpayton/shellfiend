@@ -39,6 +39,13 @@ def _fake_models(fake):
     fake.chat_fn = chat
     fake.says(True)                                                # teacher says 'true' (replace / used)
 
+    def about_one_thing(prompt):                                   # a dentist says nothing about a camera
+        fake.says(not ("new_fact" in prompt and re.search(r"old_fact.*camera", prompt) and re.search(r"new_fact.*dentist", prompt)))
+        answer = fake.readout(prompt)
+        fake.readout = about_one_thing
+        return answer
+    fake.readout = about_one_thing
+
 
 def test_night(engine, fake):
     _fake_models(fake)
@@ -74,7 +81,7 @@ def test_night(engine, fake):
     assert any(f["fact"][2] == "Fujifilm X-T5" for it in hist for f in facts_of(it))
     # the raw window that said Fujifilm is still evidence, but labelled as changed
     txt = engine.recall.format(engine.recall.candidates("Fujifilm X-T5 camera Yosemite", k=10)[0], 4000)
-    assert "later changed: Joey is bringing camera Fujifilm X-T5 → Sony A7" in txt
+    assert re.search(r'later changed: "Joey is bringing camera Fujifilm X-T5" was no longer so by [\d-]+: Joey is bringing camera Sony A7', txt)
     # replay judged the injection
     assert s.one("SELECT judged FROM injections WHERE session_id='s3'")["judged"] == 1
     # rerun: nothing new to relate

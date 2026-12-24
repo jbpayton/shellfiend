@@ -126,6 +126,10 @@ DEFAULTS: Dict[str, Any] = {
     "page_min_facts": 3,
     "calibration_min_labels": 50,
     "supersede_threshold": 0.85,      # wrongly retiring a fact costs more than missing a change
+    "inject_history": 8,             # lines of "how it changed" that come with a message when something near it changed (0 = none)
+    "supersede_same_words": 8,        # and how many with the same relation and a different object
+    "supersede_other_words": 4,       # for each new fact, how many old ones near it in meaning are asked about too
+    "second_look_most": 40,           # how many retired facts one night looks at again
     "supersede_prescreen": 0.8,       # one reading below this ends it (false ones scored <= 0.74, real ones >= 0.93)
 }
 
@@ -265,6 +269,12 @@ FIELDS: List[Tuple[str, str, Dict[str, Any]]] = [
      {"when": _ADVANCED}),
     ("sleep_call_timeout", "Time limit of one call of the model for consolidation (seconds)", {"when": _ADVANCED}),
     ("sleep_session_windows", "Windows per contextualize call", {"when": _ADVANCED}),
+    ("inject_history", "How many dated lines on how something changed come with a message about it (0 = none)", {"when": _ADVANCED, "minimum": 0}),
+    ("supersede_same_words", "For each new fact, how many older facts with the same relation and a different object the "
+                             "consolidation pass asks about", {"when": _ADVANCED, "minimum": 0}),
+    ("supersede_other_words", "For each new fact, how many older facts near it in meaning the consolidation pass asks about, "
+                              "to find a change that was said in other words (0 = only facts in the same words)", {"when": _ADVANCED, "minimum": 0}),
+    ("second_look_most", "How many facts that were marked as changed one consolidation pass checks again", {"when": _ADVANCED, "minimum": 0}),
     ("supersede_prescreen", "One reading below this settles 'no change' before the careful two-order reading",
      {"when": _ADVANCED}),
     ("task_card_chars", "How much of a long task's action log the consolidation pass reads when writing its card (start and end "

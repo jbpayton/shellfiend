@@ -5,7 +5,7 @@
 // requests. Which endpoint does which work is in the settings of the store. A new store gets the endpoint that the
 // Demiurge itself uses.
 import { publish } from "./live.ts";
-import { chat, embeddingsFrom, firstTokenFrom, modelsAtTheServerOf, requestsInLine } from "./agent/providers.ts";
+import { chat, embeddingsFrom, firstTokenFrom, modelsAtTheServerOf, requestsInLine, type ChatOptions } from "./agent/providers.ts";
 import { announceChange, memoryStores, models } from "./registry.ts";
 import { get } from "./store.ts";
 import { associativeMemoryIsAvailable, theEngineAsksModelsWith } from "./the_service_for_associative_memory.ts";
@@ -50,6 +50,20 @@ function partOf(storeId: unknown, endpoint: ModelConfig): string {
   return `store:${id}`;
 }
 
+/**
+ * The text for a consolidation pass. The limit that the engine gives is for the text. A model that reasons first can use
+ * all of it before it writes a word, so an answer that was cut off is asked for one more time with more room. No text
+ * at all is an error: the engine then reads the same lines again in the next pass, and nothing is lost.
+ */
+export async function textFrom(endpoint: ModelConfig, system: string, prompt: string, limit: number, options: ChatOptions): Promise<string> {
+  const messages = [...(system ? [{ role: "system" as const, content: system }] : []), { role: "user" as const, content: prompt }];
+  let answer = await chat(endpoint, messages, [], { ...options, max_tokens: limit, little_reasoning: true });
+  if (answer.finish === "length") answer = await chat(endpoint, messages, [], { ...options, max_tokens: Math.max(8000, limit * 4), little_reasoning: true });
+  const text = String(answer.message.content ?? "");
+  if (!text.trim() && answer.finish === "length") throw new Error(`The model endpoint "${endpoint.id}" used all of its tokens for reasoning and wrote no text.`);
+  return text;
+}
+
 theEngineAsksModelsWith(async (kind, about) => {
   const who = `the memory store "${nameOf(about.store)}"`;
   if (kind === "embed") {
@@ -65,9 +79,8 @@ theEngineAsksModelsWith(async (kind, about) => {
   }
   if (kind === "write") {
     const endpoint = endpointFor(about.endpoint);
-    const answer = await noted("sleep", endpoint, () => chat(endpoint, [...(about.system ? [{ role: "system" as const, content: String(about.system) }] : []), { role: "user" as const, content: String(about.prompt ?? "") }], [],
-      { max_tokens: Math.max(256, Number(about.max_tokens) || 1024), temperature: Number(about.temperature) || 0, who: `${who}, consolidation`, part: partOf(about.store, endpoint) }));
-    return String(answer.message.content ?? "");
+    return noted("sleep", endpoint, () => textFrom(endpoint, String(about.system ?? ""), String(about.prompt ?? ""), Math.max(256, Number(about.max_tokens) || 1024),
+      { temperature: Number(about.temperature) || 0, who: `${who}, consolidation`, part: partOf(about.store, endpoint) }));
   }
   if (kind === "health") return healthOfTheModels(String(about.store ?? ""));
   throw new Error(`the Demiurge does not know the kind of model call "${kind}"`);

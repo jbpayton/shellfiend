@@ -233,11 +233,14 @@ class Recall:
                 by_window.setdefault(wid, []).append(it)
         wids = list(by_window)
         if wids:
-            for r in store.q(f"""SELECT fs.window_id, f.subject, f.relation, f.object, f.valid_to, n.object AS new_object
+            for r in store.q(f"""SELECT fs.window_id, f.subject, f.relation, f.object, f.status, f.valid_to,
+                                        n.subject AS new_subject, n.relation AS new_relation, n.object AS new_object
                                  FROM fact_sources fs JOIN facts f ON f.id=fs.fact_id LEFT JOIN facts n ON n.id=f.superseded_by
-                                 WHERE f.status='superseded' AND fs.window_id IN ({','.join('?' * len(wids))})""", wids):
+                                 WHERE f.status IN ('superseded','corrected') AND coalesce(n.status,'')!='retracted' AND fs.window_id IN ({','.join('?' * len(wids))})""", wids):
                 for it in by_window.get(r["window_id"], []):
-                    note = f"{r['subject']} {r['relation']} {r['object']} → {r['new_object'] or '?'} ({_date(r['valid_to'])})"
+                    # What ended it need not be what came right after it, so the note does not say "from this to that".
+                    ended_by = f": {r['new_subject']} {r['new_relation']} {r['new_object']}" if r["new_object"] else ""
+                    note = f"\"{r['subject']} {r['relation']} {r['object']}\" {'was a mistake, corrected on' if r['status'] == 'corrected' else 'was no longer so by'} {_date(r['valid_to'])}{ended_by}"
                     if note not in it.setdefault("changed", []):
                         it["changed"].append(note)
         if not thoughts:                                  # the graph walk and links can bring them in too
@@ -696,8 +699,9 @@ class Recall:
                     gate = "degraded"
         info["referential"] = referential
         chosen = self.select(items[:max(cfg["inject_top"], 1)], agent_asked=info.get("asks_agent", False)) if passed else []
-        text = (self.format(chosen, cfg["inject_chars"], cfg["inject_order"], info["uncertain"], relevant)
-                if chosen else "")
+        history = self._how_it_changed(search) if chosen and not info["uncertain"] else ""
+        text = (self.format(chosen, cfg["inject_chars"] - len(history), cfg["inject_order"], info["uncertain"], relevant)
+                if chosen else "") + history
         if relevant is not None:
             info["split"] = [sum((it["kind"], it["id"]) in relevant for it in chosen), len(chosen)]
         info.update({"gate": gate, "passed": passed, "n": len(chosen),
@@ -716,6 +720,22 @@ class Recall:
         info["injection_id"] = inj_id
         e.note_injection(session_id, inj_id, chosen)
         return text, info
+
+    def _how_it_changed(self, query: str) -> str:
+        """A few dated lines when something near the message changed: what was so, until when, and what happened. The
+        lines above it say each thing on its own day. This says it in one place, from the facts of the nights."""
+        most, store = self.e.cfg["inject_history"], self.e.store
+        near = self.e.store.index("fact", self.e.cfg["embed_model"]).search(self.e.embed([query], "query")[0], 40) if most else []
+        rows = store.facts_by_ids([i for i, sim in near if sim >= self.e.cfg["junk_floor"]])
+        rows = [rows[i] for i, _ in near if i in rows and rows[i]["status"] in ("active", "unconfirmed", "superseded")]
+        changed = next((f["subject_norm"] for f in rows[:most] if f["status"] == "superseded"), None)
+        if changed is None:
+            return ""
+        when = lambda f: f["h_start"] or f["valid_from"] or 0
+        lines = [f"- {_date(when(f))}{' until ' + _date(f['valid_to']) if f['status'] == 'superseded' else ''}: {f['subject']} {f['relation']} {f['object']}"
+                 + (" (planned, no word that it happened)" if f["status"] == "unconfirmed" else "")
+                 for f in sorted([f for f in rows if f["subject_norm"] == changed][:most], key=when)]
+        return "\nHow it changed, by date:\n" + "\n".join(lines)
 
     def select(self, top: List[Dict[str, Any]], agent_asked: bool = False) -> List[Dict[str, Any]]:
         cfg = self.e.cfg

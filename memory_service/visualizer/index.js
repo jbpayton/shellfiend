@@ -322,7 +322,7 @@
   }
 
   // ------------------------------------------------------------------ overview
-  var STEP_ORDER = ["settle", "sort", "contextualize", "headroom", "relate", "integrate", "tasks", "index", "outcomes", "replay",
+  var STEP_ORDER = ["settle", "sort", "contextualize", "headroom", "relate", "integrate", "second_look", "tasks", "index", "outcomes", "replay",
                     "rehearse", "calibrate", "promote", "views", "anticipate", "tidy"];
   function LastNight(p) {
     var n = p.night;
@@ -336,7 +336,7 @@
       n.judge_errors ? h("p", { className: "sm-warn" }, n.judge_errors + " judgments failed and were treated as “no”.") : null,
       h("ul", { className: "sm-steps" }, steps.map(function (s) {
         return h("li", { key: s.step },
-          h("span", { className: "sm-step-name" }, capital(s.step)),
+          h("span", { className: "sm-step-name" }, capital(s.step.replace(/_/g, " "))),
           h("span", { className: "sm-step-bar" }, h("span", { style: { width: (100 * s.seconds / max) + "%" }, className: s.failed ? "sm-failed-bar" : "" })),
           h("span", { className: "sm-step-t" }, s.failed ? "failed" : dur(s.seconds)));
       })));
@@ -477,6 +477,10 @@
     var d = e.detail || {};
     switch (e.kind) {
       case "superseded": return ["“" + sentence(d.old) + "” → “" + sentence(d.new) + "”", d.p != null ? d.p.toFixed(2) : ""];
+      case "so_again": return ["True again: “" + sentence(d) + "”", ""];
+      case "back": return ["Back: “" + sentence(d.fact) + "”", "The fact that replaced it was wrong."];
+      case "still_true": return ["Back: “" + sentence(d.fact) + "”", "The second look found that it is still true."];
+      case "unsourced": return ["Not used now: “" + sentence(d) + "”", "Its line was corrected or kept out of recall."];
       case "plan_unconfirmed": return ["Date passed, unconfirmed: " + sentence(d), ""];
       case "speaker_corrected": return [d.windows + " lines relabelled " + d.from + " → " + d.to, d.reason];
       case "windows_dropped": return [d.windows + " lines kept out of recall", d.reason];

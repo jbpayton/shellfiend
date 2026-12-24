@@ -698,7 +698,7 @@ each workcell. Removal of a folder store leaves the folder as it is.
 **The engine is a part of Shellfiend.** Until 2026-12-10 the engine and its view were installed from the
 hermes-sophia repository. The user's decision: no outside dependency. The engine is now the Python package
 `memory_service/associative_memory` (about 5,900 lines, the same author, MIT), with its tests in
-`memory_service/tests` (`npm run test:memory-engine`, 98 tests, which need pytest). It needs Python 3.10 or later and
+`memory_service/tests` (`npm run test:memory-engine`, 136 tests, which need pytest). It needs Python 3.10 or later and
 one package, numpy. The Demiurge uses the Python that the user named, the environment that `memory_service/set_up.sh`
 made, or the `python3` of the computer when it has numpy. With none of them the two other kinds work, and the
 associative kind says why it cannot.
@@ -733,6 +733,16 @@ lines that wait is left alone. The pass starts when the clock gets to the time w
 which the Demiurge did not run at that time has no pass. The user can also start a pass from the Maintenance tab.
 The engine waited for a free model server when it was a part of Hermes. Here it does not: its calls wait in the line
 of requests.
+
+The pass also decides which facts are still true, and it asks no person. The model compares each new fact with the
+facts that are nearest to it in meaning, so a change that was said in other words is found. A state, a wish or a plan
+can end. A thing that happened cannot end, it can only be a mistake, and its status is then `corrected`. Text from a
+web page never ends a fact that a person said. A plan starts to count on its day. The subsequent pass looks again at
+the facts that the last pass ended, and brings back a fact that ended without a good reason. Each change has an undo.
+
+When a model gives no text for a group of lines, the lines stay in the queue for the subsequent pass, and the report
+of the pass gives their number. The pass fails when no group got an answer. A model that reasons is asked for little
+reasoning, and one more time with a larger limit when it used all of its tokens before it wrote text.
 
 ## Model endpoints
 

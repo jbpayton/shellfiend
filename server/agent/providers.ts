@@ -62,6 +62,11 @@ export interface ChatOptions {
    * endpoint for reasoning are left out of this one request. An endpoint that refuses that is asked as it is set.
    */
   without_reasoning?: boolean;
+  /**
+   * The answer needs little reasoning (facts from a text, a line for each line). An endpoint on which the user set
+   * something for reasoning is asked as it is set. An endpoint that refuses the field is asked without it.
+   */
+  little_reasoning?: boolean;
 }
 
 export async function chat(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions = {}): Promise<ChatResult> {
@@ -253,7 +258,7 @@ const hostOf = (url: string): string => { try { return new URL(url).hostname; } 
 const cachedOf = (tokens: unknown): { cached_prompt_tokens?: number } => (Number(tokens) > 0 ? { cached_prompt_tokens: Math.floor(Number(tokens)) } : {});
 
 /** What an endpoint refused, learned from its answer, so that the next request does not ask for it again. */
-const learned = new Map<string, { max_completion_tokens?: boolean; no_temperature?: boolean; no_cache_control?: boolean; no_prompt_cache_key?: boolean; reasons_always?: boolean }>();
+const learned = new Map<string, { max_completion_tokens?: boolean; no_temperature?: boolean; no_cache_control?: boolean; no_prompt_cache_key?: boolean; reasons_always?: boolean; no_reasoning_effort?: boolean }>();
 
 async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: ToolDefinition[], options: ChatOptions): Promise<ChatResult> {
   const about = learned.get(`${model.base_url} ${model.model}`) ?? {};
@@ -278,6 +283,7 @@ async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: To
     // OpenRouter send the requests of one conversation to the same cache when they get a key for it.
     if (/claude|anthropic/i.test(model.model) && !about.no_cache_control) body.cache_control = { type: "ephemeral" };
     if (options.cell_id && /(^|\.)(openai\.com|openrouter\.ai)$/.test(hostOf(model.base_url)) && !about.no_prompt_cache_key) body.prompt_cache_key = options.cell_id;
+    if (options.little_reasoning && !about.no_reasoning_effort && !["reasoning", "thinking", "chat_template_kwargs"].some((field) => field in model.extra_body)) body.reasoning_effort = "low";
     Object.assign(body, model.extra_body);
     if (options.without_reasoning && !about.reasons_always) {
       for (const field of ["reasoning_effort", "reasoning", "thinking"]) delete body[field];
@@ -295,6 +301,7 @@ async function chatOpenAI(model: ModelConfig, messages: ChatMessage[], tools: To
       else if ("temperature" in body && !("temperature" in model.extra_body) && /temperature/i.test(error.body)) about.no_temperature = true;
       else if ("prompt_cache_key" in body && !("prompt_cache_key" in model.extra_body) && /prompt_cache_key/.test(error.body)) about.no_prompt_cache_key = true;
       else if ("cache_control" in body && !("cache_control" in model.extra_body) && /cache_control/.test(error.body)) about.no_cache_control = true;
+      else if ("reasoning_effort" in body && !("reasoning_effort" in model.extra_body) && /reasoning/i.test(error.body)) about.no_reasoning_effort = true;
       else if (options.without_reasoning && !about.reasons_always) about.reasons_always = true;
       else throw error;
     }
@@ -486,7 +493,7 @@ export async function firstTokenFrom(model: ModelConfig, prompt: string, most: n
     });
     if (tops) return tops;
   }
-  const said = await chat(model, [{ role: "user", content: `${prompt}\n\nAnswer with the one letter only.` }], [], { ...options, max_tokens: 2000, temperature: 0 });
+  const said = await chat(model, [{ role: "user", content: `${prompt}\n\nAnswer with the one letter only.` }], [], { ...options, max_tokens: 2000, temperature: 0, little_reasoning: true });
   const answer = String(said.message.content ?? "").trim();
   if (!answer) throw new Error(`The model endpoint "${model.id}" gave no answer to a question with one letter as its answer.`);
   // One letter, possibly with marks around it, is the answer. Other text is given as it is: it is not an answer.
