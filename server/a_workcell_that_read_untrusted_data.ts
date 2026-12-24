@@ -9,6 +9,8 @@
 // 1. A source has a label. The web and web search are always untrusted. An MCP server and a stored credential for an
 //    outside API are untrusted until the user says that they are trusted.
 // 2. When data from an untrusted source goes into a workcell, the workcell gets a mark. The mark stays.
+//    It goes with what the workcell writes: to an agent that gets a message of it, and into a memory store or a note,
+//    and from there to each agent that reads that.
 // 3. When the user set it so, a request that sends data off this computer needs approval after the mark, also when
 //    its gate is lower. A read, a change in the workcell and a post that stays in Shellfiend are not changed.
 //
@@ -17,7 +19,7 @@
 // they are: a write with a credential of the user, a large send, a send past the budget. With point 3 on, the user
 // gets past it in the same ways as past each other gate: "allow for this task" on the question, or the rule that
 // nobody is asked about that kind of request.
-import { get, put, emit } from "./store.ts";
+import { get, put, emit, remove } from "./store.ts";
 import { announceChange, cells } from "./registry.ts";
 import type { Cell, Crossing, GateLevel, RiskClass } from "./types.ts";
 
@@ -51,6 +53,34 @@ export function theWorkcellReadUntrustedData(cellId: string | null | undefined, 
   cells.save(cell);
   emit("workcell.read_untrusted_data", `${cell.name} read data from ${from}, which is not a trusted source${first && sendsNeedApprovalAfterUntrustedData() ? ". From now on, its sends off this computer need approval" : ""}`,
     { machine_id: cell.machine_id, cell_id: cell.id }, { from });
+}
+
+/** An agent gets what a different agent wrote. When that agent read untrusted data, this one did too. */
+export function theWorkcellGotTextOfAnAgent(cellId: string | null | undefined, writer: Cell | null | undefined): void {
+  if (writer?.read_untrusted_data && writer.id !== cellId) theWorkcellReadUntrustedData(cellId, `the agent ${writer.name}, which read untrusted data`);
+}
+
+/** Who a text comes from, as a memory store keeps it with each line. */
+export interface SourceOfAText { source: "user" | "agent" | "outside"; source_from?: string }
+
+/** The source of what an agent writes at a time: the agent, or outside when it read untrusted data before that. */
+export function sourceOfWhatItWrites(by: Cell | "user", at?: string): SourceOfAText {
+  if (by === "user") return { source: "user" };
+  const mark = cells.get(by.id)?.read_untrusted_data ?? by.read_untrusted_data;
+  return mark && (!at || at >= mark.since) ? { source: "outside", source_from: inWords(mark.from) } : { source: "agent" };
+}
+
+// Notes and the files of a folder have no place for a source in them. So the Demiurge keeps a record beside them.
+const WRITTEN_AFTER_IT = "written_after_untrusted_data";
+/** A note or a file was written. Text that is added to a file does not take away the mark of what was there. */
+export function keepTheSourceOf(place: string, by: Cell | "user" | undefined, added = false): void {
+  const { source, source_from } = by ? sourceOfWhatItWrites(by) : { source: "agent" as const, source_from: undefined };
+  if (source === "outside") put(WRITTEN_AFTER_IT, place, { from: source_from });
+  else if (!added) remove(WRITTEN_AFTER_IT, place);
+}
+/** An agent read these notes or files. */
+export function theWorkcellReadWhatIsAt(cellId: string, places: string[], name: string): void {
+  if (places.some((place) => get(WRITTEN_AFTER_IT, place))) theWorkcellReadUntrustedData(cellId, `${name}, written after untrusted data`);
 }
 
 const inWords = (from: string[]): string => from.length > 3 ? `${from.slice(0, 3).join(", ")} and ${from.length - 3} more` : from.join(", ");

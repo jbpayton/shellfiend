@@ -6,8 +6,8 @@ import { promisify } from "node:util";
 import { registerCapability, requireString } from "./broker.ts";
 import { transcriptFor } from "./store.ts";
 import { cells, credentials, stoodUpBy } from "./registry.ts";
-import { markedAsData, theWorkcellReadUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
-import { readNotes, removeNote, scopeInWords, scopeOfRepository, writeNote } from "./memory.ts";
+import { markedAsData, theWorkcellReadUntrustedData, theWorkcellReadWhatIsAt } from "./a_workcell_that_read_untrusted_data.ts";
+import { placeOfANote, readNotes, removeNote, scopeInWords, scopeOfRepository, writeNote } from "./memory.ts";
 import { addRepository, checkpoint, exportBranch, findWorkspace, httpsRemote, ownerOfTheWorkspace, workspacesOf } from "./machines.ts";
 import type { Cell, Workspace } from "./types.ts";
 
@@ -60,10 +60,11 @@ export function registerBuiltInCapabilities(): void {
     name: "memory.read", description: "Read the durable notes that the user and earlier workcells left for this work.", arguments: { scope: "optional: only this scope" },
     risk: "read_only", default_gate: "free",
     describe: (cell, args) => ({ title: "Read durable memory", explanation: `Read the notes in ${args.scope ? scopeFor(cell, args.scope, cell.memory.reads, "reads") : cell.memory.reads.join(", ")}.` }),
-    handle: async (cell, args) => ({
-      notes: readNotes(args.scope ? [scopeFor(cell, args.scope, cell.memory.reads, "reads")] : cell.memory.reads),
-      you_read: cell.memory.reads, you_write: cell.memory.writes,
-    }),
+    handle: async (cell, args) => {
+      const notes = readNotes(args.scope ? [scopeFor(cell, args.scope, cell.memory.reads, "reads")] : cell.memory.reads);
+      theWorkcellReadWhatIsAt(cell.id, notes.map((note) => placeOfANote(note.scope, note.name)), "a note");
+      return { notes, you_read: cell.memory.reads, you_write: cell.memory.writes };
+    },
   });
 
   registerCapability({

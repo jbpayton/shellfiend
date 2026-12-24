@@ -211,6 +211,14 @@ with a gateway, the offer of a skill or an extension does not, a tool of an MCP 
 `only_reads` (from the `readOnlyHint` of the server, and the user can change it). With the setting off no gate is changed, and the mark is still made. The posture,
 the capability map, `sf whoami`, `sf caps` and `mcp.tools` show the gate as it works after the mark.
 
+The mark goes with the text (`theWorkcellGotTextOfAnAgent`). For a memory store, `sourceOfAMessage` says who wrote
+each message: `user`, `agent`, or `outside` with the name of the source. The Demiurge sets it, never a model. The
+engine keeps it in `windows.source`, and a fact counts as the most trusted line that gave it (`Store.trust_of`). A
+source changes only what is not more trusted than itself. An answer of the store with lines from outside says so in
+`from_outside`, and the agent that gets it gets the mark. A plain note and a file of a folder have no place for a
+source, so the Demiurge keeps a record beside them (`keepTheSourceOf`). The words that say who wrote a post are made
+and read in one file (`server/who_wrote_a_post.ts`), and a name that a person on Telegram selects cannot copy them.
+
 **A check of untrusted data with a model** (`server/a_check_of_untrusted_data_with_a_model.ts`). The agent loop gives
 (when the user turned the check on: its level is "off" in a new installation, because it costs one more request to a
 model for each command) the output of each command of a marked workcell to `outputAfterTheCheck` before it goes into the conversation. The
@@ -698,7 +706,7 @@ each workcell. Removal of a folder store leaves the folder as it is.
 **The engine is a part of Shellfiend.** Until 2026-12-10 the engine and its view were installed from the
 hermes-sophia repository. The user's decision: no outside dependency. The engine is now the Python package
 `memory_service/associative_memory` (about 5,900 lines, the same author, MIT), with its tests in
-`memory_service/tests` (`npm run test:memory-engine`, 136 tests, which need pytest). It needs Python 3.10 or later and
+`memory_service/tests` (`npm run test:memory-engine`, 148 tests, which need pytest). It needs Python 3.10 or later and
 one package, numpy. The Demiurge uses the Python that the user named, the environment that `memory_service/set_up.sh`
 made, or the `python3` of the computer when it has numpy. With none of them the two other kinds work, and the
 associative kind says why it cannot.
@@ -736,8 +744,8 @@ of requests.
 
 The pass also decides which facts are still true, and it asks no person. The model compares each new fact with the
 facts that are nearest to it in meaning, so a change that was said in other words is found. A state, a wish or a plan
-can end. A thing that happened cannot end, it can only be a mistake, and its status is then `corrected`. Text from a
-web page never ends a fact that a person said. A plan starts to count on its day. The subsequent pass looks again at
+can end. A thing that happened cannot end, it can only be a mistake, and its status is then `corrected`. A less
+trusted source never ends what a more trusted one said. A plan starts to count on its day. The subsequent pass looks again at
 the facts that the last pass ended, and brings back a fact that ended without a good reason. Each change has an undo.
 
 When a model gives no text for a group of lines, the lines stay in the queue for the subsequent pass, and the report

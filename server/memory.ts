@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { basename, join } from "node:path";
 import { DATA_DIR, emit, list, remove } from "./store.ts";
 import { announceChange } from "./registry.ts";
+import { keepTheSourceOf } from "./a_workcell_that_read_untrusted_data.ts";
 import type { Cell } from "./types.ts";
 
 const MEMORY_DIR = join(DATA_DIR, "memory");
@@ -156,6 +157,9 @@ function commit(message: string, by: Writer | undefined, trailers: string[] = []
   return head;
 }
 
+/** The name under which the source of a note is kept. */
+export const placeOfANote = (scope: string, name: string): string => `note:${scope}/${name}`;
+
 /** Write one note. With the name of an existing note this replaces it; that is how a note is corrected. */
 export function writeNote(note: { scope: string; name?: string; text: string }, by: Writer | undefined, why = ""): { scope: string; name: string; commit: string; replaced: boolean } {
   const scope = checkScope(note.scope);
@@ -179,6 +183,7 @@ export function writeNote(note: { scope: string; name?: string; text: string }, 
   if (replaced && readFileSync(path, "utf8").trimEnd() === text) return { scope, name, commit: git(["rev-parse", "HEAD"]).trim(), replaced: false };
   writeFileSync(path, text + "\n");
   git(["add", "-A", "--", directory]);
+  keepTheSourceOf(placeOfANote(scope, name), by);
   const made = commit(`${who(by)} ${replaced ? "changed" : "wrote"} the note "${name}" in ${scopeInWords(scope)}${why ? ` (${why})` : ""}`, by);
   emit("memory.written", `${who(by)} ${replaced ? "changed" : "wrote"} the note "${name}" in ${scopeInWords(scope)}`, where(by), { scope, name, commit: made, replaced, text: text.slice(0, 600) });
   return { scope, name, commit: made, replaced };

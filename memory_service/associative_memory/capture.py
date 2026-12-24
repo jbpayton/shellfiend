@@ -263,6 +263,9 @@ class Capture:
         request_ref, request_text = "", ""
         actions = []
 
+        def of(m, ws):                                # each line says who the message came from
+            return [{**w, "source": m.get("source") or "", "source_from": m.get("source_from") or ""} for w in ws]
+
         for seq, m in enumerate(messages):
             role = m.get("role")
             content = T.message_text(m.get("content"))
@@ -289,7 +292,7 @@ class Capture:
                     for w in ws:
                         w["stream"] = "event"
                         w["flags"] = " ".join(sorted(set(w["flags"].split()) | {"event"} | ({"continuity"} if own else set())))
-                    new_windows.extend(ws)
+                    new_windows.extend(of(m, ws))
                     stats["notices"] += 1
                 turn_user, turn_tools = content, []     # a reply to a notice is grounded in it; the request stays
                 if is_new:
@@ -314,12 +317,12 @@ class Capture:
                             stats["ungrounded"] += 1
                         for w in ws if images else ():
                             w["flags"] = " ".join(sorted(set(w["flags"].split()) | {"image"}))
-                        new_windows.extend(ws)
+                        new_windows.extend(of(m, ws))
                         stats["windows"] += len(ws)
                         for img in images:
                             if img.get("desc"):
-                                new_windows.extend(self._caption_windows(img, _said(m, now), ws[0]["speaker"]
-                                                                         if ws else cfg["user_name"]))
+                                new_windows.extend(of(m, self._caption_windows(img, _said(m, now), ws[0]["speaker"]
+                                                                               if ws else cfg["user_name"])))
                                 stats["captions"] += 1
                     if role == "assistant":
                         for c in _CITE.findall(content):
@@ -365,7 +368,7 @@ class Capture:
                     stats["actions"] += 1
                     if full and not (name or "") in cfg["capture_tools"]:
                         # searchable the same day (tonight it becomes part of a task card): what ran, how it went
-                        new_windows.append(self._action_window(session_id, h, name or "?", args, a_err, code, body, said))
+                        new_windows.extend(of(m, [self._action_window(session_id, h, name or "?", args, a_err, code, body, said)]))
                 stats["events"] += 1
                 if full and not err:
                     for purl, ptitle, ptext in pages:
@@ -528,7 +531,7 @@ class Capture:
                                                            cfg["code_block_chars"]))]
 
     def keep_picture(self, data: bytes, name: str, mime: str, description: str, asked: str = "", looked_by: str = "",
-                     session_id: str = "", now: Optional[float] = None) -> Dict[str, Any]:
+                     session_id: str = "", now: Optional[float] = None, source: str = "", source_from: str = "") -> Dict[str, Any]:
         """A picture that an agent looked at, with what a model that can see said about it. The file goes into the
         store's own folder, and the description becomes lines that recall finds, labelled as written by a model.
         The same picture looked at again keeps one file and gets the lines of each look."""
@@ -557,14 +560,15 @@ class Capture:
         cfg = self.e.cfg
         ws = [{"id": sha(ref, sha(text), i), "ref": ref, "session_id": session_id, "speaker": "vision", "said": now, "text": w,
                "index_text": f"{hdr} {w}", "flags": " ".join(sorted({"caption", "image", *wf.split()})), "stream": "caption",
-               "spans": _spans(w, now)}
+               "source": source, "source_from": source_from, "spans": _spans(w, now)}
               for i, (w, wf) in enumerate(T.make_windows(text, cfg["window_sentences"], cfg["window_chars"],
                                                          cfg["code_block_chars"]))] if said_about else []
         self._persist(ws)
         return {"id": iid, "file": file, "lines": len(ws)}
 
     # ------------------------------------------------------------- thoughts
-    def think(self, content: str, about: str = "", session_id: str = "", now: Optional[float] = None) -> List[str]:
+    def think(self, content: str, about: str = "", session_id: str = "", now: Optional[float] = None,
+              source: str = "", source_from: str = "") -> List[str]:
         """One of the agent's own thoughts: an idea, a question to come back to, a hunch. Stored as its thought:
         recall labels it so, it ranks below what was actually said, and the night never reads facts about the world
         from it, so a thought can't come back as the memory of something that happened. ``about``: the id of the
@@ -576,7 +580,7 @@ class Capture:
         hdr = T.header(f"{speaker} (thought)", now)
         ws = [{"id": sha(ref, i), "ref": ref, "session_id": session_id, "speaker": speaker, "said": now, "text": w,
                "index_text": f"{hdr} {w}", "flags": " ".join(sorted({"thought", *wf.split()})), "stream": "thought",
-               "spans": _spans(w, now)}
+               "source": source, "source_from": source_from, "spans": _spans(w, now)}
               for i, (w, wf) in enumerate(T.make_windows(text, 3, 480, 800))]
         self._persist(ws)
         # keeping a thought is having it on your mind: it counts as raised now, so association's habituation damps it
@@ -607,7 +611,7 @@ class Capture:
             hdr = f"[{speaker} · {dt.datetime.fromtimestamp(said).strftime('%Y-%m-%d')} · {label}]"
             out.append({"id": sha(ref, i), "ref": ref, "session_id": "", "speaker": speaker, "said": said,
                         "text": wtext, "index_text": f"{hdr} {wtext}", "flags": " ".join(sorted({"external", *wflags.split()})),
-                        "stream": stream, "spans": _spans(wtext, said)})
+                        "stream": stream, "source": "outside", "source_from": domain, "spans": _spans(wtext, said)})
         return out
 
     def ingest_document(self, text: str, url: str, title: str = "", now: Optional[float] = None) -> int:
@@ -616,14 +620,14 @@ class Capture:
         return len(ws)
 
     def remember(self, content: str, speaker: str, flags: str = "explicit", session_id: str = "",
-                 now: Optional[float] = None) -> List[str]:
+                 now: Optional[float] = None, source: str = "", source_from: str = "") -> List[str]:
         now = now or time.time()
         text, _ = T.redact(content)
         ref = f"note:{sha(text, now)}"
         hdr = T.header(speaker, now)
         ws = [{"id": sha(ref, i), "ref": ref, "session_id": session_id, "speaker": speaker, "said": now, "text": w,
                "index_text": f"{hdr} {w}", "flags": " ".join(sorted({*flags.split(), *wf.split()})),
-               "stream": "explicit", "spans": _spans(w, now)}
+               "stream": "explicit", "source": source, "source_from": source_from, "spans": _spans(w, now)}
               for i, (w, wf) in enumerate(T.make_windows(text, 3, 480, 800))]
         self._persist(ws)
         return [w["id"] for w in ws]

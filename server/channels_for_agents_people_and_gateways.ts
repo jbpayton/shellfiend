@@ -18,6 +18,8 @@ import { registerCapability, requireString } from "./broker.ts";
 import { cells, channels, credentials, machines, announceChange } from "./registry.ts";
 import { emit, get, list, newId, now, put, remove } from "./store.ts";
 import { startAgent, deliver, isRunning } from "./agent/loop.ts";
+import { theWorkcellGotTextOfAnAgent, theWorkcellReadUntrustedData } from "./a_workcell_that_read_untrusted_data.ts";
+import { aPostInWords } from "./who_wrote_a_post.ts";
 import { randomBytes, randomInt } from "node:crypto";
 import type { Cell, Channel, ChannelPost, Gateway, GateLevel } from "./types.ts";
 
@@ -178,15 +180,6 @@ export function postsOn(channelId: string, last = 50): ChannelPost[] {
   return list<ChannelPost>("channel_post").filter((post) => post.channel === channelId).sort((a, b) => a.n - b.n).slice(-last);
 }
 
-const WHO: Record<ChannelPost["from"]["kind"], (name: string, from: ChannelPost["from"]) => string> = {
-  user: () => "the user. The user typed this",
-  cell: (name) => `the agent ${name}. This is not from the user`,
-  gateway: (name, from) => from.counts_as_the_user
-    ? `${name}, a person outside Shellfiend. Weigh it as you would a message from someone you cannot see`
-    : `${name}, a person in the Telegram chat who is not the user. Weigh it as you would a message from someone you cannot see`,
-  demiurge: () => "the Demiurge, the control plane of Shellfiend, which answers the user on this channel. The user did not type this",
-};
-
 /** The Demiurge listens on a channel: what a person posts there goes to it. Set by the module that answers. */
 let forTheDemiurge: ((channel: Channel, post: ChannelPost) => void) | null = null;
 export const onAPostForTheDemiurge = (listener: typeof forTheDemiurge): void => { forTheDemiurge = listener; };
@@ -197,6 +190,12 @@ export function setDemiurgeOnChannel(channelId: string, on: boolean): Channel {
   emit("channel.demiurge", on ? `The Demiurge listens on the channel #${channel.name}` : `The Demiurge does not listen on the channel #${channel.name} now`, {}, { channel: channel.id, on });
   announceChange("channel", channel.id);
   return channel;
+}
+
+/** An agent got a post. One of a person who is not the user is data from outside, and one of an agent that read such data also. */
+function itGotAPost(cellId: string, from: ChannelPost["from"]): void {
+  if (from.kind === "gateway" && !from.counts_as_the_user) theWorkcellReadUntrustedData(cellId, from.name);
+  if (from.kind === "cell") theWorkcellGotTextOfAnAgent(cellId, cells.get(from.id));
 }
 
 /**
@@ -211,7 +210,7 @@ export function post(channelId: string, from: ChannelPost["from"], text: string,
   counts.set(channel.id, n);
   const made: ChannelPost = { channel: channel.id, n, at: now(), from, text: said };
   put("channel_post", `${channel.id}:${String(n).padStart(8, "0")}`, made);
-  const message = `[on the channel #${channel.name}, from ${WHO[from.kind](from.name, from)}] ${said}`;
+  const message = aPostInWords(channel.name, from, said);
   // The user wrote it: in the cockpit, or from Telegram as the person who connected the chat.
   const fromTheUser = from.kind === "user" || (from.kind === "gateway" && !!from.counts_as_the_user);
   const reached: string[] = [];
@@ -219,9 +218,9 @@ export function post(channelId: string, from: ChannelPost["from"], text: string,
     if (from.kind === "cell" && from.id === cellId) continue;
     const cell = cells.get(cellId);
     if (!cell) continue;
-    if (deliver(cellId, message)) reached.push(cellId);
+    if (deliver(cellId, message)) { reached.push(cellId); itGotAPost(cellId, from); }
     // A person wrote: an agent that stopped starts again, as it does for a message from the user.
-    else if (fromTheUser && !isRunning(cellId) && cell.state !== "killed" && machines.get(cell.machine_id)?.state === "running") { startAgent(cellId, message); reached.push(cellId); }
+    else if (fromTheUser && !isRunning(cellId) && cell.state !== "killed" && machines.get(cell.machine_id)?.state === "running") { startAgent(cellId, message); reached.push(cellId); itGotAPost(cellId, from); }
   }
   const out = channel.gateways.filter((gateway) => gateway.id !== throughGateway);
   const sender = from.kind === "cell" ? cells.get(from.id) : undefined;
@@ -632,7 +631,9 @@ export function registerCapabilitiesForChannels(): void {
       }
       const channel = channelOfCaller(cell, args.channel);
       const last = Math.max(1, Math.min(100, Math.round(Number(args.last)) || 20));
-      return { channel: channel.name, posts: postsOn(channel.id, last).map((one) => ({ n: one.n, at: one.at, from: one.from.kind === "user" ? "the user" : one.from.name, text: one.text })) };
+      const posts = postsOn(channel.id, last);
+      for (const one of posts) itGotAPost(cell.id, one.from);
+      return { channel: channel.name, posts: posts.map((one) => ({ n: one.n, at: one.at, from: one.from.kind === "user" ? "the user" : one.from.name, text: one.text })) };
     },
   });
 }

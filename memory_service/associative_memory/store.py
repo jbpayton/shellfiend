@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS windows(
   id TEXT PRIMARY KEY, ref TEXT, session_id TEXT, speaker TEXT, said REAL,
   text TEXT, index_text TEXT, header_source TEXT, flags TEXT DEFAULT '', stream TEXT,
-  night_id TEXT);
+  night_id TEXT, source TEXT DEFAULT '', source_from TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS windows_said ON windows(said);
 CREATE INDEX IF NOT EXISTS windows_session ON windows(session_id, said);
 CREATE TABLE IF NOT EXISTS vectors(
@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY, file TEXT, mime TEXT, byt
 CREATE TABLE IF NOT EXISTS activations(item_id TEXT, item_kind TEXT, ts REAL, cue TEXT);
 CREATE INDEX IF NOT EXISTS activations_item ON activations(item_id, ts);
 """
+
+# Who a line comes from. The program that calls the engine says it, never a model: 'user', 'agent' (an agent that read
+# nothing from outside), 'outside' (a page, a stranger, or an agent that read such data; source_from says which), or ''
+# for a line from before this was kept. What comes from a less trusted source does not change what a more trusted one said.
+TRUST = {"outside": 0, "": 1, "agent": 2, "user": 2}
+TRUST_OF_A_LINE = "CASE coalesce(w.source,'') WHEN 'outside' THEN 0 WHEN '' THEN 1 ELSE 2 END"
 
 _FTS_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-\.]*")
 _FTS_STOP = frozenset("""a an the of to in on for and or is are was were be been it its this that what which who whom
@@ -181,6 +187,10 @@ class Store:
                 mode = self.conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
             self.conn.execute("PRAGMA synchronous=NORMAL" if mode == "wal" else "PRAGMA synchronous=FULL")
             self.conn.executescript(SCHEMA)
+            if "source" not in {r[1] for r in self.conn.execute("PRAGMA table_info(windows)")}:
+                self.conn.execute("ALTER TABLE windows ADD COLUMN source TEXT DEFAULT ''")
+                self.conn.execute("ALTER TABLE windows ADD COLUMN source_from TEXT DEFAULT ''")
+                self.conn.execute("UPDATE windows SET source='outside', source_from=replace(speaker,'source:','') WHERE stream='external'")
             self.conn.commit()
         self._indexes: Dict[Tuple[str, str], VectorIndex] = {}
         if not self.get_meta("secrets_scrubbed_v1"):
@@ -260,10 +270,10 @@ class Store:
             c = self.conn
             for i, w in enumerate(windows):
                 c.execute("""INSERT OR REPLACE INTO windows(id,ref,session_id,speaker,said,text,index_text,
-                             header_source,flags,stream) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                             header_source,flags,stream,source,source_from) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                           (w["id"], w["ref"], w.get("session_id", ""), w.get("speaker", ""), w["said"], w["text"],
                            w["index_text"], w.get("header_source", "heuristic"), w.get("flags", ""),
-                           w.get("stream", "conversation")))
+                           w.get("stream", "conversation"), w.get("source", ""), w.get("source_from", "")))
                 c.execute("DELETE FROM fts WHERE item_id=? AND kind='window'", (w["id"],))
                 if "echo" not in w.get("flags", ""):
                     c.execute("INSERT INTO fts(item_id,kind,text) VALUES(?,?,?)", (w["id"], "window", w["index_text"]))
@@ -336,6 +346,36 @@ class Store:
             return {}
         ids = list(ids)
         return {r["id"]: r for r in self.q(f"SELECT * FROM facts WHERE id IN ({','.join('?' * len(ids))})", ids)}
+
+    def lines_of_fact(self, fact_id: str) -> List[str]:
+        """The ids of the lines that gave a fact, the most trusted ones first."""
+        return [r["window_id"] for r in self.q(f"""SELECT fs.window_id FROM fact_sources fs LEFT JOIN windows w ON w.id=fs.window_id
+                                                   WHERE fs.fact_id=? ORDER BY {TRUST_OF_A_LINE} DESC, fs.window_id""", (fact_id,))]
+
+    def trust_of(self, item_id: str) -> int:
+        """How far a line or a fact is trusted. A fact counts as its most trusted line: what a page said and the user
+        said too is what the user said."""
+        r = self.one(f"""SELECT MAX({TRUST_OF_A_LINE}) AS t FROM windows w WHERE w.id=?
+                         OR w.id IN (SELECT window_id FROM fact_sources WHERE fact_id=?)""", (item_id, item_id))
+        return TRUST[""] if r["t"] is None else r["t"]
+
+    def outside(self, item_ids: Iterable[str]) -> Dict[str, str]:
+        """Which of these lines, facts and earlier tasks come only from outside, and from where."""
+        ids = list(dict.fromkeys(i for i in item_ids if i))
+        found: Dict[str, str] = {}
+        for i in range(0, len(ids), 400):
+            part = ids[i:i + 400]
+            ph = ",".join("?" * len(part))
+            for r in self.q(f"""SELECT w.id, group_concat(DISTINCT w.source_from) AS come FROM windows w
+                                WHERE w.source='outside' AND w.id IN ({ph}) GROUP BY w.id
+                                UNION ALL SELECT fs.fact_id, group_concat(DISTINCT w.source_from) FROM fact_sources fs
+                                JOIN windows w ON w.id=fs.window_id WHERE fs.fact_id IN ({ph})
+                                GROUP BY fs.fact_id HAVING MAX({TRUST_OF_A_LINE})=0
+                                UNION ALL SELECT t.id, group_concat(DISTINCT w.source_from) FROM tasks t
+                                JOIN windows w ON w.session_id=t.session_id AND w.said BETWEEN t.first_said AND t.last_said
+                                WHERE w.source='outside' AND t.id IN ({ph}) GROUP BY t.id""", [*part, *part, *part]):
+                found[r[0]] = (r[1] or "").replace(",", ", ") or "outside"
+        return found
 
     def credit(self, item_ids: Sequence[str]) -> Dict[str, Dict[str, float]]:
         """{item: {class: total}}; failures were already written as 2x negative deltas."""

@@ -231,6 +231,15 @@ Only the boundary does.
   send goes to the deciding agent, before the mark and after it, and not to you. Reads, changes inside the workcell and posts that stay in Shellfiend go on with nobody asked.
   With the setting on, you get past it for one workcell with "allow for this task" on the question, or with the
   rule that nobody is asked about that kind of request.
+- **The mark goes with what the agent writes.** An agent that gets a message, a summary, a post on a channel, a fork
+  or a save state from a marked agent gets the mark too. A line that a marked agent writes into an associative memory
+  store has its source with it, and so has a note or a file of a folder. An agent that reads such a line gets the mark.
+  In an associative store, a line or a fact from a less trusted source does not end, withdraw or bring back what you or
+  an agent with no mark said. The two stay in the store, each with its source. Two sources from outside can change what
+  the other said. The limits: the mark is for the whole agent, so its own correct work has the mark after one web page.
+  A line from before this was kept has an unknown source. A file that a marked agent changes in its workspace carries no mark. A
+  marked agent can replace a plain note or a file of a folder, and you can undo that. The mark does not
+  find a lie, it only limits what a lie can change.
 - **A model can look at what a marked workcell reads, and warn the agent.** This is off as Shellfiend comes, because
   it costs one more request to a model for each command. You turn it on in the settings. With it on, after the mark, the output of each
   command goes to a model before the agent gets it, in a request of its own that has nothing of the agent in it.

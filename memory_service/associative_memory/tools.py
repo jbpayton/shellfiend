@@ -4,11 +4,13 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import threading
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from .recall import own_label
+from .recall import from_outside, own_label
 from .spans import query_time_scope
+from .store import TRUST
 
 RECALL = {
     "name": "sophia_recall",
@@ -152,11 +154,15 @@ def _scope(phrase: str, now: float, end: bool = False):
 class Tools:
     def __init__(self, engine):
         self.e = engine
+        self._caller = threading.local()              # who asks, for as long as the call runs
 
     def schemas(self) -> List[Dict[str, Any]]:
         return SCHEMAS
 
-    def dispatch(self, name: str, args: Dict[str, Any]) -> str:
+    def dispatch(self, name: str, args: Dict[str, Any], source: str = "", source_from: str = "") -> str:
+        """``source``: who calls, as in the store ('user', 'agent' or 'outside'). An answer with something from outside
+        in it says so in ``from_outside``."""
+        self._caller.is_ = {"source": source, "source_from": source_from}
         try:
             fn = getattr(self, "_" + name, None)
             if fn is None:
@@ -166,36 +172,52 @@ class Tools:
             return json.dumps({"error": f"{type(ex).__name__}: {ex}"})
 
     # ------------------------------------------------------------------ tools
+    def _refused(self, item_id: str) -> Optional[Dict[str, Any]]:
+        """An agent that read data from outside does not change what comes from a more trusted source."""
+        who = self._caller.is_
+        if who["source"] != "outside" or self.e.store.trust_of(item_id) <= TRUST["outside"]:
+            return None
+        return {"error": f"not changed: you read data from outside ({who['source_from']}), and this item comes from a more trusted "
+                         "source. Keep a note that says what you found. The two then stay side by side, each with its source"}
+
+    @staticmethod
+    def _marked(out: Dict[str, Any], outside) -> Dict[str, Any]:
+        come = sorted(set(outside))
+        return {**out, "from_outside": come} if come else out
+
     def _sophia_recall(self, a):
         k = max(1, min(30, int(a.get("limit") or 10)))
         items, info = self.e.recall.candidates(a["query"], k=k, history=bool(a.get("history")),
                                                scaffolding=bool(a.get("history")))   # her loop's own records too
-        return {"scope": info.get("scope"), "degraded": info.get("degraded"), "items": [
+        return self._marked({"scope": info.get("scope"), "degraded": info.get("degraded"), "items": [
             {"id": it["id"], "kind": it["kind"], "score": round(it["sim"], 3), "date": _d(it["said"]),
              "speaker": it["speaker"], "fact": it.get("fact"), "modality": it.get("modality"),
              "status": it.get("status"), "happens": it.get("happens"), "text": it["text"], "ref": it["ref"],
-             "facts": [" | ".join(f["fact"]) + (f" (happens {f['happens']})" if f.get("happens") else "")
+             "from_outside": it["outside"] or None,
+             "facts": [" | ".join(f["fact"]) + (f" (happens {f['happens']})" if f.get("happens") else "") + from_outside(f)
                        for f in it.get("facts", [])] or None,
              "dates": [f"{p} = {v}" for p, v in it.get("times", [])] or None,
-             "outcome": it.get("outcome"), "via": it.get("via"), "credit": it.get("credit")} for it in items]}
+             "outcome": it.get("outcome"), "via": it.get("via"), "credit": it.get("credit")} for it in items]}, (it["outside"] for it in items if it["outside"]))
 
     def _sophia_remember(self, a):
         if a.get("item_id") and a.get("verdict"):
             iid = a["item_id"]
+            if a["verdict"] == "wrong" and (refused := self._refused(iid)):
+                return refused
             kind = "fact" if self.e.store.one("SELECT 1 FROM facts WHERE id=?", (iid,)) else "window"
             delta = 1.0 if a["verdict"] == "helpful" else -2.0
             self.e.store.add_credit(iid, kind, "real", a["verdict"], delta)
             return {"ok": True, "item_id": iid, "credit": delta}
         if not a.get("content"):
             return {"error": "give 'content' to remember, or 'item_id' and 'verdict'"}
-        ids = self.e.capture.remember(a["content"], speaker="note", flags="explicit")
+        ids = self.e.capture.remember(a["content"], speaker="note", flags="explicit", **self._caller.is_)
         return {"ok": True, "stored_windows": len(ids), "note": "you can find it now, and the next consolidation pass sorts it"}
 
     def _sophia_thought(self, a):
         text = (a.get("thought") or "").strip()
         if not text:
             return {"error": "give the 'thought' to keep"}
-        ids = self.e.capture.think(text[:4000], about=(a.get("about") or "").strip())
+        ids = self.e.capture.think(text[:4000], about=(a.get("about") or "").strip(), **self._caller.is_)
         return {"ok": True, "ids": ids, "note": "kept as your thought; it comes back labelled as one"}
 
     def _sophia_associate(self, a):
@@ -206,18 +228,21 @@ class Tools:
         hops = a.get("hops")
         hops = max(0, min(3, int(hops))) if hops is not None else None
         items, info = self.e.recall.associate(cue, k=k, hops=hops)
-        return {"degraded": info.get("degraded"), "items": [
-            {"id": it["id"], "kind": it["kind"], "date": _d(it["said"]),
+        return self._marked({"degraded": info.get("degraded"), "items": [
+            {"id": it["id"], "kind": it["kind"], "date": _d(it["said"]), "from_outside": it["outside"] or None,
              "speaker": (it["speaker"] or "") + own_label(it.get("flags", "")), "text": it["text"],
              "facts": [" | ".join(f["fact"]) for f in it.get("facts", [])] or None, "fact": it.get("fact"),
              "via": it.get("via"), "pull": round(it["activation"], 3),
-             "recently_raised": round(it["habituation"], 2) or None} for it in items]}
+             "recently_raised": round(it["habituation"], 2) or None} for it in items]},
+            (it["outside"] for it in items if it["outside"]))
 
     def _sophia_correct(self, a):
         iid, reason = a.get("item_id") or "", (a.get("reason") or "").strip()
         if not reason:
             return {"error": "a correction needs a reason: the evidence that the label is wrong"}
         st = self.e.store
+        if refused := self._refused(iid):
+            return refused
         if a.get("retract"):
             if not st.one("SELECT 1 FROM facts WHERE id=?", (iid,)):
                 return {"error": f"no extracted fact with id {iid}; only facts can be retracted, never the text"}
@@ -241,7 +266,7 @@ class Tools:
         if a.get("to") and not a.get("from"):
             t0 = 0
         if a.get("spans_type"):
-            sql = ["SELECT sp.type, sp.value, sp.t_start, w.text, w.said, w.ref FROM spans sp JOIN windows w ON w.id=sp.window_id WHERE sp.type=?"]
+            sql = ["SELECT w.id, sp.type, sp.value, sp.t_start, w.text, w.said, w.ref FROM spans sp JOIN windows w ON w.id=sp.window_id WHERE sp.type=?"]
             args: List[Any] = [a["spans_type"]]
             if t0 is not None:
                 sql.append("AND w.said>=?"); args.append(t0)
@@ -266,7 +291,7 @@ class Tools:
             if (a.get("aggregate") or "list") == "list":
                 out["items"] = [{"value": r["value"], "date": _d(r["said"]), "text": r["text"][:240], "ref": r["ref"]}
                                 for r in rows[:60]]
-            return out
+            return self._marked(out, s.outside(r["id"] for r in rows).values())
         sql = ["SELECT * FROM facts WHERE 1=1"]
         args = []
         subj = (a.get("subject") or "").strip()
@@ -293,12 +318,24 @@ class Tools:
             matched_by = "meaning (no literal match; check each item)"
         out = {"count": len(rows), "matched_by": matched_by}
         if (a.get("aggregate") or "list") == "list":
-            out["items"] = [{"id": r["id"], "fact": [r["subject"], r["relation"], r["object"]], "modality": r["modality"],
+            outside = s.outside(r["id"] for r in rows[:80])
+            out = self._marked(out, outside.values())
+            out["items"] = [{"id": r["id"], **({"from_outside": outside[r["id"]]} if r["id"] in outside else {}), "fact": [r["subject"], r["relation"], r["object"]], "modality": r["modality"],
                              "happens": r["happens"], "status": r["status"], "believed_from": _d(r["valid_from"]),
                              "believed_to": _d(r["valid_to"])} for r in rows[:80]]
         return out
 
     def _sophia_browse(self, a):
+        # A page shows many things at once, so the whole page has the mark: from what is on it when that is known, and
+        # from all that the store holds when the page is a summary of the store.
+        shown: List[str] = []
+        out = self._page(a, shown)
+        s = self.e.store
+        return self._marked(out, s.outside(shown).values() if shown else
+                            [r["source_from"] for r in s.q("SELECT DISTINCT source_from FROM windows WHERE source='outside'")]
+                            if a.get("view") in ("sources", "changes", "topics") else [])
+
+    def _page(self, a, shown: List[str]):
         s, view, key = self.e.store, a.get("view"), (a.get("key") or "").strip()
         if view == "entity":
             if not key:
@@ -308,6 +345,7 @@ class Tools:
                            ORDER BY status='active' DESC, coalesce(h_start, valid_from) DESC LIMIT 60""",
                         (f"%{key.lower()}%", f"%{key.lower()}%"))
             wins = s.windows_by_ids([i for i, _ in s.fts(key, "window", 12)])
+            shown += [f["id"] for f in facts] + list(wins)
             return {"entity": key, "page": json.loads(page["body"]) if page else None,
                     "current": [[f["subject"], f["relation"], f["object"], f["modality"], f["happens"]]
                                 for f in facts if f["status"] in ("active", "unconfirmed")],
@@ -322,12 +360,14 @@ class Tools:
             t0, t1, _ = sc
             facts = s.q("SELECT * FROM facts WHERE h_start < ? AND coalesce(h_end,h_start) > ? ORDER BY h_start", (t1, t0))
             wins = s.q("SELECT * FROM windows WHERE said>=? AND said<? AND flags NOT LIKE '%echo%' ORDER BY said LIMIT 80", (t0, t1))
+            shown += [r["id"] for r in (*facts, *wins)]
             return {"from": _d(t0), "to": _d(t1),
                     "happens": [[f["happens"], f["subject"], f["relation"], f["object"], f["modality"], f["status"]] for f in facts],
                     "said": [{"date": _d(w["said"]), "speaker": w["speaker"], "text": w["text"][:200]} for w in wins]}
         if view == "recent":
             since = s.get_meta("last_sleep_ts", 0) or 0
             wins = s.q("SELECT * FROM windows WHERE said>? AND flags NOT LIKE '%echo%' ORDER BY said DESC LIMIT 40", (since,))
+            shown += [w["id"] for w in wins]
             return {"since": _d(since), "windows": [{"date": _d(w["said"]), "speaker": w["speaker"], "text": w["text"][:200]} for w in wins]}
         if view == "sources":
             rows = s.q("SELECT url, title, fetched_at, dropped, headroom FROM chunks ORDER BY fetched_at DESC LIMIT 50")
@@ -343,6 +383,7 @@ class Tools:
         if view == "tasks":
             if key and s.one("SELECT 1 FROM tasks WHERE id=?", (key,)):
                 t = s.one("SELECT * FROM tasks WHERE id=?", (key,))
+                shown.append(key)
                 acts = s.q("SELECT tool, args, error, exit_code, result_head FROM actions WHERE task_id=? ORDER BY said, seq",
                            (key,))
                 return {"task": json.loads(t["card"]) | {"id": key, "date": _d(t["last_said"])},
@@ -355,6 +396,7 @@ class Tools:
                 rows = [r for r in (s.one("SELECT * FROM tasks WHERE id=?", (i,)) for i in ids) if r]
             else:
                 rows = s.q("SELECT * FROM tasks ORDER BY last_said DESC LIMIT 20")
+            shown += [r["id"] for r in rows]
             return {"tasks": [{"id": r["id"], "date": _d(r["last_said"]), "outcome": r["outcome"], "goal": r["goal"],
                                "card": json.loads(r["card"]).get("text", "")} for r in rows]}
         return {"error": f"unknown view {view!r}"}

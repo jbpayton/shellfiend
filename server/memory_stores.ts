@@ -30,6 +30,8 @@ import { registerCapability, requireString } from "./broker.ts";
 import { checkScope, createScope, listScopes, removeScope, scopeInWords, USER_SCOPE, type Writer } from "./memory.ts";
 import { MEMORY_STORES_DIR, askTheMemoryService, associativeMemoryIsAvailable } from "./the_service_for_associative_memory.ts";
 import { endpointsThatAStoreAsked, endpointsToSelect, modelsForANewStore } from "./the_models_of_a_memory_store.ts";
+import { aPostOf } from "./who_wrote_a_post.ts";
+import { keepTheSourceOf, sourceOfWhatItWrites, theWorkcellReadUntrustedData, theWorkcellReadWhatIsAt, type SourceOfAText } from "./a_workcell_that_read_untrusted_data.ts";
 import type { Cell, GateLevel, MemoryStore, MemoryStoreAttachment } from "./types.ts";
 
 const run = promisify(execFile);
@@ -508,7 +510,7 @@ export async function useToolOfStore(storeId: string, tool: string, args: Record
   const store = findStore(storeId);
   if (store.kind !== "associative") throw new Error(`"${store.name}" is not an associative memory store`);
   if (!ENGINE_TOOL[tool]) throw new Error(`there is no tool "${tool}"; the tools are ${Object.keys(ENGINE_TOOL).join(", ")}`);
-  const { result } = await askTheMemoryService("tool", { store: store.id, name: ENGINE_TOOL[tool], arguments: args }, 180);
+  const { result } = await askTheMemoryService("tool", { store: store.id, name: ENGINE_TOOL[tool], arguments: args, ...sourceOfWhatItWrites(by) }, 180);
   if (result && typeof result === "object" && typeof result.error === "string") throw new Error(result.error);
   if (WRITES.has(tool)) {
     if (by === "user") await checkpointNow(store.id, by, `The user used the tool ${tool}`).catch(() => null);
@@ -695,6 +697,7 @@ export async function writeFileOfStore(storeId: string, file: unknown, text: unk
     mkdirSync(dirname(found.path), { recursive: true });
     if (append && existed) appendFileSync(found.path, (readFileSync(found.path, "utf8").endsWith("\n") ? "" : "\n") + body.replace(/\n*$/, "\n"));
     else writeFileSync(found.path, body.replace(/\n*$/, "\n"));
+    keepTheSourceOf(placeOfAFile(store, found.file), by, append && existed);
     const commit = await commitWhatChanged(store, `${whoIs(by)} ${!existed ? "wrote" : append ? "added to" : "changed"} ${found.file}`, by);
     if (!existed) nowHolds(store, inWordsOfFiles(markdownFilesOf(store).length));
     emit("memory_store.file_written", `${whoIs(by)} ${!existed ? "wrote" : append ? "added to" : "changed"} ${found.file} in the memory store "${store.name}"`, whereIs(by), { store: store.id, file: found.file, commit });
@@ -717,6 +720,13 @@ function storeForCall(cell: Cell, asked: unknown, kind: MemoryStore["kind"], wri
   return chosen.store;
 }
 
+/** Lines of a store that come from outside: an agent that gets them read untrusted data. */
+function itReadLinesFromOutside(cell: Cell, store: MemoryStore, from: string[] | undefined): void {
+  if (from?.length) theWorkcellReadUntrustedData(cell.id, `the memory store "${store.name}"`);
+}
+const placeOfAFile = (store: MemoryStore, file: string): string => `file:${store.id}/${file}`;
+const itReadFiles = (cell: Cell, store: MemoryStore, files: string[]): void => theWorkcellReadWhatIsAt(cell.id, files.map((file) => placeOfAFile(store, file)), `a file of the memory store "${store.name}"`);
+
 export function registerCapabilitiesForMemoryStores(): void {
   const associative = (name: string, description: string, args: Record<string, string>, title: (store: MemoryStore, args: Record<string, unknown>) => string) => {
     const tool = name.slice("memory.".length), writes = WRITES.has(tool);
@@ -730,7 +740,9 @@ export function registerCapabilitiesForMemoryStores(): void {
       handle: async (cell, given) => {
         const store = storeForCall(cell, given.store, "associative", writes);
         const { store: _store, ...rest } = given;
-        return useToolOfStore(store.id, tool, rest, cell);
+        const answer = await useToolOfStore(store.id, tool, rest, cell);
+        itReadLinesFromOutside(cell, store, (answer as { from_outside?: string[] } | null)?.from_outside);
+        return answer;
       },
     });
   };
@@ -773,10 +785,18 @@ export function registerCapabilitiesForMemoryStores(): void {
     (store, args) => { const under = String(args.under ?? "").replace(/^\/+|\/+$/g, ""); return { files: markdownFilesOf(store).filter((entry) => !under || entry.file.startsWith(under + "/")).map((entry) => ({ file: entry.file, bytes: entry.bytes, changed_at: entry.changed_at })) }; });
   folder("memory.files.search", "Find lines in the markdown files of an attached folder. A line matches when it has all the words.", { text: "the words to look for" }, false,
     (store, args) => `Search "${store.name}" for: ${String(args.text ?? "").slice(0, 120)}`,
-    (store, args) => ({ lines: searchFilesOfStore(store.id, requireString(args, "text", 400)) }));
+    (store, args, cell) => {
+      const lines = searchFilesOfStore(store.id, requireString(args, "text", 400));
+      itReadFiles(cell, store, lines.map((line) => line.file));
+      return { lines };
+    });
   folder("memory.files.read", "Read one markdown file of an attached folder.", { file: "the path of the file in the folder, as memory.files.list shows it" }, false,
     (store, args) => `Read ${String(args.file ?? "")} in "${store.name}"`,
-    (store, args) => readFileOfStore(store.id, requireString(args, "file", 400)));
+    (store, args, cell) => {
+      const read = readFileOfStore(store.id, requireString(args, "file", 400));
+      itReadFiles(cell, store, [read.file]);
+      return read;
+    });
   folder("memory.files.write", "Write one markdown file of an attached folder. An existing file is replaced; its earlier text stays in the history.", { file: "the path of the file in the folder; it must end in .md", text: "the full text of the file" }, true,
     (store, args) => `Write ${String(args.file ?? "")} in "${store.name}"`,
     (store, args, cell) => writeFileOfStore(store.id, requireString(args, "file", 400), requireString(args, "text", LARGEST_FILE), cell));
@@ -808,6 +828,16 @@ export function startCapturingForMemoryStores(): void {
   });
 }
 
+/**
+ * Who wrote one message in the conversation of an agent. What Shellfiend puts there for somebody else starts with words
+ * of Shellfiend in brackets that say who that is. The rest in the place of the user is what the user typed.
+ */
+export function sourceOfAMessage(cell: Cell, message: { role: string; content?: string; at?: string }, goalFromAnAgent = false): SourceOfAText {
+  const about = /^\[(?:from workcell |on the channel #|time signal ")[^\]]*/.exec(String(message.content ?? ""))?.[0];
+  if (message.role === "user" && !goalFromAnAgent && (!about || (about.startsWith("[on the channel #") && aPostOf(about) === "the user"))) return { source: "user" };
+  return about && aPostOf(about) === "a stranger" ? { source: "outside", source_from: "a person on Telegram" } : sourceOfWhatItWrites(cell, message.at);
+}
+
 /** Send a workcell's new transcript entries to each store that captures it. Answers how many messages each store got. */
 export async function captureWhatIsNew(cellId: string): Promise<Record<string, number>> {
   const cell = cells.get(cellId), sent: Record<string, number> = {};
@@ -818,7 +848,8 @@ export async function captureWhatIsNew(cellId: string): Promise<Record<string, n
   const shaped = (n: number) => ({ seq: n, role: transcript[n].role, content: transcript[n].content ?? "", ...(transcript[n].tool_calls?.length ? { tool_calls: transcript[n].tool_calls } : {}),
     ...(transcript[n].tool_call_id ? { tool_call_id: transcript[n].tool_call_id } : {}), ...(transcript[n].at ? { timestamp: transcript[n].at } : {}),
     // The goal of a workcell that another workcell stood up was written by that workcell, not by the user.
-    ...(stoodUpBy && n === 1 && transcript[n].role === "user" ? { name: stoodUpBy } : {}) });
+    ...(stoodUpBy && n === 1 && transcript[n].role === "user" ? { name: stoodUpBy } : {}),
+    ...sourceOfAMessage(cell, transcript[n], n === 1 && !!stoodUpBy) });
   for (const a of attachmentsOf(cell)) {
     const store = memoryStores.get(a.store);
     if (!a.captures || !store || store.kind !== "associative") continue;
@@ -855,7 +886,8 @@ export async function linesFromItsStores(cell: Cell, message: string): Promise<s
     const store = memoryStores.get(a.store);
     if (!a.injects || !store || store.kind !== "associative") continue;
     try {
-      const { text } = await askTheMemoryService<{ text: string }>("prefetch", { store: store.id, query: message.slice(0, 6000), session_id: cell.id }, 120);
+      const { text, from_outside } = await askTheMemoryService<{ text: string; from_outside?: string[] }>("prefetch", { store: store.id, query: message.slice(0, 6000), session_id: cell.id }, 120);
+      if (text?.trim()) itReadLinesFromOutside(cell, store, from_outside);
       // The engine's own heading names the product it was written for. Here the store has a name of its own.
       if (text?.trim()) parts.push(text.trim().replace(/^Sophia memory — /, `From the memory store "${store.name}": `));
     } catch (error) {
@@ -878,7 +910,7 @@ export async function keepAPictureInTheStoresOf(cell: Cell, picture: { name: str
     const store = memoryStores.get(a.store);
     if (!a.captures || !store || store.kind !== "associative") continue;
     try {
-      await askTheMemoryService("keep_picture", { store: store.id, session_id: cell.id, agent_name: cell.name, name: picture.name.slice(0, 200), mime: picture.type, data: picture.bytes.toString("base64"), asked, description: said, looked_by: lookedBy }, 120);
+      await askTheMemoryService("keep_picture", { store: store.id, session_id: cell.id, agent_name: cell.name, name: picture.name.slice(0, 200), mime: picture.type, data: picture.bytes.toString("base64"), asked, description: said, looked_by: lookedBy, ...sourceOfWhatItWrites(cell) }, 120);
       kept.push(store.name);
       checkpointSoon(store.id, cell, { other: `a picture that ${cell.name} looked at` });
     } catch (error) {

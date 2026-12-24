@@ -1164,6 +1164,7 @@
     if (f.indexOf("dropped") >= 0) out.push("kept out of recall");
     if (f.indexOf("compacted") >= 0) out.push("compacted");
     if (f.indexOf("external") >= 0) out.push("web");
+    else if (f.indexOf("outside") >= 0) out.push("after outside data");
     if (f.indexOf("ungrounded") >= 0) out.push("ungrounded");
     return out.length ? h("span", { className: "sm-tags" }, out.map(function (t) { return h("span", { key: t, className: "sm-tag" }, t); })) : null;
   }

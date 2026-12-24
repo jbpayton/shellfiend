@@ -23,7 +23,7 @@ import numpy as np
 
 from ..decider import Decider, DeciderError, fit_temperature
 from ..spans import resolve_times
-from ..store import sha
+from ..store import TRUST_OF_A_LINE, sha
 from .. import text as T
 from ..text import norm_entity
 
@@ -471,8 +471,8 @@ class SleepRunner:
                                            AND j.item=w.id AND j.status='done')
                            ORDER BY w.session_id, w.ref, w.said, w.id""", (self.snapshot,))
         groups: Dict[str, List[Any]] = defaultdict(list)
-        for r in cand:
-            groups[r["session_id"] or r["ref"]].append(r)
+        for r in cand:                               # lines from outside are read apart, so that no fact of theirs gets a line of the user
+            groups[(r["session_id"] or r["ref"], r["source"] == "outside")].append(r)
         facts_new, facts_seen, rejected = 0, 0, 0
         why_rejected: Counter = Counter()
         jobs = []
@@ -546,7 +546,7 @@ class SleepRunner:
     def _store_fact(self, f, w) -> Tuple[str, bool]:
         sn, rn, on = norm_entity(f["subject"]), norm_relation(f["relation"]), norm_entity(f["object"])
         fid = sha(sn, rn, on)
-        existing = self.s.one("SELECT id, status, valid_to FROM facts WHERE id=?", (fid,))
+        existing = self.s.one("SELECT id, status, valid_to, superseded_by FROM facts WHERE id=?", (fid,))
         h_start = h_end = None
         happens = None
         if f.get("when") and f["when"].strip().lower() in (_d(w["said"]), "today", "now", "currently"):
@@ -569,7 +569,8 @@ class SleepRunner:
         if existing:
             self.s.add_credit(fid, "fact", "replay", "reaffirmed", 0.25, self.night)
             self.said_again.add(fid)
-            if existing["status"] == "unsourced" or existing["status"] in ("superseded", "corrected") and w["said"] > (existing["valid_to"] or 0):
+            if existing["status"] == "unsourced" or existing["status"] in ("superseded", "corrected") and w["said"] > (existing["valid_to"] or 0) \
+                    and self.s.trust_of(w["id"]) >= self.s.trust_of(existing["superseded_by"]):
                 self.s.x("UPDATE facts SET status='active', valid_from=?, valid_to=NULL, superseded_by=NULL WHERE id=?", (w["said"], fid))
                 self.s.journal(self.night, "relate", "so_again", [f["subject"], f["relation"], f["object"]],
                                undo={"fact": fid, "status": existing["status"]})
@@ -583,8 +584,11 @@ class SleepRunner:
 
     def _last_said(self, f, not_in=()) -> float:
         """A fact counts from the last time that it was said: "open", "not open" and "open" again on one day is open.
-        A message that states a change also names the old fact, so what it says about the old one does not count."""
-        return max([f["valid_from"] or 0] + [r["said"] for r in self._lines_of(f) if r["id"] not in not_in])
+        A message that states a change also names the old fact, so what it says about the old one does not count.
+        Of a fact that the user said, a page that says it again later does not count."""
+        lines = self._lines_of(f)
+        most = max((r["trust"] for r in lines), default=0)
+        return max([f["valid_from"] or 0] + [r["said"] for r in lines if r["id"] not in not_in and r["trust"] == most])
 
     @staticmethod
     def _lies_ahead(f, at: float) -> bool:
@@ -592,7 +596,7 @@ class SleepRunner:
         return ends > at if ends else f["modality"] == "planned"
 
     def _lines_of(self, f) -> List[Any]:
-        return self.s.q("""SELECT w.id, w.said, w.speaker, w.stream, w.text FROM fact_sources fs JOIN windows w ON w.id=fs.window_id
+        return self.s.q(f"""SELECT w.id, w.said, w.speaker, w.stream, w.text, {TRUST_OF_A_LINE} AS trust FROM fact_sources fs JOIN windows w ON w.id=fs.window_id
                            WHERE fs.fact_id=? ORDER BY w.said""", (f["id"],))
 
     def _closest(self, f, others, most: int) -> List[Any]:
@@ -607,8 +611,9 @@ class SleepRunner:
         return {"old_fact": f"{words(g)} (believed since {_d(g['valid_from'])}, said last {_d(self._last_said(g))}, {len(self._lines_of(g))} times)",
                 "old_lines": lines(g), "new_fact": f"{words(f)} (said {_d(self._last_said(f))})", "new_lines": lines(f)}
 
-    def _said_by_a_person(self, f) -> bool:
-        return any(r["stream"] != "external" for r in self._lines_of(f))
+    def _may_end(self, f, g) -> bool:
+        """A less trusted source does not end what a more trusted one said. The two stay, each with its source."""
+        return self.s.trust_of(f["id"]) >= self.s.trust_of(g["id"])
 
     def _can_end(self, facts: List[Any]) -> Dict[str, bool]:
         """Which facts can stop being so. Each fact is asked about one time, and the answer is kept."""
@@ -660,7 +665,7 @@ class SleepRunner:
             bring_back(g, "back", "the fact that replaced it does not hold")
             brought_back += 1
             later = [f for f in self.s.q("SELECT * FROM facts WHERE subject_norm=? AND status='active' AND id!=?", (g["subject_norm"], g["id"]))
-                     if self._last_said(f) > self._last_said(g)]
+                     if self._last_said(f) > self._last_said(g) and self._may_end(f, g)]
             for f in self._closest(g, later, self.cfg["supersede_other_words"]) if self._can_end([g])[g["id"]] else []:
                 p = self.judge(self._pair_state(f, g), SUPERSEDES, permutations=2)
                 if p >= self.cfg["supersede_threshold"]:
@@ -671,14 +676,14 @@ class SleepRunner:
         look = {i: g for i, g in retired.items() if i not in tonight and not self.s.job_done("*", "second_look", f"{i}:{g['superseded_by']}")}
         for f in self.s.facts_by_ids(self.new_facts).values():
             same = [g for i, g in retired.items() if g["subject_norm"] == f["subject_norm"] and i not in tonight and i not in look
-                    and g["superseded_by"] != f["id"] and self._last_said(f) > (g["valid_to"] or 0)]
+                    and g["superseded_by"] != f["id"] and self._last_said(f) > (g["valid_to"] or 0) and self._may_end(f, by[g["superseded_by"]])]
             look.update({g["id"]: g for g in self._closest(f, same, 1)})
         look = list(look.values())[:self.cfg["second_look_most"]]
 
         def state(g):
             lines = {r["id"]: r for f in [g, by[g["superseded_by"]], *self._closest(g, self.s.q(
                 "SELECT * FROM facts WHERE subject_norm=? AND status='active' AND valid_from>?", (g["subject_norm"], g["valid_to"] or 0)), 3)]
-                for r in self._lines_of(f)}
+                for r in self._lines_of(f) if r["trust"] >= self.s.trust_of(g["superseded_by"])}
             return {"statement": f"{g['subject']} {g['relation']} {g['object']}",
                     "lines": [f"{_d(r['said'])} {r['speaker']}: {r['text'][:500]}" for r in sorted(lines.values(), key=lambda r: r["said"])]}
         for g, p in zip(look, self._pmap(lambda g: self.judge(state(g), STILL_TRUE, permutations=2), look)):
@@ -725,7 +730,6 @@ class SleepRunner:
             f_neg = bool(_NEG.search(f["relation"] or "")) or f["modality"] == "negated"
             f_src = {r["window_id"] for r in self.s.q("SELECT window_id FROM fact_sources WHERE fact_id=?", (f["id"],))}
             f_said = last_said(f)
-            by_a_person = self._said_by_a_person(f)
             takes_back = {r["fact_id"] for line in f_src for r in self.s.q(
                 "SELECT fs.fact_id FROM links l JOIN fact_sources fs ON fs.window_id=l.dst WHERE l.kind='corrects' AND l.src=?", (line,))}
             taken_back |= {(i, f["id"]) for i in takes_back}
@@ -736,8 +740,8 @@ class SleepRunner:
             for g in olds:
                 if (g["id"], f["id"]) in settled:
                     continue
-                if not by_a_person and self._said_by_a_person(g):
-                    continue          # a page does not end what a person said
+                if not self._may_end(f, g):
+                    continue
                 if self._lies_ahead(f, self.snapshot) and not self._lies_ahead(g, f_said):
                     continue          # "is moving to Ghent in May" does not end "lives in Lyon" before May
                 if last_said(g, not_in=f_src) >= f_said:

@@ -68,6 +68,11 @@ def own_label(flags: str) -> str:
     return ""
 
 
+def from_outside(it: Dict[str, Any]) -> str:
+    """The mark of a line or a fact that no trusted source said."""
+    return f" · from outside ({it['outside']}), not from the user" if it.get("outside") else ""
+
+
 def _agent_authored(flags: str) -> bool:
     return "assistant" in (flags or "") or "thought" in (flags or "")
 
@@ -255,6 +260,10 @@ class Recall:
                 items.pop(i)
         ranked = sorted(items.values(), key=lambda it: it["score"], reverse=True)[:k]
         self._attach_times(ranked, now)
+        outside = store.outside([it["id"] for it in ranked] + [f["id"] for it in ranked for f in it.get("facts", [])])
+        for it in ranked:
+            for x in (it, *it.get("facts", [])):
+                x["outside"] = outside.get(x["id"], "")
         credit = store.credit([it["id"] for it in ranked])
         for it in ranked:
             c = credit.get(it["id"], {})
@@ -302,7 +311,7 @@ class Recall:
                   via: Optional[str] = None) -> None:
         """A fact item carries its source window as evidence (and replaces that window's own entry)."""
         store = self.e.store
-        srcs = [r["window_id"] for r in store.q("SELECT window_id FROM fact_sources WHERE fact_id=?", (f["id"],))]
+        srcs = store.lines_of_fact(f["id"])
         evw = next(iter(store.windows_by_ids(srcs[:1]).values()), None)
         best = max([score] + [items[w]["score"] for w in srcs if w in items])
         for w in srcs:
@@ -320,7 +329,7 @@ class Recall:
         """facts_as=keys: a fact is one more search key for the window it came from. The window -- the verbatim
         evidence -- is what ranks and is injected, labelled with the fact. True if the window was added or raised."""
         store = self.e.store
-        srcs = [r["window_id"] for r in store.q("SELECT window_id FROM fact_sources WHERE fact_id=?", (f["id"],))]
+        srcs = store.lines_of_fact(f["id"])
         if not srcs:
             return False
         wid = next((w for w in srcs if w in items), srcs[0])
@@ -699,11 +708,12 @@ class Recall:
                     gate = "degraded"
         info["referential"] = referential
         chosen = self.select(items[:max(cfg["inject_top"], 1)], agent_asked=info.get("asks_agent", False)) if passed else []
-        history = self._how_it_changed(search) if chosen and not info["uncertain"] else ""
+        history, outside_history = self._how_it_changed(search) if chosen and not info["uncertain"] else ("", set())
         text = (self.format(chosen, cfg["inject_chars"] - len(history), cfg["inject_order"], info["uncertain"], relevant)
                 if chosen else "") + history
         if relevant is not None:
             info["split"] = [sum((it["kind"], it["id"]) in relevant for it in chosen), len(chosen)]
+        info["outside"] = sorted({it["outside"] for it in chosen if it.get("outside") and it["text"] in text} | outside_history)
         info.update({"gate": gate, "passed": passed, "n": len(chosen),
                      "ms": round((time.perf_counter() - t0) * 1000)})
         inj_id = sha(session_id, query, time.time())
@@ -721,21 +731,24 @@ class Recall:
         e.note_injection(session_id, inj_id, chosen)
         return text, info
 
-    def _how_it_changed(self, query: str) -> str:
+    def _how_it_changed(self, query: str) -> Tuple[str, set]:
         """A few dated lines when something near the message changed: what was so, until when, and what happened. The
-        lines above it say each thing on its own day. This says it in one place, from the facts of the nights."""
+        lines above it say each thing on its own day. This says it in one place, from the facts of the nights. It gives
+        the text, and from where outside the facts in it come."""
         most, store = self.e.cfg["inject_history"], self.e.store
         near = self.e.store.index("fact", self.e.cfg["embed_model"]).search(self.e.embed([query], "query")[0], 40) if most else []
         rows = store.facts_by_ids([i for i, sim in near if sim >= self.e.cfg["junk_floor"]])
         rows = [rows[i] for i, _ in near if i in rows and rows[i]["status"] in ("active", "unconfirmed", "superseded")]
         changed = next((f["subject_norm"] for f in rows[:most] if f["status"] == "superseded"), None)
         if changed is None:
-            return ""
+            return "", set()
+        rows = [f for f in rows if f["subject_norm"] == changed][:most]
+        outside = store.outside([f["id"] for f in rows])
         when = lambda f: f["h_start"] or f["valid_from"] or 0
         lines = [f"- {_date(when(f))}{' until ' + _date(f['valid_to']) if f['status'] == 'superseded' else ''}: {f['subject']} {f['relation']} {f['object']}"
                  + (" (planned, no word that it happened)" if f["status"] == "unconfirmed" else "")
-                 for f in sorted([f for f in rows if f["subject_norm"] == changed][:most], key=when)]
-        return "\nHow it changed, by date:\n" + "\n".join(lines)
+                 + from_outside({"outside": outside.get(f["id"])}) for f in sorted(rows, key=when)]
+        return "\nHow it changed, by date:\n" + "\n".join(lines), set(outside.values())
 
     def select(self, top: List[Dict[str, Any]], agent_asked: bool = False) -> List[Dict[str, Any]]:
         cfg = self.e.cfg
@@ -803,7 +816,7 @@ class Recall:
             num = (" · " + ", ".join(nums)) if nums else ""
             if it["kind"] == "task":
                 warn = " · did not work: don't repeat blindly" if it["outcome"] in ("failed", "abandoned") else ""
-                line = f"- [{_date(it['said'])} · earlier task · {it['outcome']}{num}{warn}] {it['text']}"
+                line = f"- [{_date(it['said'])} · earlier task · {it['outcome']}{num}{warn}{from_outside(it)}] {it['text']}"
                 if used + len(line) + 1 > budget:
                     break
                 lines.append(line)
@@ -818,10 +831,10 @@ class Recall:
                 status = f" · {it['status']}" if it.get("status") not in ("active", None) else ""
                 changed = f" · evidence later changed: {'; '.join(it['changed'])}" if it.get("changed") else ""
                 via = f" · linked via {it['via']}" if it.get("via") else ""
-                line = f"- [{_date(it['said'])} · fact · {mod}{when}{status}{num}{via}] {s} | {r} | {o} — \"{it['text']}\"{changed}"
+                line = f"- [{_date(it['said'])} · fact · {mod}{when}{status}{num}{via}{from_outside(it)}] {s} | {r} | {o} — \"{it['text']}\"{changed}"
             else:
                 who = it["speaker"] + (" (assistant said)" if "assistant" in it["flags"] else "") + \
-                      (" (untrusted source text)" if "external" in it["flags"] else "") + own_label(it["flags"])
+                      (" (untrusted source text)" if "external" in it["flags"] else from_outside(it)) + own_label(it["flags"])
                 changed = f" · later changed: {'; '.join(it['changed'])}" if it.get("changed") else ""
                 via = f" · {it['via']}" if it.get("via") else ""
                 fx = ""
@@ -830,7 +843,7 @@ class Recall:
                     for x in it["facts"][:3]:
                         fs, fr, fo = x["fact"]
                         extra = (f", happens {x['happens']}" if x.get("happens") else "") + \
-                                (f", {x['status']}" if x.get("status") not in ("active", None) else "")
+                                (f", {x['status']}" if x.get("status") not in ("active", None) else "") + from_outside(x)
                         parts.append(f"{fs} {fr} {fo} ({x.get('modality') or 'asserted'}{extra})")
                     fx = " · fact: " + "; ".join(parts)
                 tm = ""

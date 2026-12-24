@@ -323,10 +323,14 @@ def do_status(r: Dict[str, Any]) -> Dict[str, Any]:
                 "user_name": engine.cfg["user_name"], "agent_name": engine.cfg["agent_name"]}
 
 
+def who_it_is_from(r: Dict[str, Any]) -> Dict[str, str]:
+    return {"source": str(r.get("source") or ""), "source_from": str(r.get("source_from") or "")}
+
+
 def do_tool(r: Dict[str, Any]) -> Dict[str, Any]:
     s = store(r["store"])
     with s.gate.together():
-        return {"result": json.loads(s.open().tools.dispatch(str(r.get("name") or ""), dict(r.get("arguments") or {})))}
+        return {"result": json.loads(s.open().tools.dispatch(str(r.get("name") or ""), dict(r.get("arguments") or {}), **who_it_is_from(r)))}
 
 
 def do_capture(r: Dict[str, Any]) -> Dict[str, Any]:
@@ -351,15 +355,15 @@ def do_keep_picture(r: Dict[str, Any]) -> Dict[str, Any]:
         return {"kept": s.capture_as(str(r.get("agent_name") or "")).keep_picture(
             base64.b64decode(str(r.get("data") or "")), str(r.get("name") or "picture"), str(r.get("mime") or ""),
             str(r.get("description") or ""), asked=str(r.get("asked") or ""), looked_by=str(r.get("looked_by") or ""),
-            session_id=str(r.get("session_id") or ""))}
+            session_id=str(r.get("session_id") or ""), **who_it_is_from(r))}
 
 
 def do_prefetch(r: Dict[str, Any]) -> Dict[str, Any]:
     s = store(r["store"])
     with s.gate.together():
         started = time.perf_counter()
-        text = s.open().prefetch(str(r.get("query") or ""), str(r["session_id"]))
-        return {"text": text, "seconds": round(time.perf_counter() - started, 3)}
+        text, info = s.open().prefetch(str(r.get("query") or ""), str(r["session_id"]), True)
+        return {"text": text, "from_outside": info.get("outside") or [], "seconds": round(time.perf_counter() - started, 3)}
 
 
 def do_settings(r: Dict[str, Any]) -> Dict[str, Any]:

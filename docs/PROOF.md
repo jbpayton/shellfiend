@@ -11,7 +11,7 @@ services, the line of requests, the lookups in the memory stores.
 npm test
 ```
 
-241 tests in 36 files. Some of the claims they prove:
+244 tests in 36 files. Some of the claims they prove:
 
 | The claim | Where it is tested |
 | --- | --- |

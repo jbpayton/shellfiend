@@ -103,11 +103,11 @@ class Engine:
             sh |= T.shingles(it.get("text", ""))
         self.last_injection_shingles[session_id] = sh
 
-    def prefetch(self, query: str, session_id: str) -> str:
+    def prefetch(self, query: str, session_id: str, with_info: bool = False):
         text, info = self.recall.prefetch(query, session_id)
         self.last_prefetch[session_id] = info
         self.last_injection_text[session_id] = text
-        return text
+        return (text, info) if with_info else text
 
     def capture_turn(self, session_id: str, user: str, assistant: str,
                      messages: Optional[Sequence[Dict[str, Any]]] = None, agent_context: str = "primary") -> Dict[str, int]:

@@ -250,7 +250,7 @@ def _fact_brief(c: sqlite3.Connection, fid: str) -> Optional[Dict[str, Any]]:
     f = c.execute("SELECT * FROM facts WHERE id=?", (fid,)).fetchone()
     if not f:
         return None
-    src = c.execute("""SELECT w.id, w.speaker, w.said, w.text, w.flags, w.session_id FROM fact_sources fs
+    src = c.execute("""SELECT w.id, w.speaker, w.said, w.text, w.flags, w.session_id, w.source FROM fact_sources fs
                        JOIN windows w ON w.id=fs.window_id WHERE fs.fact_id=? ORDER BY w.said LIMIT 3""", (fid,)).fetchall()
     return {"id": f["id"], "fact": [f["subject"], f["relation"], f["object"]], "status": f["status"],
             "modality": f["modality"], "happens": f["happens"], "h_start": f["h_start"], "night_id": f["night_id"],
@@ -259,7 +259,7 @@ def _fact_brief(c: sqlite3.Connection, fid: str) -> Optional[Dict[str, Any]]:
 
 def _window_brief(w: sqlite3.Row, cap: int = 900) -> Dict[str, Any]:
     t = w["text"] or ""
-    return {"id": w["id"], "speaker": w["speaker"], "said": w["said"], "flags": (w["flags"] or "").split(),
+    return {"id": w["id"], "speaker": w["speaker"], "said": w["said"], "flags": (w["flags"] or "").split() + (["outside"] if w["source"] == "outside" else []),
             "session_id": w["session_id"], "text": t[:cap], "cut": len(t) > cap}
 
 
@@ -488,12 +488,12 @@ def entity(path: str | Path, cfg: Dict[str, Any], key: str) -> Optional[Dict[str
                  or name.lower() in f["fact"][2].lower()]
         # lines that name it, and the lines its facts came from (a person rarely names themself: "I", not "Joey")
         rows = {w["id"]: w for w in c.execute(
-            """SELECT id, speaker, said, text, flags, session_id FROM windows WHERE text LIKE ? ORDER BY said DESC LIMIT 40""",
+            """SELECT id, speaker, said, text, flags, session_id, source FROM windows WHERE text LIKE ? ORDER BY said DESC LIMIT 40""",
             (like,))}
         src = [x["id"] for f in facts for x in f["sources"] if x["id"] not in rows]
         if src:
             rows.update({w["id"]: w for w in c.execute(
-                f"SELECT id, speaker, said, text, flags, session_id FROM windows WHERE id IN ({','.join('?' * len(src))})", src)})
+                f"SELECT id, speaker, said, text, flags, session_id, source FROM windows WHERE id IN ({','.join('?' * len(src))})", src)})
         mentions = [_window_brief(w, 600) for w in sorted(rows.values(), key=lambda w: -(w["said"] or 0))[:60]]
         view = c.execute("SELECT body, built_night FROM views WHERE key=?", (f"entity:{key}",)).fetchone()
         known = {norm_entity(r["name"]) for r in c.execute("SELECT name FROM entities")}
@@ -574,13 +574,13 @@ def recall_detail(path: str | Path, cfg: Dict[str, Any], inj_id: str) -> Optiona
                 if b:
                     row.update(fact=b["fact"], status=b["status"], modality=b["modality"], sources=b["sources"])
             else:
-                w = c.execute("SELECT id, speaker, said, text, flags, session_id FROM windows WHERE id=?", (it.get("id"),)).fetchone()
+                w = c.execute("SELECT id, speaker, said, text, flags, session_id, source FROM windows WHERE id=?", (it.get("id"),)).fetchone()
                 if w:
                     row["window"] = _window_brief(w, 1200)
             items.append(row)
         cands = info.get("candidates") or []
         cand_rows = {w["id"]: w for w in c.execute(
-            f"SELECT id, speaker, said, text, flags, session_id FROM windows WHERE id IN ({','.join('?' * len(cands))})",
+            f"SELECT id, speaker, said, text, flags, session_id, source FROM windows WHERE id IN ({','.join('?' * len(cands))})",
             cands)} if cands else {}
     return {"id": r["id"], "session_id": r["session_id"], "query": r["query"], "said": r["said"],
             "gate": parse_gate(info.get("gate", "")), "gate_raw": info.get("gate"), "passed": info.get("passed"),

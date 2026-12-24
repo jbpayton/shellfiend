@@ -22,6 +22,7 @@ import {
 import { giveWhatTheSavedAgentKnew, roomForOneMessage, startAgent, deliver, isRunning, pause, resume, kill, secondsLeftForCommand } from "./agent/loop.ts";
 import { withToolsOfItsStores } from "./memory_stores.ts";
 import { agentOf, noteThatItWasLoaded, saveStateNamed, saveStatesInTheWorkcellOf, type SaveState } from "./save_states_of_agents.ts";
+import { theWorkcellGotTextOfAnAgent } from "./a_workcell_that_read_untrusted_data.ts";
 import { pluginsLoadSaveStatesWith } from "./plugins.ts";
 import { teamChannelOf } from "./channels_for_agents_people_and_gateways.ts";
 import type { Cell, GateLevel, Machine } from "./types.ts";
@@ -195,6 +196,7 @@ async function standUp(caller: Cell, args: Record<string, unknown>, where: Plan[
     // An agent and its helpers have a channel, so that each of them can tell the others what it changes.
     if (where === "in_my_workcell") teamChannelOf(ownerOfTheWorkspace(caller), child);
     emit("workcell.stood_up_by", `${caller.name} started this agent and wrote its goal`, { machine_id: machine.id, cell_id: child.id }, { by: caller.id });
+    theWorkcellGotTextOfAnAgent(child.id, cells.get(caller.id));
     startAgent(child.id);
     // The new one is counted as a record now, and still once more as being stood up until this call returns.
     const line = countInLine(caller);
@@ -294,6 +296,7 @@ function oneOfMine(caller: Cell, reference: unknown): Cell {
 }
 
 function reportOn(caller: Cell, cell: Cell, wholeResult: boolean, itsSummaryComesAsAMessage = false) {
+  if (cell.result) theWorkcellGotTextOfAnAgent(caller.id, cell);
   const result = cell.result ?? "";
   const above = cell.stood_up_by && cell.stood_up_by !== caller.id ? cells.get(cell.stood_up_by)?.name : undefined;
   return {
@@ -350,7 +353,9 @@ function whenAWorkcellThatWasStoodUpEnds(cell: Cell, how: string): void {
     how === "failed" ? `It did not write a summary: the line above is why it stopped. \`sf call workcell.tell workcell=${cell.name} text="…"\` starts it again with what it knows. Its place is free, so you can also start a new one.`
     : cell.in_workcell_of ? `\`sf call workcell.tell workcell=${cell.name} text="…"\` asks it for more.` : `\`sf call workcell.fetch_work workcell=${cell.name}\` brings its commits into your workspace; \`sf call workcell.tell workcell=${cell.name} text="…"\` asks it for more.`,
   ].filter(Boolean).join("\n");
-  if (deliver(by.id, text)) emit("workcell.result_delivered", `The result of ${cell.name} went to ${by.name}`, { machine_id: by.machine_id, cell_id: by.id }, { from: cell.id });
+  if (!deliver(by.id, text)) return;
+  theWorkcellGotTextOfAnAgent(by.id, cell);
+  emit("workcell.result_delivered", `The result of ${cell.name} went to ${by.name}`, { machine_id: by.machine_id, cell_id: by.id }, { from: cell.id });
 }
 
 let listening = false;
@@ -449,6 +454,7 @@ export function registerCapabilitiesForStandingUpWorkcells(): void {
     handle: async (cell, args) => {
       const other = oneOfMine(cell, args.workcell), text = notTooLong(cell, requireString(args, "text", Infinity), "text");
       const message = `[from workcell ${cell.name}, which stood you up; this is not from the user] ${text}`;
+      theWorkcellGotTextOfAnAgent(other.id, cells.get(cell.id));
       emit("workcell.told", `${cell.name} to ${other.name}: ${text.replace(/\s+/g, " ").slice(0, 200)}`, { machine_id: other.machine_id, cell_id: other.id }, { from: cell.id, text });
       emit("workcell.told", `To ${other.name}: ${text.replace(/\s+/g, " ").slice(0, 200)}`, { machine_id: cell.machine_id, cell_id: cell.id }, { to: other.id, text });
       if (isRunning(other.id) && deliver(other.id, message)) return { workcell: other.name, delivered: "it reads this before its next step" };
