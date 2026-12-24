@@ -10,7 +10,7 @@ import { execIn } from "../docker.ts";
 import { testCommandOf } from "../the_test_command_of_a_repository.ts";
 import { REMOVE_COMPILED_PYTHON, aboutItsRepositories, workspacesOf, TELL_THE_USER, SET_A_TIME_SIGNAL, LIST_MY_TIME_SIGNALS, REMOVE_A_TIME_SIGNAL, cellShell, signalCellProcesses, checkpoint, envNameFor, mayStandUpWorkcells, ownerOfTheWorkspace, workFolderOf, helpersIn, ASK_THE_USER, START_A_HELPER, STAND_UP_BESIDE_ME, STAND_UP_ON_ITS_OWN_MACHINE } from "../machines.ts";
 import { abandonApprovals } from "../gates.ts";
-import { theWorkcellGotTextOfAnAgent, timesItReadUntrustedData } from "../a_workcell_that_read_untrusted_data.ts";
+import { theCopyReadWhatTheFirstRead, timesItReadUntrustedData } from "../a_workcell_that_read_untrusted_data.ts";
 import { outputAfterTheCheck } from "../a_check_of_untrusted_data_with_a_model.ts";
 import { aboutItsPersonaAndSkills, putItsSkillsInItsMachine, rememberToldAboutPersonaAndSkills, skillsOfItWithChangedFiles, skillsPathOf, toldAboutPersonaAndSkills } from "../the_library_of_personas_and_skills.ts";
 import { PROFILE_TEXT } from "../policy.ts";
@@ -956,7 +956,7 @@ pluginsSizeMessagesWith(roomForOneMessage);
  * that it is a copy, what is different for it, and its new task. Call this before the fork is started.
  */
 export function giveTheForkWhatTheFirstKnew(first: Cell, fork: Cell, otherFilesCame: boolean): void {
-  theWorkcellGotTextOfAnAgent(fork.id, cells.get(first.id));
+  theCopyReadWhatTheFirstRead(fork.id, first);
   const machine = machines.get(fork.machine_id);
   const before = transcriptFor(first.id).map(({ at: _at, ...message }) => message as ChatMessage).slice(1);
   if (!machine || before.length === 0) return;
@@ -988,7 +988,7 @@ export function giveTheForkWhatTheFirstKnew(first: Cell, fork: Cell, otherFilesC
  * is back. Call this before the agent is started. Returns the number of messages that came from the first agent.
  */
 export function giveWhatTheSavedAgentKnew(first: Cell, back: Cell, until: string, label: string, why: string): number {
-  theWorkcellGotTextOfAnAgent(back.id, cells.get(first.id));
+  theCopyReadWhatTheFirstRead(back.id, first);
   const machine = machines.get(back.machine_id);
   if (!machine) return 0;
   const all = transcriptFor(first.id) as (ChatMessage & { at?: string })[];

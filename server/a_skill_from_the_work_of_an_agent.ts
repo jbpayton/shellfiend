@@ -44,8 +44,6 @@ export async function makeASkillFromTheWorkOf(first: Cell, about: unknown): Prom
   const copy = await bringBackFromASaveState(null, save, taskOfTheOneThatWritesTheSkill(first, words));
   const kept = cells.get(copy.id)!;
   kept.makes_a_skill_from = first.id;
-  // What the first agent read is in the conversation that the copy has. So the copy has read it too.
-  if (first.read_untrusted_data && !kept.read_untrusted_data) kept.read_untrusted_data = { ...first.read_untrusted_data };
   cells.save(kept);
   emit("library.skill_asked_for", `The user asked for a skill from the work of ${first.name}. ${copy.name}, a copy of it, writes the skill${words ? `: ${words.slice(0, 160)}` : ""}`, { machine_id: first.machine_id, cell_id: first.id }, { writer: copy.id, about: words });
   return { workcell: copy.name, id: copy.id };

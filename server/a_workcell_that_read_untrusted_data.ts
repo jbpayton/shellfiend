@@ -60,6 +60,11 @@ export function theWorkcellGotTextOfAnAgent(cellId: string | null | undefined, w
   if (writer?.read_untrusted_data && writer.id !== cellId) theWorkcellReadUntrustedData(cellId, `the agent ${writer.name}, which read untrusted data`);
 }
 
+/** A copy of an agent has the conversation of the first one, so it read what the first one read. */
+export function theCopyReadWhatTheFirstRead(copyId: string, first: Cell): void {
+  for (const from of (cells.get(first.id) ?? first).read_untrusted_data?.from ?? []) theWorkcellReadUntrustedData(copyId, from);
+}
+
 /** Who a text comes from, as a memory store keeps it with each line. */
 export interface SourceOfAText { source: "user" | "agent" | "outside"; source_from?: string }
 
