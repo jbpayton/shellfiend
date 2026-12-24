@@ -215,7 +215,9 @@ The mark goes with the text (`theWorkcellGotTextOfAnAgent`). For a memory store,
 each message: `user`, `agent`, or `outside` with the name of the source. The Demiurge sets it, never a model. The
 engine keeps it in `windows.source`, and a fact counts as the most trusted line that gave it (`Store.trust_of`). A
 source changes only what is not more trusted than itself. An answer of the store with lines from outside says so in
-`from_outside`, and the agent that gets it gets the mark. A plain note and a file of a folder have no place for a
+`from_outside`, says which line counts when the user said something different (`WHAT_COUNTS`), and the agent that gets
+it gets the mark. When a more trusted source says a fact that the store has already, the fact takes its kind and its
+date from that source. A plain note and a file of a folder have no place for a
 source, so the Demiurge keeps a record beside them (`keepTheSourceOf`). The words that say who wrote a post are made
 and read in one file (`server/who_wrote_a_post.ts`), and a name that a person on Telegram selects cannot copy them.
 
@@ -706,7 +708,7 @@ each workcell. Removal of a folder store leaves the folder as it is.
 **The engine is a part of Shellfiend.** Until 2026-12-10 the engine and its view were installed from the
 hermes-sophia repository. The user's decision: no outside dependency. The engine is now the Python package
 `memory_service/associative_memory` (about 5,900 lines, the same author, MIT), with its tests in
-`memory_service/tests` (`npm run test:memory-engine`, 148 tests, which need pytest). It needs Python 3.10 or later and
+`memory_service/tests` (`npm run test:memory-engine`, 150 tests, which need pytest). It needs Python 3.10 or later and
 one package, numpy. The Demiurge uses the Python that the user named, the environment that `memory_service/set_up.sh`
 made, or the `python3` of the computer when it has numpy. With none of them the two other kinds work, and the
 associative kind says why it cannot.

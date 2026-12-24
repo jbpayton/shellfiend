@@ -23,6 +23,7 @@ import numpy as np
 
 from ..decider import Decider, DeciderError, fit_temperature
 from ..spans import resolve_times
+from ..recall import from_outside
 from ..store import TRUST_OF_A_LINE, sha
 from .. import text as T
 from ..text import norm_entity
@@ -565,6 +566,11 @@ class SleepRunner:
                         h_end,valid_from,status,importance,night_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                      (fid, f["subject"], f["relation"], f["object"], sn, rn, f["modality"], happens, h_start, h_end,
                       w["said"], "active", imp, self.night, time.time()))
+        elif self.s.trust_of(w["id"]) > self.s.trust_of(fid):
+            # A more trusted source says it now, so its words count: "Bo lives in Ghent" of the user is not hearsay
+            # because a page or a doubting note said it first.
+            self.s.x("UPDATE facts SET modality=?, happens=?, h_start=?, h_end=?, valid_from=? WHERE id=?",
+                     (f["modality"], happens, h_start, h_end, w["said"], fid))
         self.s.x("INSERT OR IGNORE INTO fact_sources(fact_id,window_id) VALUES(?,?)", (fid, w["id"]))
         if existing:
             self.s.add_credit(fid, "fact", "replay", "reaffirmed", 0.25, self.night)
@@ -983,8 +989,9 @@ class SleepRunner:
         for e in ents:
             facts = self.s.q("""SELECT * FROM facts WHERE subject_norm=? OR lower(object)=? ORDER BY valid_from""",
                              (e["id"], e["id"]))
+            outside = self.s.outside(f["id"] for f in facts)
             body = {"name": e["name"], "aliases": (e["aliases"] or "").split("|"),
-                    "current": [[f["subject"], f["relation"], f["object"], f["modality"], f["happens"]]
+                    "current": [[f["subject"], f["relation"], f["object"], (f["modality"] or "") + from_outside({"outside": outside.get(f["id"])}), f["happens"]]
                                 for f in facts if f["status"] in ("active", "unconfirmed")],
                     "history": [[f["subject"], f["relation"], f["object"], _d(f["valid_from"]), _d(f["valid_to"])]
                                 for f in facts if f["status"] == "superseded"],

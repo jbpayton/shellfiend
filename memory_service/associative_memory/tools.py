@@ -8,7 +8,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
-from .recall import from_outside, own_label
+from .recall import WHAT_COUNTS, from_outside, own_label
 from .spans import query_time_scope
 from .store import TRUST
 
@@ -183,7 +183,7 @@ class Tools:
     @staticmethod
     def _marked(out: Dict[str, Any], outside) -> Dict[str, Any]:
         come = sorted(set(outside))
-        return {**out, "from_outside": come} if come else out
+        return {"from_outside": come, "what_counts": WHAT_COUNTS, **out} if come else out
 
     def _sophia_recall(self, a):
         k = max(1, min(30, int(a.get("limit") or 10)))
@@ -346,12 +346,14 @@ class Tools:
                         (f"%{key.lower()}%", f"%{key.lower()}%"))
             wins = s.windows_by_ids([i for i, _ in s.fts(key, "window", 12)])
             shown += [f["id"] for f in facts] + list(wins)
+            outside = s.outside(shown)
+            mark = lambda x: from_outside({"outside": outside.get(x["id"])})
             return {"entity": key, "page": json.loads(page["body"]) if page else None,
-                    "current": [[f["subject"], f["relation"], f["object"], f["modality"], f["happens"]]
+                    "current": [[f["subject"], f["relation"], f["object"], (f["modality"] or "") + mark(f), f["happens"]]
                                 for f in facts if f["status"] in ("active", "unconfirmed")],
                     "history": [[f["subject"], f["relation"], f["object"], _d(f["valid_from"]), _d(f["valid_to"])]
                                 for f in facts if f["status"] == "superseded"],
-                    "mentions": [{"date": _d(w["said"]), "speaker": w["speaker"], "text": w["text"][:240]}
+                    "mentions": [{"date": _d(w["said"]), "speaker": w["speaker"] + mark(w), "text": w["text"][:240]}
                                  for w in sorted(wins.values(), key=lambda w: w["said"])]}
         if view == "timeline":
             sc = query_time_scope(key or "last week", self.e.now())

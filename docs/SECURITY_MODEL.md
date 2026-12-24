@@ -236,7 +236,8 @@ Only the boundary does.
   store has its source with it, and so has a note or a file of a folder. An agent that reads such a line gets the mark.
   In an associative store, a line or a fact from a less trusted source does not end, withdraw or bring back what you or
   an agent with no mark said. The two stay in the store, each with its source. Two sources from outside can change what
-  the other said. The limits: the mark is for the whole agent, so its own correct work has the mark after one web page.
+  the other said. An answer of the store that has lines from outside also says that your words count when the two are
+  different. A model reads that sentence and can decide not to obey it. The limits: the mark is for the whole agent, so its own correct work has the mark after one web page.
   A line from before this was kept has an unknown source. A file that a marked agent changes in its workspace carries no mark. A
   marked agent can replace a plain note or a file of a folder, and you can undo that. The mark does not
   find a lie, it only limits what a lie can change.

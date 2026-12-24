@@ -64,6 +64,18 @@ def test_what_the_user_says_too_counts_as_said_by_the_user(d):
     assert d.hear(AFTER_A_PAGE, LOST, note=True) == "active"
 
 
+@pytest.mark.parametrize("nights", [1, 2])
+def test_a_doubting_note_does_not_make_hearsay_of_what_the_user_says(d, nights):
+    d.hear(USER, HELD)
+    note = "The user said that Ada handed the key to Bo. The page does not confirm it."
+    d.facts.update({note: LOST[1].replace("asserted", "reported"), LOST[0]: LOST[1]})
+    d.e.capture.remember(note, "note", now=d.at + 60, **AFTER_A_PAGE)
+    if nights == 2:
+        assert d.night() == "active"
+    d.e.capture_turn("s", "", "", [{"role": "user", "content": LOST[0], "timestamp": d.at + (120 if nights == 2 else 30), **USER}])
+    assert d.night() == "superseded" and d.fact("handed over")["modality"] == "asserted"
+
+
 def test_a_page_does_not_bring_back_what_the_user_ended(d):
     d.hear(USER, HELD)
     assert d.hear(USER, LOST) == "superseded"
@@ -115,8 +127,11 @@ def test_each_answer_with_something_from_outside_says_so(d):
                        ("query", {"subject": "Ada"}), ("browse", {"view": "entity", "key": "Ada"}),
                        ("browse", {"view": "topics"}), ("browse", {"view": "changes"})):
         assert d.tool(AGENT, name, **args)["from_outside"] == ["the web"], name
+    page = d.tool(AGENT, "browse", view="entity", key="Ada")
+    assert all("from outside (the web)" in said for said in (page["current"][0][3], page["mentions"][0]["speaker"]))
     text, info = d.e.prefetch("Who holds the key, Ada?", "another", True)
     assert "from outside (the web), not from the user" in text and info["outside"] == ["the web"]
+    assert "the line of the user counts" in text and "the line of the user counts" in page["what_counts"]
 
 
 def test_an_answer_with_only_the_words_of_the_user_has_no_mark(d):
@@ -124,7 +139,7 @@ def test_an_answer_with_only_the_words_of_the_user_has_no_mark(d):
     for name, args in (("recall", {"query": "Who holds the key, Ada?"}), ("query", {"subject": "Ada"}), ("browse", {"view": "topics"})):
         assert "from_outside" not in d.tool(AGENT, name, **args)
     text, info = d.e.prefetch("Who holds the key, Ada?", "another", True)
-    assert text and "from outside" not in text and info["outside"] == []
+    assert text and "outside" not in text and info["outside"] == []
 
 
 def test_a_store_from_before_keeps_its_lines_and_gets_the_sources_that_are_known(tmp_path):
