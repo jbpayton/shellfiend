@@ -79,6 +79,10 @@ def from_outside(it: Dict[str, Any]) -> str:
     return f" · from outside ({it['outside']}), not from the user" if it.get("outside") else ""
 
 
+def of_message(it: Dict[str, Any]) -> str:
+    return f" · from a message that begins \"{it['message_begins']}\"" if it.get("message_begins") else ""
+
+
 def _agent_authored(flags: str) -> bool:
     return "assistant" in (flags or "") or "thought" in (flags or "")
 
@@ -150,7 +154,7 @@ class Recall:
         last_sleep = store.get_meta("last_sleep_ts", 0) or 0
 
         scores: Dict[str, float] = {}
-        fts_hits = store.fts(query, "window", k * (3 if cfg["fts_weight"] else 1))
+        fts_hits = store.fts(query, "window", k * (3 if cfg["fts_weight"] else 1), allowed)
         fts_ids = {i for i, _ in fts_hits}
         top_bm25 = max((b for _, b in fts_hits), default=0.0)
         fts_grade = {i: b / top_bm25 for i, b in fts_hits} if top_bm25 > 0 else {}
@@ -158,12 +162,11 @@ class Recall:
             widx = store.index("window", cfg["embed_model"])
             for wid, s in widx.search(qv, k * 3, allowed):
                 scores[wid] = s
-            missing = [i for i in fts_ids if i not in scores and (allowed is None or i in allowed)]
+            missing = [i for i in fts_ids if i not in scores]
             scores.update(widx.score_ids(qv, missing))
         else:
-            for rank, (wid, _) in enumerate(store.fts(query, "window", k)):
-                if allowed is None or wid in allowed:
-                    scores[wid] = 0.75 - rank * 0.01             # FTS-only degraded mode: rank order
+            for rank, (wid, _) in enumerate(store.fts(query, "window", k, allowed)):
+                scores[wid] = 0.75 - rank * 0.01                 # FTS-only degraded mode: rank order
         rows = store.windows_by_ids(list(scores))
         typed = set()
         if hint and rows:
@@ -267,7 +270,9 @@ class Recall:
         ranked = sorted(items.values(), key=lambda it: it["score"], reverse=True)[:k]
         self._attach_times(ranked, now)
         outside = store.outside([it["id"] for it in ranked] + [f["id"] for it in ranked for f in it.get("facts", [])])
+        beginnings = store.beginnings([it.get("evidence_id") or it["id"] for it in ranked])
         for it in ranked:
+            it["message_begins"] = beginnings.get(it.get("evidence_id") or it["id"], "")
             for x in (it, *it.get("facts", [])):
                 x["outside"] = outside.get(x["id"], "")
         credit = store.credit([it["id"] for it in ranked])
@@ -781,9 +786,9 @@ class Recall:
             return f"({_date(it['said'])}, earlier task, {it['outcome']}) {it['text'][:300]}"
         if it["kind"] == "fact":
             s, r, o = it["fact"]
-            return f"({_date(it['said'])}) {s} | {r} | {o} — \"{it['text'][:200]}\""
+            return f"({_date(it['said'])}{of_message(it)}) {s} | {r} | {o} — \"{it['text'][:200]}\""
         facts = "; ".join(" | ".join(x["fact"]) for x in it.get("facts", [])[:2])
-        return (f"({_date(it['said'])}, {it['speaker']}{own_label(it.get('flags', ''))}) {it['text'][:260]}"
+        return (f"({_date(it['said'])}, {it['speaker']}{own_label(it.get('flags', ''))}{of_message(it)}) {it['text'][:260]}"
                 + (f" [fact: {facts}]" if facts else ""))
 
     @classmethod
@@ -837,7 +842,7 @@ class Recall:
                 status = f" · {it['status']}" if it.get("status") not in ("active", None) else ""
                 changed = f" · evidence later changed: {'; '.join(it['changed'])}" if it.get("changed") else ""
                 via = f" · linked via {it['via']}" if it.get("via") else ""
-                line = f"- [{_date(it['said'])} · fact · {mod}{when}{status}{num}{via}{from_outside(it)}] {s} | {r} | {o} — \"{it['text']}\"{changed}"
+                line = f"- [{_date(it['said'])} · fact · {mod}{when}{status}{num}{via}{from_outside(it)}{of_message(it)}] {s} | {r} | {o} — \"{it['text']}\"{changed}"
             else:
                 who = it["speaker"] + (" (assistant said)" if "assistant" in it["flags"] else "") + \
                       (" (untrusted source text)" if "external" in it["flags"] else from_outside(it)) + own_label(it["flags"])
@@ -855,7 +860,7 @@ class Recall:
                 tm = ""
                 if it.get("times"):
                     tm = " · " + "; ".join(f'"{p}" = {v}' for p, v in it["times"])
-                line = f"- [{_date(it['said'])} · {who}{num}{via}{changed}{fx}{tm}] {it['text']}"
+                line = f"- [{_date(it['said'])} · {who}{num}{via}{changed}{fx}{tm}{of_message(it)}] {it['text']}"
             if used + len(line) + 1 > budget:
                 break
             lines.append(line)

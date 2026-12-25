@@ -705,10 +705,17 @@ can be undone too. For a folder store, the history is a bare repository outside 
 goes into the user's vault. Removal of an associative store moves its directory to a kept place and detaches it from
 each workcell. Removal of a folder store leaves the folder as it is.
 
+**A long message is kept in pieces.** The engine cuts a message into lines of a few sentences, and it finds and gives
+single lines. A later line often does not say whom it is about ("He must not eat chicken any more"). So the
+consolidation pass reads the lines of a message in their order and in one batch, each with the line it goes on from,
+and it writes facts that name their subject. A line that is found shows how its message begins. The logged commands
+of agents take no place from what was said: they are left out of the search by words after the pass that sorted them
+into tasks, and out of the pages of a date range and of the newest lines. They are on the page of tasks.
+
 **The engine is a part of Shellfiend.** Until 2026-12-10 the engine and its view were installed from the
 hermes-sophia repository. The user's decision: no outside dependency. The engine is now the Python package
 `memory_service/associative_memory` (about 5,900 lines, the same author, MIT), with its tests in
-`memory_service/tests` (`npm run test:memory-engine`, 150 tests, which need pytest). It needs Python 3.10 or later and
+`memory_service/tests` (`npm run test:memory-engine`, 154 tests, which need pytest). It needs Python 3.10 or later and
 one package, numpy. The Demiurge uses the Python that the user named, the environment that `memory_service/set_up.sh`
 made, or the `python3` of the computer when it has numpy. With none of them the two other kinds work, and the
 associative kind says why it cannot.

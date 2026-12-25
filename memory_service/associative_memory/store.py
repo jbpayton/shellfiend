@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS windows(
   text TEXT, index_text TEXT, header_source TEXT, flags TEXT DEFAULT '', stream TEXT,
   night_id TEXT, source TEXT DEFAULT '', source_from TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS windows_said ON windows(said);
+CREATE INDEX IF NOT EXISTS windows_ref ON windows(ref);
 CREATE INDEX IF NOT EXISTS windows_session ON windows(session_id, said);
 CREATE TABLE IF NOT EXISTS vectors(
   rid INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, item_id TEXT, model TEXT, vec BLOB);
@@ -312,16 +313,17 @@ class Store:
             return None
         return " OR ".join('"' + t.replace('"', '') + '"' for t in toks[:24])
 
-    def fts(self, text: str, kind: str, limit: int = 20) -> List[Tuple[str, float]]:
+    def fts(self, text: str, kind: str, limit: int = 20, allowed: Optional[set] = None) -> List[Tuple[str, float]]:
+        """``allowed``: only these ids count for the limit, so that lines the caller leaves out take no place."""
         expr = self.fts_query(text)
         if not expr:
             return []
         try:
             rows = self.q("SELECT item_id, bm25(fts) AS s FROM fts WHERE fts MATCH ? AND kind=? ORDER BY s LIMIT ?",
-                          (expr, kind, limit))
+                          (expr, kind, limit if allowed is None else -1))
         except sqlite3.OperationalError:
             return []
-        return [(r["item_id"], -float(r["s"])) for r in rows]
+        return [(r["item_id"], -float(r["s"])) for r in rows if allowed is None or r["item_id"] in allowed][:limit]
 
     def fts_put(self, item_id: str, kind: str, text: str) -> None:
         with self.lock:
@@ -358,6 +360,19 @@ class Store:
         r = self.one(f"""SELECT MAX({TRUST_OF_A_LINE}) AS t FROM windows w WHERE w.id=?
                          OR w.id IN (SELECT window_id FROM fact_sources WHERE fact_id=?)""", (item_id, item_id))
         return TRUST[""] if r["t"] is None else r["t"]
+
+    def beginnings(self, line_ids: Iterable[str]) -> Dict[str, str]:
+        """How the message of a line begins, for each line that is a later piece of a message. A piece alone does not
+        always say whom or what it is about: "It has to stay in the shade" needs the first words of its message."""
+        ids = list(dict.fromkeys(line_ids))
+        found: Dict[str, str] = {}
+        for i in range(0, len(ids), 400):
+            part = ids[i:i + 400]
+            for r in self.q(f"""SELECT w.id, b.text FROM windows w JOIN windows b
+                                ON b.rowid=(SELECT MIN(f.rowid) FROM windows f WHERE f.ref=w.ref)
+                                WHERE w.stream='conversation' AND b.id!=w.id AND w.id IN ({','.join('?' * len(part))})""", part):
+                found[r["id"]] = r["text"][:200].rstrip() + (" …" if len(r["text"]) > 200 else "")
+        return found
 
     def outside(self, item_ids: Iterable[str]) -> Dict[str, str]:
         """Which of these lines, facts and earlier tasks come only from outside, and from where."""

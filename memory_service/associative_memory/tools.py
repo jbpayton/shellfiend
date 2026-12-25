@@ -6,11 +6,13 @@ import json
 import re
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .recall import WHAT_COUNTS, from_outside, own_label
 from .spans import query_time_scope
 from .store import TRUST
+
+_SAID = "flags NOT LIKE '%echo%' AND flags NOT LIKE '%action%'"      # what was said: the commands of agents are in view=tasks
 
 RECALL = {
     "name": "sophia_recall",
@@ -192,7 +194,8 @@ class Tools:
         return self._marked({"scope": info.get("scope"), "degraded": info.get("degraded"), "items": [
             {"id": it["id"], "kind": it["kind"], "score": round(it["sim"], 3), "date": _d(it["said"]),
              "speaker": it["speaker"], "fact": it.get("fact"), "modality": it.get("modality"),
-             "status": it.get("status"), "happens": it.get("happens"), "text": it["text"], "ref": it["ref"],
+             "status": it.get("status"), "happens": it.get("happens"), "text": it["text"],
+             "message_begins": it["message_begins"] or None, "ref": it["ref"],
              "from_outside": it["outside"] or None,
              "facts": [" | ".join(f["fact"]) + (f" (happens {f['happens']})" if f.get("happens") else "") + from_outside(f)
                        for f in it.get("facts", [])] or None,
@@ -231,6 +234,7 @@ class Tools:
         return self._marked({"degraded": info.get("degraded"), "items": [
             {"id": it["id"], "kind": it["kind"], "date": _d(it["said"]), "from_outside": it["outside"] or None,
              "speaker": (it["speaker"] or "") + own_label(it.get("flags", "")), "text": it["text"],
+             "message_begins": it["message_begins"] or None,
              "facts": [" | ".join(f["fact"]) for f in it.get("facts", [])] or None, "fact": it.get("fact"),
              "via": it.get("via"), "pull": round(it["activation"], 3),
              "recently_raised": round(it["habituation"], 2) or None} for it in items]},
@@ -335,6 +339,11 @@ class Tools:
                             [r["source_from"] for r in s.q("SELECT DISTINCT source_from FROM windows WHERE source='outside'")]
                             if a.get("view") in ("sources", "changes", "topics") else [])
 
+    def _lines(self, rows, cut: int) -> List[Tuple[Any, Dict[str, Any]]]:
+        begins = self.e.store.beginnings(w["id"] for w in rows)
+        return [(w, {"date": _d(w["said"]), "speaker": w["speaker"], "text": w["text"][:cut],
+                     **({"message_begins": begins[w["id"]]} if w["id"] in begins else {})}) for w in rows]
+
     def _page(self, a, shown: List[str]):
         s, view, key = self.e.store, a.get("view"), (a.get("key") or "").strip()
         if view == "entity":
@@ -344,7 +353,7 @@ class Tools:
             facts = s.q("""SELECT * FROM facts WHERE lower(subject) LIKE ? OR lower(object) LIKE ?
                            ORDER BY status='active' DESC, coalesce(h_start, valid_from) DESC LIMIT 60""",
                         (f"%{key.lower()}%", f"%{key.lower()}%"))
-            wins = s.windows_by_ids([i for i, _ in s.fts(key, "window", 12)])
+            wins = s.windows_by_ids([i for i, _ in s.fts(key, "window", 12, self.e.recall._non_scaffolding_ids())])
             shown += [f["id"] for f in facts] + list(wins)
             outside = s.outside(shown)
             mark = lambda x: from_outside({"outside": outside.get(x["id"])})
@@ -353,24 +362,24 @@ class Tools:
                                 for f in facts if f["status"] in ("active", "unconfirmed")],
                     "history": [[f["subject"], f["relation"], f["object"], _d(f["valid_from"]), _d(f["valid_to"])]
                                 for f in facts if f["status"] == "superseded"],
-                    "mentions": [{"date": _d(w["said"]), "speaker": w["speaker"] + mark(w), "text": w["text"][:240]}
-                                 for w in sorted(wins.values(), key=lambda w: w["said"])]}
+                    "mentions": [{**line, "speaker": line["speaker"] + mark(w)} for w, line in
+                                 self._lines(sorted(wins.values(), key=lambda w: w["said"]), 240)]}
         if view == "timeline":
             sc = query_time_scope(key or "last week", self.e.now())
             if not sc:
                 return {"error": f"could not read a date range from {key!r}"}
             t0, t1, _ = sc
             facts = s.q("SELECT * FROM facts WHERE h_start < ? AND coalesce(h_end,h_start) > ? ORDER BY h_start", (t1, t0))
-            wins = s.q("SELECT * FROM windows WHERE said>=? AND said<? AND flags NOT LIKE '%echo%' ORDER BY said LIMIT 80", (t0, t1))
+            wins = s.q(f"SELECT * FROM windows WHERE said>=? AND said<? AND {_SAID} ORDER BY said, rowid LIMIT 80", (t0, t1))
             shown += [r["id"] for r in (*facts, *wins)]
             return {"from": _d(t0), "to": _d(t1),
                     "happens": [[f["happens"], f["subject"], f["relation"], f["object"], f["modality"], f["status"]] for f in facts],
-                    "said": [{"date": _d(w["said"]), "speaker": w["speaker"], "text": w["text"][:200]} for w in wins]}
+                    "said": [line for _, line in self._lines(wins, 200)]}
         if view == "recent":
             since = s.get_meta("last_sleep_ts", 0) or 0
-            wins = s.q("SELECT * FROM windows WHERE said>? AND flags NOT LIKE '%echo%' ORDER BY said DESC LIMIT 40", (since,))
+            wins = s.q(f"SELECT * FROM windows WHERE said>? AND {_SAID} ORDER BY said DESC, rowid LIMIT 40", (since,))
             shown += [w["id"] for w in wins]
-            return {"since": _d(since), "windows": [{"date": _d(w["said"]), "speaker": w["speaker"], "text": w["text"][:200]} for w in wins]}
+            return {"since": _d(since), "windows": [line for _, line in self._lines(wins, 200)]}
         if view == "sources":
             rows = s.q("SELECT url, title, fetched_at, dropped, headroom FROM chunks ORDER BY fetched_at DESC LIMIT 50")
             return {"sources": [dict(r) | {"fetched_at": _d(r["fetched_at"])} for r in rows]}

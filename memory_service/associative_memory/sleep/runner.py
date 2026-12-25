@@ -17,6 +17,7 @@ import re
 import threading
 import time
 from collections import Counter, defaultdict
+from itertools import groupby
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -95,6 +96,18 @@ def with_its_not(relation: str, obj: str, text: str) -> str:
 
 def is_other_speaker(cfg: Dict[str, Any], speaker: str) -> bool:
     return (speaker or "").lower() in {n.lower() for n in cfg.get("other_speakers") or []}
+
+
+def whole_messages(rows: List[Any], most: int) -> List[List[Any]]:
+    """The lines in batches of at most ``most``. A message is cut only when it alone has more lines than that."""
+    out: List[List[Any]] = [[]]
+    for _, lines in groupby(rows, key=lambda r: r["ref"]):
+        lines = list(lines)
+        if len(out[-1]) + len(lines) > most and out[-1]:
+            out.append([])
+        out[-1] += lines[:most]
+        out += [lines[i:i + most] for i in range(most, len(lines), most)]
+    return [b for b in out if b]
 
 
 def fact_grounded(cfg: Dict[str, Any], f: Dict[str, Any], speaker: str, text: str) -> Tuple[bool, str]:
@@ -366,7 +379,7 @@ class SleepRunner:
     def _day_sessions(self, only_unheaded: bool = True) -> Dict[str, List[Any]]:
         cond = "AND header_source!='model'" if only_unheaded else ""
         rows = self.s.q(f"""SELECT * FROM windows WHERE stream='conversation' AND session_id!='' AND said<=? {cond}
-                            AND flags NOT LIKE '%echo%' ORDER BY session_id, said, id""", (self.snapshot,))
+                            AND flags NOT LIKE '%echo%' ORDER BY session_id, said, rowid""", (self.snapshot,))
         by: Dict[str, List[Any]] = defaultdict(list)
         for r in rows:
             by[r["session_id"]].append(r)
@@ -406,16 +419,17 @@ class SleepRunner:
             prior = self.s.q("""SELECT speaker, text FROM windows WHERE session_id=? AND header_source='model'
                                 ORDER BY said DESC LIMIT 3""", (sid,))[::-1]
             user_only = self.cfg.get("header_roles", "all") == "user"
-            for b in range(0, len(rows), size):
-                chunk = rows[b:b + size]
+            for chunk in whole_messages(rows, size):
+                own = [r for r in chunk if user_only and "assistant" in (r["flags"] or "")]
+                part_of = iter(self._part_of([r for r in chunk if r not in own]))
                 ctx = "\n".join(f"{p['speaker']}: {p['text'][:200]}" for p in prior) or "(start of conversation)"
                 batch, out_lines = [], []
                 for r in chunk:
-                    if user_only and "assistant" in (r["flags"] or ""):
+                    if r in own:
                         out_lines.append(f"    ({r['speaker']}: {r['text'][:200]})")      # context only, no header
                         continue
                     batch.append(r)
-                    out_lines.append(f"w{len(batch)} ({r['speaker']}, {_d(r['said'])}): {r['text'][:600]}")
+                    out_lines.append(f"w{len(batch)} ({r['speaker']}, {_d(r['said'])}{next(part_of)}): {r['text'][:600]}")
                 if batch:
                     jobs.append((batch, CONTEXT_PROMPT.format(context=ctx, lines="\n".join(out_lines))))
                 prior = [{"speaker": r["speaker"], "text": r["text"]} for r in chunk[-3:]]
@@ -470,7 +484,7 @@ class SleepRunner:
                            AND (w.stream!='external' OR c.headroom='novel')
                            AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.night_id='*' AND j.step='relate'
                                            AND j.item=w.id AND j.status='done')
-                           ORDER BY w.session_id, w.ref, w.said, w.id""", (self.snapshot,))
+                           ORDER BY w.session_id, w.said, w.rowid""", (self.snapshot,))
         groups: Dict[str, List[Any]] = defaultdict(list)
         for r in cand:                               # lines from outside are read apart, so that no fact of theirs gets a line of the user
             groups[(r["session_id"] or r["ref"], r["source"] == "outside")].append(r)
@@ -478,9 +492,9 @@ class SleepRunner:
         why_rejected: Counter = Counter()
         jobs = []
         for key, rows in groups.items():
-            for b in range(0, len(rows), 30):
-                batch = rows[b:b + 30]
-                lines = "\n".join(f"w{i+1} ({r['speaker']}, {_d(r['said'])}) {self._context_of(r)}TEXT: {r['text'][:700]}"
+            for batch in whole_messages(rows, 30):
+                part_of = self._part_of(batch)
+                lines = "\n".join(f"w{i+1} ({r['speaker']}, {_d(r['said'])}{part_of[i]}) {self._context_of(r)}TEXT: {r['text'][:700]}"
                                   for i, r in enumerate(batch))
                 others = sorted({r["speaker"] for r in batch if self._other_speaker(r["speaker"])})
                 note = (OTHER_SPEAKERS_NOTE.format(others=", ".join(others), user=self.cfg["user_name"],
@@ -516,6 +530,16 @@ class SleepRunner:
                          [(r["id"], time.time()) for r in batch])
         return {"windows": len(cand), "calls": calls, "new_facts": facts_new, "reaffirmed": facts_seen,
                 "rejected": rejected, "rejected_by": dict(why_rejected), "unanswered": outs.count(None)}
+
+    def _part_of(self, batch: List[Any]) -> List[str]:
+        """For each line, the line of the batch that it goes on from. When the beginning of its message is not in the
+        batch, its first words."""
+        begins, first, out = self.s.beginnings(r["id"] for r in batch), {}, []
+        for i, r in enumerate(batch):
+            at = first.setdefault(r["ref"], i)
+            out.append(f", goes on from w{at + 1}" if at < i else
+                       f", goes on from a line that begins: {begins[r['id']]}" if r["id"] in begins else "")
+        return out
 
     @staticmethod
     def _context_of(r) -> str:
@@ -1026,7 +1050,7 @@ class SleepRunner:
 
 
 # ============================================================== prompts & parsers
-CONTEXT_PROMPT = """You are indexing a conversation for a memory system. For each numbered line, write ONE short context header (max 20 words) that makes the line understandable on its own: resolve what "it/they/that/this/yes/no" refers to, name the people and things involved, and state the topic. Also mark links between lines: if a line answers or agrees to an earlier line, add "answers wN"; if it corrects an earlier line, add "corrects wN"; otherwise "-".
+CONTEXT_PROMPT = """You are indexing a conversation for a memory system. For each numbered line, write ONE short context header (max 20 words) that makes the line understandable on its own: resolve what "it/they/that/this/yes/no" refers to, name the people and things involved, and state the topic. A line that "goes on from" another one is a later piece of the same message: name whom or what the message is about in its header too. Also mark links between lines: if a line answers or agrees to an earlier line, add "answers wN"; if it corrects an earlier line, add "corrects wN"; otherwise "-".
 
 Output exactly one line per input line, in this format and nothing else:
 wN | header | link
@@ -1043,6 +1067,8 @@ subject | relation | object | wN | modality | when
 What to extract: who people are (identity, job, relationships, where they live or come from), what they did (events and activities, with when), what they have, like, believe or plan, and anything else a friend would remember later.
 - subject/object: specific people, things, places, activities, values. Use real names: "I/me/my" means the speaker of that line, "you" means the other person. The user is {user}; the assistant is {agent}.
 - relation: a short verb phrase (1-4 words). The object is the thing, place, person or activity itself and is never empty or "-": write "attended | a support group", not "attended a support group | -".
+- A line that "goes on from" another one is a later piece of the same message. Read the pieces together: when a piece does not name whom or what it is about, take the name from the message.
+- Each fact is read alone, years later, so it says whose or what it is about: "Biscuit | is allergic to | chicken", not "the dog | is allergic to | chicken".
 - wN: the line the fact comes from.
 - When the text says that something is not so, put the "not" in the relation: "does not own | a car", "no longer speaks to | her cousin".
 - Write what the text says, not that somebody said it: "Halina | rents a room from | her aunt", not "{user} | states that | Halina rents a room".
@@ -1057,6 +1083,8 @@ w2 (Maria, 2026-09-21) TEXT: I went to my first pottery class yesterday! It remi
 w3 (Maria, 2026-09-21) TEXT: Being a single mom of two isn't easy, but my kids keep me going. [shares a photo: two kids on a swing]
 w4 (source:nps.gov, 2026-09-21) TEXT: Curry Village has canvas tent cabins.
 w5 ({user}, 2026-09-21) CONTEXT: {user} asks what the cabins cost TEXT: How much are the cabins?
+w6 ({user}, 2026-09-21) TEXT: The vet called about Biscuit, the beagle of my neighbour Ines.
+w7 ({user}, 2026-09-21, goes on from w6) TEXT: He must not eat chicken any more. The next shot is due in March.
 Example output:
 {user} | booked a trip to | Yosemite | w1 | planned | second week of May
 Sam | is coming on the trip to | Yosemite | w1 | planned | second week of May
@@ -1065,6 +1093,9 @@ Maria | has a grandmother in | Lisbon | w2 | asserted | -
 Maria | is | a single mother | w3 | asserted | -
 Maria | has | two kids | w3 | asserted | -
 Curry Village | has | canvas tent cabins | w4 | asserted | -
+Biscuit | is the beagle of | Ines | w6 | asserted | -
+Biscuit | must not eat | chicken | w7 | asserted | -
+Biscuit | gets the next shot in | March | w7 | planned | March
 
 Lines:
 {lines}"""
